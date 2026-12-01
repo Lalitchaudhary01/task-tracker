@@ -1,0 +1,1168 @@
+'use client';
+
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
+import {
+  ActivityLogItem,
+  Attachment,
+  AuditLogEntry,
+  DepartmentItem,
+  DepartmentName,
+  LoginRole,
+  NotificationItem,
+  PermissionDefinition,
+  PermissionKey,
+  Priority,
+  Project,
+  RoleDefinition,
+  Task,
+  TaskStatus,
+  TeamItem,
+  TeamMember,
+  UserRole,
+  WorkspaceNote,
+  WorkspaceOption,
+  WorkspaceSettings,
+} from '@/types';
+import { hasClientPermission, hasClientRole } from '@/lib/auth-client';
+import { loginAction, logoutAction } from '@/action/auth';
+import {
+  getWorkspaceDataAction,
+  markAllNotificationsReadAction,
+  markNotificationReadAction,
+  updateMyProfileAction,
+  updateWorkspaceSettingsAction,
+} from '@/action/workspace';
+import {
+  addProjectMemberAction,
+  createProjectAction,
+  deleteProjectAction,
+  removeProjectMemberAction,
+  updateProjectAction,
+} from '@/action/projects';
+import {
+  addTaskCommentAction,
+  addTaskCommentReplyAction,
+  createTaskAction,
+  deleteTaskAction,
+  updateTaskAction,
+  updateTaskStatusAction,
+} from '@/action/tasks';
+import {
+  createTeamMemberAction,
+  deleteTeamMemberAction,
+  updateTeamMemberAction,
+} from '@/action/team';
+import {
+  createRoleAction,
+  deleteRoleAction,
+  updateRolePermissionsAction,
+} from '@/action/roles';
+import {
+  createNoteAction,
+  deleteNoteAction,
+  updateNoteAction,
+} from '@/action/notes';
+
+const SIDEBAR_PREF_KEY = 'arthovista_sidebar_collapsed';
+
+const DEFAULT_SETTINGS: WorkspaceSettings = {
+  workspaceName: 'ArthoVista Workspace',
+  workspaceSlug: 'arthovista-hq',
+  workspacePlan: 'Enterprise',
+  timezone: 'Asia/Kolkata (IST, UTC+05:30)',
+  dateFormat: 'MMM D, YYYY',
+  workingDays: 'Mon – Fri (09:30 – 18:30)',
+  defaultTaskView: 'list',
+  density: 'comfortable',
+  emailNotifications: true,
+  deadlineReminders: true,
+  commentMentions: true,
+};
+
+export interface ToastMessage {
+  id: string;
+  title: string;
+  description?: string;
+  variant?: 'default' | 'success' | 'warning' | 'danger';
+}
+
+export interface CreateTaskInput {
+  title: string;
+  description: string;
+  projectId: string;
+  assigneeId: string;
+  priority: Priority;
+  status: TaskStatus;
+  startDate: string;
+  dueDate: string;
+  attachments: Attachment[];
+}
+
+export interface CreateProjectInput {
+  name: string;
+  code: string;
+  description: string;
+  ownerId: string;
+  memberIds: string[];
+  startDate: string;
+  deadline: string;
+  status: Project['status'];
+  departmentId?: string;
+  department?: DepartmentName;
+}
+
+export interface CreateUserInput {
+  name: string;
+  email: string;
+  password?: string;
+  roleTitle: string;
+  roleId?: string;
+  systemRole?: UserRole;
+  departmentId?: string;
+  department?: DepartmentName;
+  loginRole?: LoginRole;
+  teamId?: string | null;
+  managerId?: string | null;
+  teamLeadId?: string | null;
+  location?: string;
+  bio?: string;
+  availability?: TeamMember['availability'];
+  status?: 'ACTIVE' | 'INACTIVE';
+}
+
+export interface UpdateUserInput {
+  name?: string;
+  email?: string;
+  password?: string;
+  roleTitle?: string;
+  roleId?: string;
+  systemRole?: UserRole;
+  departmentId?: string;
+  department?: DepartmentName;
+  loginRole?: LoginRole;
+  teamId?: string | null;
+  managerId?: string | null;
+  teamLeadId?: string | null;
+  location?: string;
+  bio?: string;
+  initials?: string;
+  availability?: TeamMember['availability'];
+  status?: 'ACTIVE' | 'INACTIVE';
+}
+
+export interface DerivedPermissions {
+  canCreateProject: boolean;
+  canEditProject: boolean;
+  canDeleteProject: boolean;
+  canManageProjectMembers: boolean;
+  canCreateTask: boolean;
+  canEditTask: boolean;
+  canDeleteTask: boolean;
+  canAssignTask: boolean;
+  canUpdateTaskStatus: boolean;
+  canViewUsers: boolean;
+  canCreateUsers: boolean;
+  canEditUsers: boolean;
+  canDeleteUsers: boolean;
+  canManageRoles: boolean;
+  canManageTeam: boolean;
+  canViewAnalytics: boolean;
+  canViewTeamAnalytics: boolean;
+  canViewSettings: boolean;
+  canEditSettings: boolean;
+  canViewAuditLogs: boolean;
+  isReadOnly: boolean;
+}
+
+interface WorkspaceContextValue {
+  authReady: boolean;
+  isAuthenticated: boolean;
+  loginRole: LoginRole;
+  loginWithCredentials: (
+    email: string,
+    password: string,
+    preferredRole?: LoginRole
+  ) => Promise<{ ok: boolean; error?: string }>;
+  logout: () => Promise<void>;
+  refreshWorkspace: () => Promise<void>;
+
+  workspaces: WorkspaceOption[];
+  activeWorkspace: WorkspaceOption;
+  setActiveWorkspaceId: (id: string) => void;
+  currentUserId: string;
+  currentMember: TeamMember | null;
+  activeRole: UserRole | null;
+  hasPermission: (permission: PermissionKey) => boolean;
+  hasRole: (role: UserRole | UserRole[]) => boolean;
+  permissions: DerivedPermissions;
+
+  sidebarCollapsed: boolean;
+  setSidebarCollapsed: (collapsed: boolean) => void;
+  toggleSidebar: () => void;
+
+  tasks: Task[];
+  projects: Project[];
+  teamMembers: TeamMember[];
+  departments: DepartmentItem[];
+  teams: TeamItem[];
+  roles: RoleDefinition[];
+  permissionsCatalog: PermissionDefinition[];
+  activities: ActivityLogItem[];
+  auditLogs: AuditLogEntry[];
+  notifications: NotificationItem[];
+  settings: WorkspaceSettings;
+  notes: WorkspaceNote[];
+
+  // Task operations
+  createTask: (input: CreateTaskInput) => Promise<Task | null>;
+  updateTask: (taskId: string, updates: Partial<Task>) => Promise<boolean>;
+  updateTaskStatus: (taskId: string, status: TaskStatus) => Promise<boolean>;
+  deleteTask: (taskId: string) => Promise<boolean>;
+  addTaskComment: (
+    taskId: string,
+    content: string,
+    kind?: 'comment' | 'admin_note',
+    targetUserId?: string
+  ) => Promise<boolean>;
+  addTaskCommentReply: (
+    taskId: string,
+    commentId: string,
+    content: string
+  ) => Promise<boolean>;
+
+  // Notepad notes
+  addNote: (input: {
+    title: string;
+    content: string;
+    projectId?: string | null;
+    taskId?: string | null;
+    mentionedUserId?: string | null;
+    pinned?: boolean;
+  }) => Promise<WorkspaceNote | null>;
+  updateNote: (
+    id: string,
+    updates: Partial<Omit<WorkspaceNote, 'projectId' | 'taskId' | 'mentionedUserId'>> & {
+      projectId?: string | null;
+      taskId?: string | null;
+      mentionedUserId?: string | null;
+    }
+  ) => Promise<void>;
+  deleteNote: (id: string) => Promise<void>;
+
+  // Project operations
+  createProject: (input: CreateProjectInput) => Promise<Project | null>;
+  updateProject: (projectId: string, updates: Partial<Project>) => Promise<boolean>;
+  deleteProject: (projectId: string) => Promise<boolean>;
+  addProjectMember: (projectId: string, userId: string) => Promise<boolean>;
+  removeProjectMember: (projectId: string, userId: string) => Promise<boolean>;
+
+  // User management operations
+  createUser: (input: CreateUserInput) => Promise<TeamMember | null>;
+  updateUser: (id: string, updates: UpdateUserInput) => Promise<TeamMember | null>;
+  deleteUser: (id: string) => Promise<boolean>;
+  addTeamMember: (input: CreateUserInput) => Promise<TeamMember | null>;
+  updateTeamMember: (id: string, updates: UpdateUserInput) => Promise<TeamMember | null>;
+
+  // Role management operations
+  createRole: (input: {
+    name: string;
+    description: string;
+    permissions?: PermissionKey[];
+    duplicateFromRoleId?: string;
+  }) => Promise<RoleDefinition | null>;
+  updateRole: (
+    id: string,
+    updates: {
+      name?: string;
+      description?: string;
+      permissions?: PermissionKey[];
+    }
+  ) => Promise<RoleDefinition | null>;
+  deleteRole: (id: string) => Promise<boolean>;
+
+  // Profile, notifications & settings
+  updateProfile: (updates: {
+    name?: string;
+    roleTitle?: string;
+    location?: string;
+    bio?: string;
+    availability?: TeamMember['availability'];
+  }) => Promise<boolean>;
+  markNotificationRead: (id: string) => Promise<void>;
+  markAllNotificationsRead: () => Promise<void>;
+  updateSettings: (updates: Partial<WorkspaceSettings>) => Promise<boolean>;
+
+  // Global modal/drawer orchestration
+  selectedTaskId: string | null;
+  openTaskDrawer: (taskId: string | null) => void;
+  createTaskModalOpen: boolean;
+  createTaskDefaultProjectId: string | undefined;
+  openCreateTaskModal: (defaultProjectId?: string) => void;
+  closeCreateTaskModal: () => void;
+  editingTask: Task | null;
+  openEditTaskModal: (task: Task | null) => void;
+  createProjectModalOpen: boolean;
+  openCreateProjectModal: () => void;
+  closeCreateProjectModal: () => void;
+
+  // Toasts
+  toasts: ToastMessage[];
+  pushToast: (toast: Omit<ToastMessage, 'id'>) => void;
+  dismissToast: (id: string) => void;
+
+  // Helpers
+  getMemberById: (id?: string) => TeamMember | undefined;
+  getProjectById: (id?: string) => Project | undefined;
+}
+
+const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
+
+function makeToastId(): string {
+  return `toast-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
+  const [authReady, setAuthReady] = useState(false);
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState('arthovista-hq');
+  const [currentMember, setCurrentMember] = useState<TeamMember | null>(null);
+  const [sidebarCollapsed, setSidebarCollapsedState] = useState(false);
+
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
+  const [departments, setDepartments] = useState<DepartmentItem[]>([]);
+  const [teams, setTeams] = useState<TeamItem[]>([]);
+  const [roles, setRoles] = useState<RoleDefinition[]>([]);
+  const [permissionsCatalog, setPermissionsCatalog] = useState<PermissionDefinition[]>([]);
+  const [activities, setActivities] = useState<ActivityLogItem[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [settings, setSettings] = useState<WorkspaceSettings>(DEFAULT_SETTINGS);
+  const [notes, setNotes] = useState<WorkspaceNote[]>([]);
+  const [workspaceMeta, setWorkspaceMeta] = useState<WorkspaceOption>({
+    id: 'arthovista-hq',
+    name: 'ArthoVista Workspace',
+    plan: 'Enterprise',
+    memberCount: 0,
+  });
+
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [createTaskModalOpen, setCreateTaskModalOpen] = useState(false);
+  const [createTaskDefaultProjectId, setCreateTaskDefaultProjectId] = useState<
+    string | undefined
+  >(undefined);
+  const [editingTask, setEditingTask] = useState<Task | null>(null);
+  const [createProjectModalOpen, setCreateProjectModalOpen] = useState(false);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const pushToast = useCallback((toast: Omit<ToastMessage, 'id'>) => {
+    const id = makeToastId();
+    setToasts((prev) => [...prev.slice(-3), { ...toast, id }]);
+    if (typeof window !== 'undefined') {
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 3800);
+    }
+  }, []);
+
+  const setSidebarCollapsed = useCallback((collapsed: boolean) => {
+    setSidebarCollapsedState(collapsed);
+    try {
+      window.localStorage.setItem(SIDEBAR_PREF_KEY, String(collapsed));
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const toggleSidebar = useCallback(() => {
+    setSidebarCollapsedState((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(SIDEBAR_PREF_KEY, String(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  const clearWorkspaceState = useCallback(() => {
+    setIsAuthenticated(false);
+    setCurrentMember(null);
+    setTasks([]);
+    setProjects([]);
+    setTeamMembers([]);
+    setDepartments([]);
+    setTeams([]);
+    setRoles([]);
+    setPermissionsCatalog([]);
+    setActivities([]);
+    setAuditLogs([]);
+    setNotifications([]);
+    setNotes([]);
+    setSelectedTaskId(null);
+    setCreateTaskModalOpen(false);
+    setCreateProjectModalOpen(false);
+    setEditingTask(null);
+  }, []);
+
+  const refreshWorkspace = useCallback(async () => {
+    const res = await getWorkspaceDataAction();
+
+    if (!res.ok) {
+      clearWorkspaceState();
+      setAuthReady(true);
+      return;
+    }
+
+    setCurrentMember(res.data.currentUser);
+    setWorkspaceMeta(res.data.workspace);
+    setActiveWorkspaceId(res.data.workspace.id);
+    setProjects(res.data.projects);
+    setTasks(res.data.tasks);
+    setTeamMembers(res.data.teamMembers);
+    setDepartments(res.data.departments);
+    setTeams(res.data.teams);
+    setRoles(res.data.roles);
+    setPermissionsCatalog(res.data.permissionsCatalog);
+    setNotifications(res.data.notifications);
+    setNotes(res.data.notes);
+    setSettings(res.data.settings);
+    setActivities(res.data.activities);
+    setAuditLogs(res.data.auditLogs);
+    setIsAuthenticated(true);
+    setAuthReady(true);
+  }, [clearWorkspaceState]);
+
+  useEffect(() => {
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
+      try {
+        const savedCollapsed = window.localStorage.getItem(SIDEBAR_PREF_KEY);
+        if (savedCollapsed === 'true') {
+          setSidebarCollapsedState(true);
+        }
+      } catch {
+        // ignore
+      }
+    });
+
+    getWorkspaceDataAction()
+      .then((res) => {
+        if (!active) return;
+        if (!res.ok) {
+          clearWorkspaceState();
+          setAuthReady(true);
+          return;
+        }
+        setCurrentMember(res.data.currentUser);
+        setWorkspaceMeta(res.data.workspace);
+        setActiveWorkspaceId(res.data.workspace.id);
+        setProjects(res.data.projects);
+        setTasks(res.data.tasks);
+        setTeamMembers(res.data.teamMembers);
+        setDepartments(res.data.departments);
+        setTeams(res.data.teams);
+        setRoles(res.data.roles);
+        setPermissionsCatalog(res.data.permissionsCatalog);
+        setNotifications(res.data.notifications);
+        setNotes(res.data.notes);
+        setSettings(res.data.settings);
+        setActivities(res.data.activities);
+        setAuditLogs(res.data.auditLogs);
+        setIsAuthenticated(true);
+        setAuthReady(true);
+      })
+      .catch(() => {
+        if (!active) return;
+        clearWorkspaceState();
+        setAuthReady(true);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [clearWorkspaceState]);
+
+  const loginWithCredentials = useCallback(
+    async (
+      email: string,
+      password: string,
+      preferredRole?: LoginRole
+    ): Promise<{ ok: boolean; error?: string }> => {
+      const res = await loginAction({ email, password, role: preferredRole });
+      if (!res.ok) {
+        return { ok: false, error: res.error };
+      }
+      await refreshWorkspace();
+      pushToast({
+        title: `Signed in as ${res.data.user.name}`,
+        description: `${res.data.user.loginRole} · ${res.data.user.systemRole}`,
+        variant: 'success',
+      });
+      return { ok: true };
+    },
+    [refreshWorkspace, pushToast]
+  );
+
+  const logout = useCallback(async () => {
+    await logoutAction();
+    clearWorkspaceState();
+    pushToast({
+      title: 'Signed out of ArthoVista Workspace',
+      variant: 'default',
+    });
+  }, [clearWorkspaceState, pushToast]);
+
+  const hasPermission = useCallback(
+    (permission: PermissionKey) => hasClientPermission(currentMember, permission),
+    [currentMember]
+  );
+
+  const hasRole = useCallback(
+    (role: UserRole | UserRole[]) => hasClientRole(currentMember, role),
+    [currentMember]
+  );
+
+  const permissions = useMemo<DerivedPermissions>(() => {
+    const isViewer = currentMember?.systemRole === 'VIEWER';
+    const canCreateUsers = hasPermission('users.create');
+    const canEditUsers = hasPermission('users.edit');
+    const canManageRoles = hasPermission('users.manage_roles');
+    return {
+      canCreateProject: hasPermission('projects.create'),
+      canEditProject: hasPermission('projects.edit'),
+      canDeleteProject: hasPermission('projects.delete'),
+      canManageProjectMembers: hasPermission('projects.manage_members'),
+      canCreateTask: hasPermission('tasks.create'),
+      canEditTask: hasPermission('tasks.edit'),
+      canDeleteTask: hasPermission('tasks.delete'),
+      canAssignTask: hasPermission('tasks.assign'),
+      canUpdateTaskStatus: hasPermission('tasks.update_status'),
+      canViewUsers: hasPermission('users.view'),
+      canCreateUsers,
+      canEditUsers,
+      canDeleteUsers: hasPermission('users.delete'),
+      canManageRoles,
+      canManageTeam: canCreateUsers || canEditUsers || canManageRoles,
+      canViewAnalytics: hasPermission('analytics.view'),
+      canViewTeamAnalytics: hasPermission('analytics.team_view'),
+      canViewSettings: hasPermission('settings.view'),
+      canEditSettings: hasPermission('settings.manage'),
+      canViewAuditLogs: Boolean(
+        currentMember?.isAdminRole || currentMember?.systemRole === 'ADMIN'
+      ),
+      isReadOnly: Boolean(isViewer),
+    };
+  }, [currentMember, hasPermission]);
+
+  const memberMap = useMemo(() => {
+    const map = new Map<string, TeamMember>();
+    for (const m of teamMembers) map.set(m.id, m);
+    return map;
+  }, [teamMembers]);
+
+  const projectMap = useMemo(() => {
+    const map = new Map<string, Project>();
+    for (const p of projects) map.set(p.id, p);
+    return map;
+  }, [projects]);
+
+  const getMemberById = useCallback(
+    (id?: string) => (id ? memberMap.get(id) : undefined),
+    [memberMap]
+  );
+
+  const getProjectById = useCallback(
+    (id?: string) => (id ? projectMap.get(id) : undefined),
+    [projectMap]
+  );
+
+  const activeWorkspace = useMemo<WorkspaceOption>(
+    () => ({
+      id: activeWorkspaceId || settings.workspaceSlug,
+      name: settings.workspaceName || workspaceMeta.name,
+      plan: settings.workspacePlan || workspaceMeta.plan,
+      memberCount: teamMembers.length || workspaceMeta.memberCount,
+    }),
+    [activeWorkspaceId, settings.workspaceName, settings.workspacePlan, settings.workspaceSlug, teamMembers.length, workspaceMeta]
+  );
+
+  const workspaces = useMemo<WorkspaceOption[]>(
+    () => [activeWorkspace],
+    [activeWorkspace]
+  );
+
+  // Task operations
+  const createTask = useCallback(
+    async (input: CreateTaskInput): Promise<Task | null> => {
+      const res = await createTaskAction(input);
+      if (!res.ok) {
+        pushToast({ title: 'Action blocked', description: res.error, variant: 'danger' });
+        return null;
+      }
+      setTasks((prev) => [res.data, ...prev]);
+      pushToast({
+        title: `Task ${res.data.code} created`,
+        description: res.data.title,
+        variant: 'success',
+      });
+      return res.data;
+    },
+    [pushToast]
+  );
+
+  const updateTask = useCallback(
+    async (taskId: string, updates: Partial<Task>): Promise<boolean> => {
+      const res = await updateTaskAction(taskId, updates);
+      if (!res.ok) {
+        pushToast({ title: 'Update denied', description: res.error, variant: 'danger' });
+        return false;
+      }
+      setTasks((prev) => prev.map((t) => (t.id === taskId ? res.data : t)));
+      return true;
+    },
+    [pushToast]
+  );
+
+  const updateTaskStatus = useCallback(
+    async (taskId: string, status: TaskStatus): Promise<boolean> => {
+      const res = await updateTaskStatusAction(taskId, status);
+      if (!res.ok) {
+        pushToast({ title: 'Status update denied', description: res.error, variant: 'danger' });
+        return false;
+      }
+      setTasks((prev) => prev.map((t) => (t.id === taskId ? res.data : t)));
+      pushToast({ title: `Status updated to ${status}`, variant: 'success' });
+      return true;
+    },
+    [pushToast]
+  );
+
+  const deleteTask = useCallback(
+    async (taskId: string): Promise<boolean> => {
+      const target = tasks.find((t) => t.id === taskId);
+      const res = await deleteTaskAction(taskId);
+      if (!res.ok) {
+        pushToast({ title: 'Delete denied', description: res.error, variant: 'danger' });
+        return false;
+      }
+      setTasks((prev) => prev.filter((t) => t.id !== taskId));
+      if (selectedTaskId === taskId) setSelectedTaskId(null);
+      if (target) {
+        pushToast({
+          title: `Deleted ${target.code}`,
+          description: target.title,
+          variant: 'warning',
+        });
+      }
+      return true;
+    },
+    [tasks, selectedTaskId, pushToast]
+  );
+
+  const addTaskComment = useCallback(
+    async (
+      taskId: string,
+      content: string,
+      kind?: 'comment' | 'admin_note',
+      targetUserId?: string
+    ): Promise<boolean> => {
+      const trimmed = content.trim();
+      if (!trimmed) return false;
+      const res = await addTaskCommentAction({
+        taskId,
+        content: trimmed,
+        kind,
+        targetUserId,
+      });
+      if (!res.ok) {
+        pushToast({ title: 'Comment blocked', description: res.error, variant: 'danger' });
+        return false;
+      }
+      setTasks((prev) => prev.map((t) => (t.id === taskId ? res.data : t)));
+      pushToast({ title: 'Comment posted', variant: 'success' });
+      return true;
+    },
+    [pushToast]
+  );
+
+  const addTaskCommentReply = useCallback(
+    async (
+      taskId: string,
+      commentId: string,
+      content: string
+    ): Promise<boolean> => {
+      const trimmed = content.trim();
+      if (!trimmed) return false;
+      const res = await addTaskCommentReplyAction({
+        taskId,
+        commentId,
+        content: trimmed,
+      });
+      if (!res.ok) {
+        pushToast({ title: 'Reply blocked', description: res.error, variant: 'danger' });
+        return false;
+      }
+      setTasks((prev) => prev.map((t) => (t.id === taskId ? res.data : t)));
+      pushToast({ title: 'Reply posted', variant: 'success' });
+      return true;
+    },
+    [pushToast]
+  );
+
+  // Notes
+  const addNote = useCallback(
+    async (input: {
+      title: string;
+      content: string;
+      projectId?: string | null;
+      taskId?: string | null;
+      mentionedUserId?: string | null;
+      pinned?: boolean;
+    }): Promise<WorkspaceNote | null> => {
+      const res = await createNoteAction(input);
+      if (!res.ok) {
+        pushToast({ title: 'Unable to save note', description: res.error, variant: 'danger' });
+        return null;
+      }
+      setNotes((prev) => [res.data, ...prev]);
+      pushToast({ title: 'Note saved', variant: 'success' });
+      return res.data;
+    },
+    [pushToast]
+  );
+
+  const updateNote = useCallback(
+    async (
+      id: string,
+      updates: Partial<Omit<WorkspaceNote, 'projectId' | 'taskId' | 'mentionedUserId'>> & {
+        projectId?: string | null;
+        taskId?: string | null;
+        mentionedUserId?: string | null;
+      }
+    ) => {
+      setNotes((prev) =>
+        prev.map((n) =>
+          n.id === id
+            ? {
+                ...n,
+                ...updates,
+                projectId:
+                  updates.projectId === null
+                    ? undefined
+                    : updates.projectId !== undefined
+                      ? updates.projectId
+                      : n.projectId,
+                taskId:
+                  updates.taskId === null
+                    ? undefined
+                    : updates.taskId !== undefined
+                      ? updates.taskId
+                      : n.taskId,
+                mentionedUserId:
+                  updates.mentionedUserId === null
+                    ? undefined
+                    : updates.mentionedUserId !== undefined
+                      ? updates.mentionedUserId
+                      : n.mentionedUserId,
+              }
+            : n
+        )
+      );
+      const res = await updateNoteAction(id, updates);
+      if (!res.ok) {
+        pushToast({ title: 'Note update blocked', description: res.error, variant: 'danger' });
+        return;
+      }
+      setNotes((prev) => prev.map((n) => (n.id === id ? res.data : n)));
+    },
+    [pushToast]
+  );
+
+  const deleteNote = useCallback(
+    async (id: string) => {
+      const res = await deleteNoteAction(id);
+      if (!res.ok) {
+        pushToast({ title: 'Delete blocked', description: res.error, variant: 'danger' });
+        return;
+      }
+      setNotes((prev) => prev.filter((n) => n.id !== id));
+      pushToast({ title: 'Note deleted', variant: 'warning' });
+    },
+    [pushToast]
+  );
+
+  // Projects
+  const createProject = useCallback(
+    async (input: CreateProjectInput): Promise<Project | null> => {
+      const res = await createProjectAction(input);
+      if (!res.ok) {
+        pushToast({ title: 'Create project denied', description: res.error, variant: 'danger' });
+        return null;
+      }
+      setProjects((prev) => [res.data, ...prev]);
+      pushToast({
+        title: `Project "${res.data.name}" created`,
+        variant: 'success',
+      });
+      return res.data;
+    },
+    [pushToast]
+  );
+
+  const updateProject = useCallback(
+    async (projectId: string, updates: Partial<Project>): Promise<boolean> => {
+      const res = await updateProjectAction(projectId, updates);
+      if (!res.ok) {
+        pushToast({ title: 'Project update denied', description: res.error, variant: 'danger' });
+        return false;
+      }
+      setProjects((prev) =>
+        prev.map((p) => (p.id === projectId ? res.data : p))
+      );
+      pushToast({ title: 'Project updated', variant: 'success' });
+      return true;
+    },
+    [pushToast]
+  );
+
+  const deleteProject = useCallback(
+    async (projectId: string): Promise<boolean> => {
+      const res = await deleteProjectAction(projectId);
+      if (!res.ok) {
+        pushToast({ title: 'Delete project denied', description: res.error, variant: 'danger' });
+        return false;
+      }
+      setProjects((prev) => prev.filter((p) => p.id !== projectId));
+      setTasks((prev) => prev.filter((t) => t.projectId !== projectId));
+      pushToast({ title: 'Project deleted', variant: 'warning' });
+      return true;
+    },
+    [pushToast]
+  );
+
+  const addProjectMember = useCallback(
+    async (projectId: string, userId: string): Promise<boolean> => {
+      const res = await addProjectMemberAction(projectId, userId);
+      if (!res.ok) {
+        pushToast({ title: 'Member update denied', description: res.error, variant: 'danger' });
+        return false;
+      }
+      setProjects((prev) =>
+        prev.map((p) => (p.id === projectId ? res.data : p))
+      );
+      pushToast({ title: 'Member added to project', variant: 'success' });
+      return true;
+    },
+    [pushToast]
+  );
+
+  const removeProjectMember = useCallback(
+    async (projectId: string, userId: string): Promise<boolean> => {
+      const res = await removeProjectMemberAction(projectId, userId);
+      if (!res.ok) {
+        pushToast({ title: 'Member removal denied', description: res.error, variant: 'danger' });
+        return false;
+      }
+      setProjects((prev) =>
+        prev.map((p) => (p.id === projectId ? res.data : p))
+      );
+      pushToast({ title: 'Member removed from project', variant: 'default' });
+      return true;
+    },
+    [pushToast]
+  );
+
+  // User Management
+  const createUser = useCallback(
+    async (input: CreateUserInput): Promise<TeamMember | null> => {
+      const res = await createTeamMemberAction(input);
+      if (!res.ok) {
+        pushToast({ title: 'Create user failed', description: res.error, variant: 'danger' });
+        return null;
+      }
+      await refreshWorkspace();
+      pushToast({
+        title: `${res.data.name} account created`,
+        variant: 'success',
+      });
+      return res.data;
+    },
+    [pushToast, refreshWorkspace]
+  );
+
+  const updateUser = useCallback(
+    async (id: string, updates: UpdateUserInput): Promise<TeamMember | null> => {
+      const res = await updateTeamMemberAction(id, updates);
+      if (!res.ok) {
+        pushToast({ title: 'User update denied', description: res.error, variant: 'danger' });
+        return null;
+      }
+      await refreshWorkspace();
+      pushToast({ title: 'User updated', variant: 'success' });
+      return res.data;
+    },
+    [pushToast, refreshWorkspace]
+  );
+
+  const deleteUser = useCallback(
+    async (id: string): Promise<boolean> => {
+      const res = await deleteTeamMemberAction(id);
+      if (!res.ok) {
+        pushToast({ title: 'Delete user denied', description: res.error, variant: 'danger' });
+        return false;
+      }
+      await refreshWorkspace();
+      pushToast({ title: 'User removed', variant: 'warning' });
+      return true;
+    },
+    [pushToast, refreshWorkspace]
+  );
+
+  // Roles & Permissions
+  const createRole = useCallback(
+    async (input: {
+      name: string;
+      description: string;
+      permissions?: PermissionKey[];
+      duplicateFromRoleId?: string;
+    }): Promise<RoleDefinition | null> => {
+      const res = await createRoleAction({
+        name: input.name,
+        description: input.description,
+        permissions: input.permissions,
+        cloneFromRoleId: input.duplicateFromRoleId,
+      });
+      if (!res.ok) {
+        pushToast({ title: 'Create role denied', description: res.error, variant: 'danger' });
+        return null;
+      }
+      setRoles((prev) => [...prev, res.data]);
+      pushToast({
+        title: `Role "${res.data.name}" created`,
+        variant: 'success',
+      });
+      return res.data;
+    },
+    [pushToast]
+  );
+
+  const updateRole = useCallback(
+    async (
+      id: string,
+      updates: {
+        name?: string;
+        description?: string;
+        permissions?: PermissionKey[];
+      }
+    ): Promise<RoleDefinition | null> => {
+      const res = await updateRolePermissionsAction(
+        id,
+        updates.permissions ?? [],
+        updates.description
+      );
+      if (!res.ok) {
+        pushToast({ title: 'Role update denied', description: res.error, variant: 'danger' });
+        return null;
+      }
+      setRoles((prev) => prev.map((r) => (r.id === id ? res.data : r)));
+      await refreshWorkspace();
+      pushToast({ title: `Role "${res.data.name}" saved`, variant: 'success' });
+      return res.data;
+    },
+    [pushToast, refreshWorkspace]
+  );
+
+  const deleteRole = useCallback(
+    async (id: string): Promise<boolean> => {
+      const res = await deleteRoleAction(id);
+      if (!res.ok) {
+        pushToast({ title: 'Delete role denied', description: res.error, variant: 'danger' });
+        return false;
+      }
+      setRoles((prev) => prev.filter((r) => r.id !== id));
+      pushToast({ title: 'Custom role deleted', variant: 'warning' });
+      return true;
+    },
+    [pushToast]
+  );
+
+  // Profile, notifications, settings
+  const updateProfile = useCallback(
+    async (updates: {
+      name?: string;
+      roleTitle?: string;
+      location?: string;
+      bio?: string;
+      availability?: TeamMember['availability'];
+    }): Promise<boolean> => {
+      const res = await updateMyProfileAction(updates);
+      if (!res.ok) {
+        pushToast({ title: 'Profile update denied', description: res.error, variant: 'danger' });
+        return false;
+      }
+      setCurrentMember(res.data);
+      setTeamMembers((prev) =>
+        prev.map((m) => (m.id === res.data.id ? res.data : m))
+      );
+      pushToast({ title: 'Profile updated', variant: 'success' });
+      return true;
+    },
+    [pushToast]
+  );
+
+  const markNotificationRead = useCallback(async (id: string) => {
+    setNotifications((prev) =>
+      prev.map((n) => (n.id === id ? { ...n, read: true } : n))
+    );
+    await markNotificationReadAction(id);
+  }, []);
+
+  const markAllNotificationsRead = useCallback(async () => {
+    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    await markAllNotificationsReadAction();
+    pushToast({ title: 'All notifications marked as read', variant: 'default' });
+  }, [pushToast]);
+
+  const updateSettings = useCallback(
+    async (updates: Partial<WorkspaceSettings>): Promise<boolean> => {
+      const res = await updateWorkspaceSettingsAction(updates);
+      if (!res.ok) {
+        pushToast({ title: 'Settings update denied', description: res.error, variant: 'danger' });
+        return false;
+      }
+      setSettings(res.data);
+      pushToast({ title: 'Workspace settings saved', variant: 'success' });
+      return true;
+    },
+    [pushToast]
+  );
+
+  const openTaskDrawer = useCallback((taskId: string | null) => {
+    setSelectedTaskId(taskId);
+  }, []);
+
+  const openCreateTaskModal = useCallback((defaultProjectId?: string) => {
+    setEditingTask(null);
+    setCreateTaskDefaultProjectId(defaultProjectId);
+    setCreateTaskModalOpen(true);
+  }, []);
+
+  const openEditTaskModal = useCallback((task: Task | null) => {
+    setEditingTask(task);
+    setCreateTaskDefaultProjectId(task?.projectId);
+    setCreateTaskModalOpen(Boolean(task));
+  }, []);
+
+  const closeCreateTaskModal = useCallback(() => {
+    setCreateTaskModalOpen(false);
+    setEditingTask(null);
+    setCreateTaskDefaultProjectId(undefined);
+  }, []);
+
+  const openCreateProjectModal = useCallback(() => setCreateProjectModalOpen(true), []);
+  const closeCreateProjectModal = useCallback(() => setCreateProjectModalOpen(false), []);
+
+  const value: WorkspaceContextValue = {
+    authReady,
+    isAuthenticated,
+    loginRole: currentMember?.loginRole ?? 'IT',
+    loginWithCredentials,
+    logout,
+    refreshWorkspace,
+    workspaces,
+    activeWorkspace,
+    setActiveWorkspaceId,
+    currentUserId: currentMember?.id ?? '',
+    currentMember,
+    activeRole: currentMember?.systemRole ?? null,
+    hasPermission,
+    hasRole,
+    permissions,
+    sidebarCollapsed,
+    setSidebarCollapsed,
+    toggleSidebar,
+    tasks,
+    projects,
+    teamMembers,
+    departments,
+    teams,
+    roles,
+    permissionsCatalog,
+    activities,
+    auditLogs,
+    notifications,
+    settings,
+    notes,
+    createTask,
+    updateTask,
+    updateTaskStatus,
+    deleteTask,
+    addTaskComment,
+    addTaskCommentReply,
+    addNote,
+    updateNote,
+    deleteNote,
+    createProject,
+    updateProject,
+    deleteProject,
+    addProjectMember,
+    removeProjectMember,
+    createUser,
+    updateUser,
+    deleteUser,
+    addTeamMember: createUser,
+    updateTeamMember: updateUser,
+    createRole,
+    updateRole,
+    deleteRole,
+    updateProfile,
+    markNotificationRead,
+    markAllNotificationsRead,
+    updateSettings,
+    selectedTaskId,
+    openTaskDrawer,
+    createTaskModalOpen,
+    createTaskDefaultProjectId,
+    openCreateTaskModal,
+    closeCreateTaskModal,
+    editingTask,
+    openEditTaskModal,
+    createProjectModalOpen,
+    openCreateProjectModal,
+    closeCreateProjectModal,
+    toasts,
+    pushToast,
+    dismissToast,
+    getMemberById,
+    getProjectById,
+  };
+
+  return (
+    <WorkspaceContext.Provider value={value}>
+      {children}
+    </WorkspaceContext.Provider>
+  );
+}
+
+export function useWorkspace() {
+  const ctx = useContext(WorkspaceContext);
+  if (!ctx) {
+    throw new Error('useWorkspace must be used inside WorkspaceProvider');
+  }
+  return ctx;
+}

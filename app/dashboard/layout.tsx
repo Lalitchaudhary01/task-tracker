@@ -1,0 +1,23 @@
+import React, { Suspense } from 'react';
+import { DashboardLayout } from '@/components/layout/DashboardLayout';
+
+export default function DashboardRootLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-dvh items-center justify-center bg-[#F8F9FB]">
+          <div className="flex items-center gap-2.5 text-xs font-medium text-slate-500">
+            <span className="h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-[#635BDB]" />
+            Loading workspace...
+          </div>
+        </div>
+      }
+    >
+      <DashboardLayout>{children}</DashboardLayout>
+    </Suspense>
+  );
+}

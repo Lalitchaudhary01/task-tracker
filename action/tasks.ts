@@ -1,0 +1,800 @@
+'use server';
+
+import { revalidatePath } from 'next/cache';
+import { prisma } from '@/lib/prisma';
+import {
+  canAccessProject,
+  canAccessTask,
+  getActionErrorMessage,
+  hasPermission,
+  requireAuth,
+  requirePermission,
+} from '@/lib/rbac';
+import { serializeTask } from '@/lib/serializers';
+import { recordAuditLog } from '@/lib/audit';
+import { nowIsoLocal } from '@/lib/domain-helpers';
+import type {
+  ActionResult,
+  Attachment,
+  Priority,
+  Task,
+  TaskStatus,
+} from '@/types';
+
+const TASK_INCLUDE = {
+  attachments: true,
+  comments: {
+    include: {
+      author: { select: { name: true, loginRole: true, role: { select: { name: true } } } },
+      replies: {
+        include: {
+          author: { select: { name: true, loginRole: true, role: { select: { name: true } } } },
+        },
+        orderBy: { createdAt: 'asc' as const },
+      },
+    },
+    orderBy: { createdAt: 'asc' as const },
+  },
+  history: { orderBy: { timestamp: 'asc' as const } },
+};
+
+export interface CreateTaskInputAction {
+  title: string;
+  description: string;
+  projectId: string;
+  assigneeId: string;
+  priority: Priority;
+  status: TaskStatus;
+  startDate: string;
+  dueDate: string;
+  attachments: Attachment[];
+}
+
+export async function createTaskAction(
+  input: CreateTaskInputAction
+): Promise<ActionResult<Task>> {
+  try {
+    const user = await requirePermission('tasks.create');
+
+    const title = input.title.trim();
+    if (!title) {
+      return { ok: false, error: 'Task title is required.' };
+    }
+
+    const project = await prisma.project.findUnique({
+      where: { id: input.projectId },
+      include: { members: { select: { userId: true } } },
+    });
+    if (!project) {
+      return { ok: false, error: 'Project not found.' };
+    }
+
+    const allowed = canAccessProject(user, {
+      id: project.id,
+      ownerId: project.ownerId,
+      departmentId: project.departmentId,
+      memberIds: project.members.map((m) => m.userId),
+    });
+    if (!allowed) {
+      return { ok: false, error: 'Forbidden: project outside your scope.' };
+    }
+
+    const projectAssigneeIds = new Set<string>([
+      project.ownerId,
+      ...project.members.map((m) => m.userId),
+    ]);
+    const assigneeId =
+      input.assigneeId ||
+      (projectAssigneeIds.has(user.id) ? user.id : project.ownerId);
+    if (!projectAssigneeIds.has(assigneeId)) {
+      return {
+        ok: false,
+        error: 'Selected assignee must be assigned to this project first.',
+      };
+    }
+
+    const taskCount = await prisma.task.count({ where: { projectId: project.id } });
+    let nextSeq = 101 + taskCount;
+    let code = `${project.code}-${nextSeq}`;
+    while (await prisma.task.findUnique({ where: { code }, select: { id: true } })) {
+      nextSeq += 1;
+      code = `${project.code}-${nextSeq}`;
+    }
+
+    const timestamp = nowIsoLocal();
+
+    const created = await prisma.task.create({
+      data: {
+        code,
+        title,
+        description: input.description.trim(),
+        projectId: project.id,
+        assignedById: user.id,
+        assigneeId,
+        priority: input.priority || 'Medium',
+        status: input.status || 'Todo',
+        startDate: input.startDate,
+        dueDate: input.dueDate,
+        createdAt: timestamp,
+        attachments: {
+          create: (input.attachments ?? []).map((att) => ({
+            name: att.name,
+            size: att.size,
+            type: att.type,
+            uploadedAt: att.uploadedAt || timestamp.slice(0, 10),
+            uploadedById: user.id,
+          })),
+        },
+        history: {
+          create: {
+            actorId: user.id,
+            action: `Created task (${input.status || 'Todo'})`,
+            timestamp,
+          },
+        },
+      },
+      include: TASK_INCLUDE,
+    });
+
+    if (assigneeId !== user.id) {
+      await prisma.notification.create({
+        data: {
+          userId: assigneeId,
+          title: `Task assigned: ${created.code}`,
+          message: `${user.name} assigned "${created.title}" to you.`,
+          timestamp,
+          read: false,
+          link: '/dashboard/tasks',
+          targetId: created.id,
+          targetType: 'task',
+        },
+      });
+    }
+
+    await recordAuditLog({
+      actor: user,
+      action: 'TASK_CREATED',
+      targetType: 'TASK',
+      targetId: created.id,
+      targetLabel: `${created.code} · ${created.title}`,
+      metadata: { projectId: project.id, assigneeId },
+    });
+
+    revalidatePath('/dashboard', 'layout');
+    return { ok: true, data: serializeTask(created) };
+  } catch (err) {
+    return {
+      ok: false,
+      error: getActionErrorMessage(err, 'Failed to create task.'),
+    };
+  }
+}
+
+export async function updateTaskAction(
+  taskId: string,
+  updates: Partial<{
+    title: string;
+    description: string;
+    projectId: string;
+    assigneeId: string;
+    priority: Priority;
+    status: TaskStatus;
+    startDate: string;
+    dueDate: string;
+    attachments: Attachment[];
+  }>
+): Promise<ActionResult<Task>> {
+  try {
+    const user = await requirePermission(['tasks.edit', 'tasks.assign']);
+
+    const existing = await prisma.task.findUnique({
+      where: { id: taskId },
+      include: {
+        project: { include: { members: { select: { userId: true } } } },
+      },
+    });
+    if (!existing) {
+      return { ok: false, error: 'Task not found.' };
+    }
+
+    const allowed = canAccessTask(
+      user,
+      {
+        id: existing.id,
+        projectId: existing.projectId,
+        assigneeId: existing.assigneeId,
+        assignedById: existing.assignedById,
+      },
+      {
+        id: existing.project.id,
+        ownerId: existing.project.ownerId,
+        departmentId: existing.project.departmentId,
+        memberIds: existing.project.members.map((m) => m.userId),
+      }
+    );
+    if (!allowed) {
+      return { ok: false, error: 'Forbidden: task outside your scope.' };
+    }
+
+    if (
+      updates.assigneeId !== undefined &&
+      updates.assigneeId !== existing.assigneeId &&
+      !hasPermission(user, 'tasks.assign')
+    ) {
+      return { ok: false, error: 'Forbidden: missing tasks.assign permission.' };
+    }
+
+    let targetProject = existing.project;
+    if (updates.projectId && updates.projectId !== existing.projectId) {
+      const nextProj = await prisma.project.findUnique({
+        where: { id: updates.projectId },
+        include: { members: { select: { userId: true } } },
+      });
+      if (!nextProj) {
+        return { ok: false, error: 'Selected project not found.' };
+      }
+      const canAccessNextProject = canAccessProject(user, {
+        id: nextProj.id,
+        ownerId: nextProj.ownerId,
+        departmentId: nextProj.departmentId,
+        memberIds: nextProj.members.map((m) => m.userId),
+      });
+      if (!canAccessNextProject) {
+        return { ok: false, error: 'Forbidden: target project outside your scope.' };
+      }
+      targetProject = nextProj;
+    }
+
+    const nextAssigneeId = updates.assigneeId ?? existing.assigneeId;
+    if (
+      (updates.assigneeId !== undefined && updates.assigneeId !== existing.assigneeId) ||
+      (updates.projectId !== undefined && updates.projectId !== existing.projectId)
+    ) {
+      const targetProjectAssigneeIds = new Set<string>([
+        targetProject.ownerId,
+        ...targetProject.members.map((m) => m.userId),
+      ]);
+      if (!targetProjectAssigneeIds.has(nextAssigneeId)) {
+        return {
+          ok: false,
+          error: 'Assignee must be an assigned member of the selected project.',
+        };
+      }
+    }
+
+    const timestamp = nowIsoLocal();
+    const notes: string[] = [];
+    if (updates.status && updates.status !== existing.status) {
+      notes.push(`Status changed from ${existing.status} to ${updates.status}`);
+    }
+    if (updates.assigneeId && updates.assigneeId !== existing.assigneeId) {
+      notes.push('Task reassigned');
+    }
+
+    const updated = await prisma.$transaction(async (tx) => {
+      if (updates.attachments !== undefined) {
+        await tx.taskAttachment.deleteMany({ where: { taskId } });
+        if (updates.attachments.length > 0) {
+          await tx.taskAttachment.createMany({
+            data: updates.attachments.map((att) => ({
+              taskId,
+              name: att.name,
+              size: att.size,
+              type: att.type,
+              uploadedAt: att.uploadedAt || timestamp.slice(0, 10),
+              uploadedById: user.id,
+            })),
+          });
+        }
+      }
+
+      return tx.task.update({
+        where: { id: taskId },
+        data: {
+          ...(updates.title !== undefined && { title: updates.title.trim() }),
+          ...(updates.description !== undefined && {
+            description: updates.description.trim(),
+          }),
+          ...(updates.projectId !== undefined && { projectId: updates.projectId }),
+          ...(updates.assigneeId !== undefined && { assigneeId: updates.assigneeId }),
+          ...(updates.priority !== undefined && { priority: updates.priority }),
+          ...(updates.status !== undefined && { status: updates.status }),
+          ...(updates.startDate !== undefined && { startDate: updates.startDate }),
+          ...(updates.dueDate !== undefined && { dueDate: updates.dueDate }),
+          history: {
+            create: {
+              actorId: user.id,
+              action: notes.length > 0 ? notes.join(' · ') : 'Updated task details',
+              timestamp,
+            },
+          },
+        },
+        include: TASK_INCLUDE,
+      });
+    });
+
+    if (updates.assigneeId && updates.assigneeId !== existing.assigneeId && updates.assigneeId !== user.id) {
+      await prisma.notification.create({
+        data: {
+          userId: updates.assigneeId,
+          title: `Task reassigned: ${updated.code}`,
+          message: `${user.name} assigned "${updated.title}" to you.`,
+          timestamp,
+          read: false,
+          link: '/dashboard/tasks',
+          targetId: updated.id,
+          targetType: 'task',
+        },
+      });
+    }
+
+    await recordAuditLog({
+      actor: user,
+      action: 'TASK_UPDATED',
+      targetType: 'TASK',
+      targetId: updated.id,
+      targetLabel: `${updated.code} · ${updated.title}`,
+    });
+
+    revalidatePath('/dashboard', 'layout');
+    return { ok: true, data: serializeTask(updated) };
+  } catch (err) {
+    return {
+      ok: false,
+      error: getActionErrorMessage(err, 'Failed to update task.'),
+    };
+  }
+}
+
+export async function updateTaskStatusAction(
+  taskId: string,
+  status: TaskStatus
+): Promise<ActionResult<Task>> {
+  try {
+    const user = await requirePermission('tasks.update_status');
+
+    const existing = await prisma.task.findUnique({
+      where: { id: taskId },
+      include: {
+        project: { include: { members: { select: { userId: true } } } },
+      },
+    });
+    if (!existing) {
+      return { ok: false, error: 'Task not found.' };
+    }
+
+    const allowed = canAccessTask(
+      user,
+      {
+        id: existing.id,
+        projectId: existing.projectId,
+        assigneeId: existing.assigneeId,
+        assignedById: existing.assignedById,
+      },
+      {
+        id: existing.project.id,
+        ownerId: existing.project.ownerId,
+        departmentId: existing.project.departmentId,
+        memberIds: existing.project.members.map((m) => m.userId),
+      }
+    );
+    if (!allowed) {
+      return { ok: false, error: 'Forbidden: task outside your scope.' };
+    }
+
+    if (user.roleName === 'EMPLOYEE' && existing.assigneeId !== user.id) {
+      return {
+        ok: false,
+        error: 'Forbidden: employees can only update status on their own assigned tasks.',
+      };
+    }
+
+    const timestamp = nowIsoLocal();
+    const updated = await prisma.task.update({
+      where: { id: taskId },
+      data: {
+        status,
+        history: {
+          create: {
+            actorId: user.id,
+            action: `Status moved to ${status}`,
+            timestamp,
+          },
+        },
+      },
+      include: TASK_INCLUDE,
+    });
+
+    await recordAuditLog({
+      actor: user,
+      action: 'TASK_STATUS_CHANGED',
+      targetType: 'TASK',
+      targetId: updated.id,
+      targetLabel: `${updated.code} · ${updated.title}`,
+      metadata: { from: existing.status, to: status },
+    });
+
+    revalidatePath('/dashboard', 'layout');
+    return { ok: true, data: serializeTask(updated) };
+  } catch (err) {
+    return {
+      ok: false,
+      error: getActionErrorMessage(err, 'Failed to update task status.'),
+    };
+  }
+}
+
+export async function deleteTaskAction(taskId: string): Promise<ActionResult> {
+  try {
+    const user = await requirePermission('tasks.delete');
+
+    const existing = await prisma.task.findUnique({
+      where: { id: taskId },
+      include: {
+        project: { include: { members: { select: { userId: true } } } },
+      },
+    });
+    if (!existing) {
+      return { ok: false, error: 'Task not found.' };
+    }
+
+    const allowed = canAccessTask(
+      user,
+      {
+        id: existing.id,
+        projectId: existing.projectId,
+        assigneeId: existing.assigneeId,
+        assignedById: existing.assignedById,
+      },
+      {
+        id: existing.project.id,
+        ownerId: existing.project.ownerId,
+        departmentId: existing.project.departmentId,
+        memberIds: existing.project.members.map((m) => m.userId),
+      }
+    );
+    if (!allowed) {
+      return { ok: false, error: 'Forbidden: task outside your scope.' };
+    }
+
+    await prisma.task.delete({ where: { id: taskId } });
+
+    await recordAuditLog({
+      actor: user,
+      action: 'TASK_DELETED',
+      targetType: 'TASK',
+      targetId: existing.id,
+      targetLabel: `${existing.code} · ${existing.title}`,
+    });
+
+    revalidatePath('/dashboard', 'layout');
+    return { ok: true, data: undefined };
+  } catch (err) {
+    return {
+      ok: false,
+      error: getActionErrorMessage(err, 'Failed to delete task.'),
+    };
+  }
+}
+
+export async function addTaskCommentAction(input: {
+  taskId: string;
+  content: string;
+  kind?: 'comment' | 'admin_note';
+  targetUserId?: string;
+}): Promise<ActionResult<Task>> {
+  try {
+    const user = await requireAuth();
+
+    if (user.roleName === 'VIEWER') {
+      return {
+        ok: false,
+        error: 'Forbidden: Viewer accounts are read-only and cannot add comments.',
+      };
+    }
+
+    const content = input.content.trim();
+    if (!content) {
+      return { ok: false, error: 'Comment content cannot be empty.' };
+    }
+
+    const task = await prisma.task.findUnique({
+      where: { id: input.taskId },
+      include: {
+        project: { include: { members: { select: { userId: true } } } },
+      },
+    });
+    if (!task) {
+      return { ok: false, error: 'Task not found.' };
+    }
+
+    const allowed = canAccessTask(
+      user,
+      {
+        id: task.id,
+        projectId: task.projectId,
+        assigneeId: task.assigneeId,
+        assignedById: task.assignedById,
+      },
+      {
+        id: task.project.id,
+        ownerId: task.project.ownerId,
+        departmentId: task.project.departmentId,
+        memberIds: task.project.members.map((m) => m.userId),
+      }
+    );
+    if (!allowed) {
+      return { ok: false, error: 'Forbidden: cannot comment on unauthorized task.' };
+    }
+
+    const targetId = input.targetUserId || task.assigneeId;
+    const resolvedKind =
+      input.kind === 'admin_note' && user.isAdmin ? 'admin_note' : 'comment';
+    const timestamp = nowIsoLocal();
+
+    const updated = await prisma.task.update({
+      where: { id: task.id },
+      data: {
+        comments: {
+          create: {
+            authorId: user.id,
+            content,
+            kind: resolvedKind,
+            targetUserId: targetId,
+            createdAt: timestamp,
+          },
+        },
+        history: {
+          create: {
+            actorId: user.id,
+            action:
+              resolvedKind === 'admin_note'
+                ? 'Added Admin change note'
+                : 'Added task comment',
+            timestamp,
+          },
+        },
+      },
+      include: TASK_INCLUDE,
+    });
+
+    if (targetId && targetId !== user.id) {
+      await prisma.notification.create({
+        data: {
+          userId: targetId,
+          title:
+            resolvedKind === 'admin_note'
+              ? `Admin note on ${task.code}`
+              : `New comment on ${task.code}`,
+          message: content.slice(0, 120),
+          timestamp,
+          read: false,
+          link: '/dashboard/tasks',
+          targetId: task.id,
+          targetType: 'task',
+        },
+      });
+    }
+
+    await recordAuditLog({
+      actor: user,
+      action: 'TASK_COMMENT_ADDED',
+      targetType: 'TASK',
+      targetId: task.id,
+      targetLabel: `${task.code} · ${task.title}`,
+      metadata: { targetUserId: targetId, kind: resolvedKind },
+    });
+
+    revalidatePath('/dashboard', 'layout');
+    return { ok: true, data: serializeTask(updated) };
+  } catch (err) {
+    return {
+      ok: false,
+      error: getActionErrorMessage(err, 'Failed to post task comment.'),
+    };
+  }
+}
+
+export async function addTaskCommentReplyAction(input: {
+  taskId: string;
+  commentId: string;
+  content: string;
+}): Promise<ActionResult<Task>> {
+  try {
+    const user = await requireAuth();
+
+    if (user.roleName === 'VIEWER') {
+      return {
+        ok: false,
+        error: 'Forbidden: Viewer accounts are read-only and cannot reply.',
+      };
+    }
+
+    const content = input.content.trim();
+    if (!content) {
+      return { ok: false, error: 'Reply cannot be empty.' };
+    }
+
+    const comment = await prisma.taskComment.findUnique({
+      where: { id: input.commentId },
+      include: {
+        task: {
+          include: {
+            project: { include: { members: { select: { userId: true } } } },
+          },
+        },
+      },
+    });
+    if (!comment || comment.taskId !== input.taskId) {
+      return { ok: false, error: 'Comment thread not found.' };
+    }
+
+    const allowed = canAccessTask(
+      user,
+      {
+        id: comment.task.id,
+        projectId: comment.task.projectId,
+        assigneeId: comment.task.assigneeId,
+        assignedById: comment.task.assignedById,
+      },
+      {
+        id: comment.task.project.id,
+        ownerId: comment.task.project.ownerId,
+        departmentId: comment.task.project.departmentId,
+        memberIds: comment.task.project.members.map((m) => m.userId),
+      }
+    );
+    if (!allowed) {
+      return {
+        ok: false,
+        error: 'Forbidden: cannot reply on unauthorized task.',
+      };
+    }
+
+    const timestamp = nowIsoLocal();
+    await prisma.taskCommentReply.create({
+      data: {
+        commentId: comment.id,
+        authorId: user.id,
+        content,
+        createdAt: timestamp,
+      },
+    });
+
+    await prisma.taskHistory.create({
+      data: {
+        taskId: comment.task.id,
+        actorId: user.id,
+        action: 'Replied to Admin note',
+        timestamp,
+      },
+    });
+
+    if (comment.authorId !== user.id) {
+      await prisma.notification.create({
+        data: {
+          userId: comment.authorId,
+          title: `Reply on ${comment.task.code}`,
+          message: `${user.name} replied: ${content.slice(0, 100)}`,
+          timestamp,
+          read: false,
+          link: '/dashboard/tasks',
+          targetId: comment.task.id,
+          targetType: 'task',
+        },
+      });
+    }
+
+    const refreshed = await prisma.task.findUniqueOrThrow({
+      where: { id: comment.task.id },
+      include: TASK_INCLUDE,
+    });
+
+    await recordAuditLog({
+      actor: user,
+      action: 'TASK_COMMENT_REPLIED',
+      targetType: 'TASK',
+      targetId: comment.task.id,
+      targetLabel: `${comment.task.code} · ${comment.task.title}`,
+    });
+
+    revalidatePath('/dashboard', 'layout');
+    return { ok: true, data: serializeTask(refreshed) };
+  } catch (err) {
+    return {
+      ok: false,
+      error: getActionErrorMessage(err, 'Failed to post reply.'),
+    };
+  }
+}
+
+export async function addTaskAttachmentAction(input: {
+  taskId: string;
+  name: string;
+  size: string;
+  type: string;
+}): Promise<ActionResult<Task>> {
+  try {
+    const user = await requireAuth();
+
+    if (user.roleName === 'VIEWER') {
+      return { ok: false, error: 'Forbidden: Viewer accounts are read-only.' };
+    }
+
+    const existing = await prisma.task.findUnique({
+      where: { id: input.taskId },
+      include: {
+        project: { include: { members: { select: { userId: true } } } },
+      },
+    });
+    if (!existing) {
+      return { ok: false, error: 'Task not found.' };
+    }
+
+    const allowed = canAccessTask(
+      user,
+      {
+        id: existing.id,
+        projectId: existing.projectId,
+        assigneeId: existing.assigneeId,
+        assignedById: existing.assignedById,
+      },
+      {
+        id: existing.project.id,
+        ownerId: existing.project.ownerId,
+        departmentId: existing.project.departmentId,
+        memberIds: existing.project.members.map((m) => m.userId),
+      }
+    );
+    if (!allowed) {
+      return { ok: false, error: 'Forbidden: task outside your scope.' };
+    }
+
+    if (user.roleName === 'EMPLOYEE' && existing.assigneeId !== user.id) {
+      return {
+        ok: false,
+        error: 'Forbidden: employees can only update status on their own assigned tasks.',
+      };
+    }
+
+    const timestamp = nowIsoLocal();
+    const updated = await prisma.task.update({
+      where: { id: existing.id },
+      data: {
+        attachments: {
+          create: {
+            name: input.name,
+            size: input.size,
+            type: input.type,
+            uploadedAt: timestamp.slice(0, 10),
+            uploadedById: user.id,
+          },
+        },
+        history: {
+          create: {
+            actorId: user.id,
+            action: `Attached file: ${input.name}`,
+            timestamp,
+          },
+        },
+      },
+      include: TASK_INCLUDE,
+    });
+
+    await recordAuditLog({
+      actor: user,
+      action: 'TASK_ATTACHMENT_ADDED',
+      targetType: 'TASK',
+      targetId: updated.id,
+      targetLabel: `${updated.code} · ${input.name}`,
+    });
+
+    revalidatePath('/dashboard', 'layout');
+    return { ok: true, data: serializeTask(updated) };
+  } catch (err) {
+    return {
+      ok: false,
+      error: getActionErrorMessage(err, 'Failed to add attachment.'),
+    };
+  }
+}

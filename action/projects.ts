@@ -1,0 +1,433 @@
+'use server';
+
+import { revalidatePath } from 'next/cache';
+import { prisma } from '@/lib/prisma';
+import {
+  canAccessProject,
+  getActionErrorMessage,
+  requirePermission,
+} from '@/lib/rbac';
+import { serializeProject } from '@/lib/serializers';
+import { recordAuditLog } from '@/lib/audit';
+import { nowIsoLocal } from '@/lib/domain-helpers';
+import type { ActionResult, DepartmentName, Project, ProjectStatus } from '@/types';
+
+export interface CreateProjectInputAction {
+  name: string;
+  code: string;
+  description: string;
+  ownerId: string;
+  memberIds: string[];
+  startDate: string;
+  deadline: string;
+  status: ProjectStatus;
+  department?: DepartmentName;
+  departmentId?: string;
+}
+
+export async function createProjectAction(
+  input: CreateProjectInputAction
+): Promise<ActionResult<Project>> {
+  try {
+    const user = await requirePermission('projects.create');
+
+    const name = input.name.trim();
+    if (!name) {
+      return { ok: false, error: 'Project name is required.' };
+    }
+
+    const baseCode = (
+      input.code.trim() ||
+      name
+        .split(/\s+/)
+        .map((w) => w[0] ?? '')
+        .join('')
+        .slice(0, 4)
+    ).toUpperCase();
+
+    const existingWithCode = await prisma.project.findUnique({
+      where: { code: baseCode },
+      select: { id: true },
+    });
+    const code = existingWithCode
+      ? `${baseCode.slice(0, 4)}-${Math.floor(10 + Math.random() * 89)}`
+      : baseCode;
+
+    const dept = input.departmentId && user.isAdmin
+      ? await prisma.department.findUnique({ where: { id: input.departmentId } })
+      : await prisma.department.findUnique({
+          where: { name: user.isAdmin ? (input.department || user.departmentName) : user.departmentName },
+        });
+    if (!dept) {
+      return { ok: false, error: 'Department not found.' };
+    }
+
+    const ownerId = input.ownerId || user.id;
+    const memberSet = new Set<string>([ownerId, ...input.memberIds]);
+
+    const created = await prisma.project.create({
+      data: {
+        code,
+        name,
+        description: input.description.trim(),
+        ownerId,
+        departmentId: dept.id,
+        status: input.status || 'Active',
+        startDate: input.startDate,
+        deadline: input.deadline,
+        members: {
+          create: Array.from(memberSet).map((memberId) => ({
+            userId: memberId,
+            projectRole: memberId === ownerId ? 'OWNER' : 'MEMBER',
+          })),
+        },
+      },
+      include: {
+        department: true,
+        members: { select: { userId: true, projectRole: true } },
+      },
+    });
+
+    const timestamp = nowIsoLocal();
+    const notifyTargets = Array.from(memberSet).filter((id) => id !== user.id);
+    if (notifyTargets.length > 0) {
+      await prisma.notification.createMany({
+        data: notifyTargets.map((targetUserId) => ({
+          userId: targetUserId,
+          title: `Added to project ${created.code}`,
+          message: `${user.name} added you to "${created.name}".`,
+          timestamp,
+          read: false,
+          link: `/dashboard/projects/${created.id}`,
+          targetId: created.id,
+          targetType: 'project',
+        })),
+      });
+    }
+
+    await recordAuditLog({
+      actor: user,
+      action: 'PROJECT_CREATED',
+      targetType: 'PROJECT',
+      targetId: created.id,
+      targetLabel: `${created.code} · ${created.name}`,
+      metadata: { department: dept.name, memberCount: memberSet.size },
+    });
+
+    revalidatePath('/dashboard', 'layout');
+    return { ok: true, data: serializeProject(created) };
+  } catch (err) {
+    return {
+      ok: false,
+      error: getActionErrorMessage(err, 'Failed to create project.'),
+    };
+  }
+}
+
+export async function updateProjectAction(
+  projectId: string,
+  updates: Partial<{
+    name: string;
+    code: string;
+    description: string;
+    ownerId: string;
+    memberIds: string[];
+    startDate: string;
+    deadline: string;
+    status: ProjectStatus;
+    department: DepartmentName;
+  }>
+): Promise<ActionResult<Project>> {
+  try {
+    const canManageMembersOnly =
+      updates.memberIds !== undefined &&
+      Object.keys(updates).length === 1;
+
+    const user = await requirePermission(
+      canManageMembersOnly ? ['projects.manage_members', 'projects.edit'] : 'projects.edit'
+    );
+
+    const existing = await prisma.project.findUnique({
+      where: { id: projectId },
+      include: {
+        department: true,
+        members: { select: { userId: true, projectRole: true } },
+      },
+    });
+
+    if (!existing) {
+      return { ok: false, error: 'Project not found.' };
+    }
+
+    const allowed = canAccessProject(user, {
+      id: existing.id,
+      ownerId: existing.ownerId,
+      departmentId: existing.departmentId,
+      memberIds: existing.members.map((m) => m.userId),
+    });
+
+    if (!allowed) {
+      return { ok: false, error: 'Forbidden: outside authorized project scope.' };
+    }
+
+    let nextDepartmentId = existing.departmentId;
+    if (updates.department && user.isAdmin) {
+      const dept = await prisma.department.findUnique({
+        where: { name: updates.department },
+      });
+      if (dept) {
+        nextDepartmentId = dept.id;
+      }
+    }
+
+    const nextOwnerId = updates.ownerId ?? existing.ownerId;
+
+    const updated = await prisma.$transaction(async (tx) => {
+      if (updates.memberIds !== undefined) {
+        const nextMemberSet = new Set<string>([nextOwnerId, ...updates.memberIds]);
+        await tx.projectMember.deleteMany({
+          where: {
+            projectId,
+            userId: { notIn: Array.from(nextMemberSet) },
+          },
+        });
+        for (const memberId of nextMemberSet) {
+          await tx.projectMember.upsert({
+            where: {
+              projectId_userId: { projectId, userId: memberId },
+            },
+            update: {
+              projectRole: memberId === nextOwnerId ? 'OWNER' : 'MEMBER',
+            },
+            create: {
+              projectId,
+              userId: memberId,
+              projectRole: memberId === nextOwnerId ? 'OWNER' : 'MEMBER',
+            },
+          });
+        }
+      }
+
+      return tx.project.update({
+        where: { id: projectId },
+        data: {
+          ...(updates.name !== undefined && { name: updates.name.trim() }),
+          ...(updates.code !== undefined && {
+            code: updates.code.trim().toUpperCase(),
+          }),
+          ...(updates.description !== undefined && {
+            description: updates.description.trim(),
+          }),
+          ...(updates.ownerId !== undefined && { ownerId: updates.ownerId }),
+          ...(nextDepartmentId !== existing.departmentId && {
+            departmentId: nextDepartmentId,
+          }),
+          ...(updates.status !== undefined && { status: updates.status }),
+          ...(updates.startDate !== undefined && {
+            startDate: updates.startDate,
+          }),
+          ...(updates.deadline !== undefined && { deadline: updates.deadline }),
+        },
+        include: {
+          department: true,
+          members: { select: { userId: true, projectRole: true } },
+        },
+      });
+    });
+
+    await recordAuditLog({
+      actor: user,
+      action: 'PROJECT_UPDATED',
+      targetType: 'PROJECT',
+      targetId: updated.id,
+      targetLabel: `${updated.code} · ${updated.name}`,
+    });
+
+    revalidatePath('/dashboard', 'layout');
+    return { ok: true, data: serializeProject(updated) };
+  } catch (err) {
+    return {
+      ok: false,
+      error: getActionErrorMessage(err, 'Failed to update project.'),
+    };
+  }
+}
+
+export async function deleteProjectAction(
+  projectId: string
+): Promise<ActionResult> {
+  try {
+    const user = await requirePermission('projects.delete');
+
+    const existing = await prisma.project.findUnique({
+      where: { id: projectId },
+      include: { members: { select: { userId: true } } },
+    });
+
+    if (!existing) {
+      return { ok: false, error: 'Project not found.' };
+    }
+
+    const allowed = canAccessProject(user, {
+      id: existing.id,
+      ownerId: existing.ownerId,
+      departmentId: existing.departmentId,
+      memberIds: existing.members.map((m) => m.userId),
+    });
+    if (!allowed) {
+      return { ok: false, error: 'Forbidden: outside project scope.' };
+    }
+
+    await prisma.project.delete({ where: { id: projectId } });
+
+    await recordAuditLog({
+      actor: user,
+      action: 'PROJECT_DELETED',
+      targetType: 'PROJECT',
+      targetId: existing.id,
+      targetLabel: `${existing.code} · ${existing.name}`,
+    });
+
+    revalidatePath('/dashboard', 'layout');
+    return { ok: true, data: undefined };
+  } catch (err) {
+    return {
+      ok: false,
+      error: getActionErrorMessage(err, 'Failed to delete project.'),
+    };
+  }
+}
+
+export async function addProjectMemberAction(
+  projectId: string,
+  userId: string,
+  projectRole = 'MEMBER'
+): Promise<ActionResult<Project>> {
+  try {
+    const user = await requirePermission(['projects.manage_members', 'projects.edit']);
+
+    const existing = await prisma.project.findUnique({
+      where: { id: projectId },
+      include: { members: { select: { userId: true } } },
+    });
+    if (!existing) {
+      return { ok: false, error: 'Project not found.' };
+    }
+    if (
+      !canAccessProject(user, {
+        id: existing.id,
+        ownerId: existing.ownerId,
+        departmentId: existing.departmentId,
+        memberIds: existing.members.map((m) => m.userId),
+      })
+    ) {
+      return { ok: false, error: 'Forbidden: outside project scope.' };
+    }
+
+    await prisma.projectMember.upsert({
+      where: { projectId_userId: { projectId, userId } },
+      update: { projectRole },
+      create: { projectId, userId, projectRole },
+    });
+
+    const refreshed = await prisma.project.findUniqueOrThrow({
+      where: { id: projectId },
+      include: {
+        department: true,
+        members: { select: { userId: true, projectRole: true } },
+      },
+    });
+
+    revalidatePath('/dashboard', 'layout');
+    return { ok: true, data: serializeProject(refreshed) };
+  } catch (err) {
+    return {
+      ok: false,
+      error: getActionErrorMessage(err, 'Failed to add member to project.'),
+    };
+  }
+}
+
+export async function getProjectByIdAction(
+  projectId: string
+): Promise<{ ok: true; data: Project } | { ok: false; status: number; error: string }> {
+  try {
+    const user = await requirePermission('projects.view');
+    const existing = await prisma.project.findUnique({
+      where: { id: projectId },
+      include: {
+        department: true,
+        members: { select: { userId: true, projectRole: true } },
+      },
+    });
+    if (!existing) {
+      return { ok: false, status: 404, error: 'Project not found.' };
+    }
+    const allowed = canAccessProject(user, {
+      id: existing.id,
+      ownerId: existing.ownerId,
+      departmentId: existing.departmentId,
+      memberIds: existing.members.map((m) => m.userId),
+    });
+    if (!allowed) {
+      return { ok: false, status: 403, error: 'Project access denied.' };
+    }
+    return { ok: true, data: serializeProject(existing) };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 403,
+      error: getActionErrorMessage(err, 'Project access denied.'),
+    };
+  }
+}
+
+export async function removeProjectMemberAction(
+  projectId: string,
+  userId: string
+): Promise<ActionResult<Project>> {
+  try {
+    const user = await requirePermission(['projects.manage_members', 'projects.edit']);
+
+    const existing = await prisma.project.findUnique({
+      where: { id: projectId },
+      include: { members: { select: { userId: true } } },
+    });
+    if (!existing) {
+      return { ok: false, error: 'Project not found.' };
+    }
+    if (existing.ownerId === userId) {
+      return { ok: false, error: 'Cannot remove the project owner.' };
+    }
+    if (
+      !canAccessProject(user, {
+        id: existing.id,
+        ownerId: existing.ownerId,
+        departmentId: existing.departmentId,
+        memberIds: existing.members.map((m) => m.userId),
+      })
+    ) {
+      return { ok: false, error: 'Forbidden: outside project scope.' };
+    }
+
+    await prisma.projectMember.deleteMany({
+      where: { projectId, userId },
+    });
+
+    const refreshed = await prisma.project.findUniqueOrThrow({
+      where: { id: projectId },
+      include: {
+        department: true,
+        members: { select: { userId: true, projectRole: true } },
+      },
+    });
+
+    revalidatePath('/dashboard', 'layout');
+    return { ok: true, data: serializeProject(refreshed) };
+  } catch (err) {
+    return {
+      ok: false,
+      error: getActionErrorMessage(err, 'Failed to remove project member.'),
+    };
+  }
+}
