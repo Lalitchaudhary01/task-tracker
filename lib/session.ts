@@ -4,10 +4,14 @@ export const SESSION_COOKIE_NAME = 'arthovista_session';
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
 
 function getSecret(): string {
-  return (
-    process.env.AUTH_SECRET ||
-    'arthovista-rbac-session-secret-change-in-production-2026'
-  );
+  const secret = process.env.AUTH_SECRET;
+  if (secret && secret.trim().length > 0) {
+    return secret;
+  }
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('AUTH_SECRET environment variable must be configured.');
+  }
+  return 'local-dev-only-session-key';
 }
 
 export interface SessionPayload {
