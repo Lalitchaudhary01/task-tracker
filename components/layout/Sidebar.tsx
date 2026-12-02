@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
@@ -281,21 +282,15 @@ export function SidebarContent({
               collapsed && 'justify-center'
             )}
           >
-            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#635BDB] text-white shadow-xs">
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                aria-hidden="true"
-              >
-                <path
-                  d="M4 17L10.5 5L14.5 12.5L17.5 8.5L20 17H4Z"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinejoin="round"
-                />
-              </svg>
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-white p-0.5 shadow-xs">
+              <Image
+                src="/arthovista-logo.png"
+                alt="ArthoVista"
+                width={24}
+                height={24}
+                priority
+                className="h-full w-full object-contain"
+              />
             </div>
             {!collapsed && (
               <>

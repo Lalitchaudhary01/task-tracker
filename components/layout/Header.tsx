@@ -177,7 +177,7 @@ export function Header({ onOpenMobileNav }: HeaderProps) {
           {breadcrumbs.map((crumb, idx) => {
             const isLast = idx === breadcrumbs.length - 1;
             return (
-              <React.Fragment key={crumb.href}>
+              <React.Fragment key={`${idx}-${crumb.href}`}>
                 {idx > 0 && (
                   <ChevronRight className="h-3.5 w-3.5 text-slate-300 shrink-0" />
                 )}
