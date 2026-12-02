@@ -2,7 +2,11 @@
 
 import { prisma } from '@/lib/prisma';
 import { ADMIN_ONLY_PERMISSION_KEYS } from '@/lib/permissions-catalog';
-import { getActionErrorMessage, requireAdmin } from '@/lib/rbac';
+import {
+  getActionErrorMessage,
+  invalidateAuthCache,
+  requireAdmin,
+} from '@/lib/rbac';
 import { recordAuditLog } from '@/lib/audit';
 import type { ActionResult, PermissionKey, RoleDefinition } from '@/types';
 
@@ -176,6 +180,7 @@ export async function updateRolePermissionsAction(
       metadata: { permissions },
     });
 
+    invalidateAuthCache();
     return {
       ok: true,
       data: {

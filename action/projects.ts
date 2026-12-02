@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import {
   canAccessProject,
   getActionErrorMessage,
+  invalidateAuthCache,
   requirePermission,
 } from '@/lib/rbac';
 import { serializeProject } from '@/lib/serializers';
@@ -44,19 +45,26 @@ export async function createProjectAction(
         .slice(0, 4)
     ).toUpperCase();
 
-    const existingWithCode = await prisma.project.findUnique({
-      where: { code: baseCode },
-      select: { id: true },
-    });
+    const [existingWithCode, dept] = await Promise.all([
+      prisma.project.findUnique({
+        where: { code: baseCode },
+        select: { id: true },
+      }),
+      input.departmentId && user.isAdmin
+        ? prisma.department.findUnique({ where: { id: input.departmentId } })
+        : prisma.department.findUnique({
+            where: {
+              name: user.isAdmin
+                ? input.department || user.departmentName
+                : user.departmentName,
+            },
+          }),
+    ]);
+
     const code = existingWithCode
       ? `${baseCode.slice(0, 4)}-${Math.floor(10 + Math.random() * 89)}`
       : baseCode;
 
-    const dept = input.departmentId && user.isAdmin
-      ? await prisma.department.findUnique({ where: { id: input.departmentId } })
-      : await prisma.department.findUnique({
-          where: { name: user.isAdmin ? (input.department || user.departmentName) : user.departmentName },
-        });
     if (!dept) {
       return { ok: false, error: 'Department not found.' };
     }
@@ -89,30 +97,33 @@ export async function createProjectAction(
 
     const timestamp = nowIsoLocal();
     const notifyTargets = Array.from(memberSet).filter((id) => id !== user.id);
-    if (notifyTargets.length > 0) {
-      await prisma.notification.createMany({
-        data: notifyTargets.map((targetUserId) => ({
-          userId: targetUserId,
-          title: `Added to project ${created.code}`,
-          message: `${user.name} added you to "${created.name}".`,
-          timestamp,
-          read: false,
-          link: `/dashboard/projects/${created.id}`,
-          targetId: created.id,
-          targetType: 'project',
-        })),
-      });
-    }
 
-    await recordAuditLog({
-      actor: user,
-      action: 'PROJECT_CREATED',
-      targetType: 'PROJECT',
-      targetId: created.id,
-      targetLabel: `${created.code} · ${created.name}`,
-      metadata: { department: dept.name, memberCount: memberSet.size },
-    });
+    await Promise.all([
+      notifyTargets.length > 0
+        ? prisma.notification.createMany({
+            data: notifyTargets.map((targetUserId) => ({
+              userId: targetUserId,
+              title: `Added to project ${created.code}`,
+              message: `${user.name} added you to "${created.name}".`,
+              timestamp,
+              read: false,
+              link: `/dashboard/projects/${created.id}`,
+              targetId: created.id,
+              targetType: 'project',
+            })),
+          })
+        : Promise.resolve(),
+      recordAuditLog({
+        actor: user,
+        action: 'PROJECT_CREATED',
+        targetType: 'PROJECT',
+        targetId: created.id,
+        targetLabel: `${created.code} · ${created.name}`,
+        metadata: { department: dept.name, memberCount: memberSet.size },
+      }),
+    ]);
 
+    invalidateAuthCache();
     return { ok: true, data: serializeProject(created) };
   } catch (err) {
     return {
@@ -241,6 +252,7 @@ export async function updateProjectAction(
       targetLabel: `${updated.code} · ${updated.name}`,
     });
 
+    invalidateAuthCache();
     return { ok: true, data: serializeProject(updated) };
   } catch (err) {
     return {
@@ -275,16 +287,18 @@ export async function deleteProjectAction(
       return { ok: false, error: 'Forbidden: outside project scope.' };
     }
 
-    await prisma.project.delete({ where: { id: projectId } });
+    await Promise.all([
+      prisma.project.delete({ where: { id: projectId } }),
+      recordAuditLog({
+        actor: user,
+        action: 'PROJECT_DELETED',
+        targetType: 'PROJECT',
+        targetId: existing.id,
+        targetLabel: `${existing.code} · ${existing.name}`,
+      }),
+    ]);
 
-    await recordAuditLog({
-      actor: user,
-      action: 'PROJECT_DELETED',
-      targetType: 'PROJECT',
-      targetId: existing.id,
-      targetLabel: `${existing.code} · ${existing.name}`,
-    });
-
+    invalidateAuthCache();
     return { ok: true, data: undefined };
   } catch (err) {
     return {
@@ -334,6 +348,7 @@ export async function addProjectMemberAction(
       },
     });
 
+    invalidateAuthCache(userId);
     return { ok: true, data: serializeProject(refreshed) };
   } catch (err) {
     return {
@@ -417,6 +432,7 @@ export async function removeProjectMemberAction(
       },
     });
 
+    invalidateAuthCache(userId);
     return { ok: true, data: serializeProject(refreshed) };
   } catch (err) {
     return {

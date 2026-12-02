@@ -55,7 +55,35 @@ export interface TaskScopeTarget {
   assignedById: string;
 }
 
+const AUTH_CACHE_TTL_MS = 4000;
+
+const globalForAuthCache = globalThis as unknown as {
+  __arthovistaAuthCache?: Map<string, { user: AuthUser; expiresAt: number }>;
+};
+
+function getAuthCache() {
+  if (!globalForAuthCache.__arthovistaAuthCache) {
+    globalForAuthCache.__arthovistaAuthCache = new Map();
+  }
+  return globalForAuthCache.__arthovistaAuthCache;
+}
+
+export function invalidateAuthCache(userId?: string): void {
+  const cache = getAuthCache();
+  if (userId) {
+    cache.delete(userId);
+  } else {
+    cache.clear();
+  }
+}
+
 export async function loadAuthUserById(userId: string): Promise<AuthUser | null> {
+  const cache = getAuthCache();
+  const cached = cache.get(userId);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.user;
+  }
+
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: {
@@ -89,34 +117,67 @@ export async function loadAuthUserById(userId: string): Promise<AuthUser | null>
         },
       },
       department: { select: { name: true } },
-      projectMemberships: { select: { projectId: true } },
-      ownedProjects: { select: { id: true } },
-      assignedTasks: {
-        select: { projectId: true },
-        distinct: ['projectId'],
-      },
-      leadReports: { select: { id: true } },
-      directReports: { select: { id: true } },
     },
   });
 
   if (!user || user.status !== 'ACTIVE') {
+    cache.delete(userId);
     return null;
   }
 
+  const isAdmin = user.role.isAdmin || user.role.name === 'ADMIN';
   const permissions = user.role.rolePermissions.map(
     (rp) => rp.permission.key as PermissionKey
   );
 
-  return {
+  let memberProjectIds = new Set<string>();
+  let ownedProjectIds = new Set<string>();
+  let assignedTaskProjectIds = new Set<string>();
+  let directLeadReportIds = new Set<string>();
+  let directManagerReportIds = new Set<string>();
+
+  if (!isAdmin) {
+    const [memberships, owned, assigned, leadReports, directReports] =
+      await Promise.all([
+        prisma.projectMember.findMany({
+          where: { userId },
+          select: { projectId: true },
+        }),
+        prisma.project.findMany({
+          where: { ownerId: userId },
+          select: { id: true },
+        }),
+        prisma.task.findMany({
+          where: { assigneeId: userId },
+          select: { projectId: true },
+          distinct: ['projectId'],
+        }),
+        prisma.user.findMany({
+          where: { teamLeadId: userId },
+          select: { id: true },
+        }),
+        prisma.user.findMany({
+          where: { managerId: userId },
+          select: { id: true },
+        }),
+      ]);
+
+    memberProjectIds = new Set(memberships.map((m) => m.projectId));
+    ownedProjectIds = new Set(owned.map((p) => p.id));
+    assignedTaskProjectIds = new Set(assigned.map((t) => t.projectId));
+    directLeadReportIds = new Set(leadReports.map((r) => r.id));
+    directManagerReportIds = new Set(directReports.map((r) => r.id));
+  }
+
+  const authUser: AuthUser = {
     id: user.id,
     name: user.name,
     email: user.email,
-    loginRole: normalizeLoginRole(user.loginRole, user.department.name, user.role.isAdmin || user.role.name === 'ADMIN'),
+    loginRole: normalizeLoginRole(user.loginRole, user.department.name, isAdmin),
     roleTitle: user.roleTitle,
     roleId: user.roleId,
     roleName: user.role.name as UserRole,
-    isAdmin: user.role.isAdmin || user.role.name === 'ADMIN',
+    isAdmin,
     isSystemRole: user.role.isSystem,
     departmentId: user.departmentId,
     departmentName: user.department.name,
@@ -131,12 +192,15 @@ export async function loadAuthUserById(userId: string): Promise<AuthUser | null>
     joinedDate: user.joinedDate,
     bio: user.bio,
     permissions,
-    memberProjectIds: new Set(user.projectMemberships.map((m) => m.projectId)),
-    ownedProjectIds: new Set(user.ownedProjects.map((p) => p.id)),
-    assignedTaskProjectIds: new Set(user.assignedTasks.map((t) => t.projectId)),
-    directLeadReportIds: new Set(user.leadReports.map((r) => r.id)),
-    directManagerReportIds: new Set(user.directReports.map((r) => r.id)),
+    memberProjectIds,
+    ownedProjectIds,
+    assignedTaskProjectIds,
+    directLeadReportIds,
+    directManagerReportIds,
   };
+
+  cache.set(userId, { user: authUser, expiresAt: Date.now() + AUTH_CACHE_TTL_MS });
+  return authUser;
 }
 
 export async function getAuthenticatedUser(): Promise<AuthUser | null> {

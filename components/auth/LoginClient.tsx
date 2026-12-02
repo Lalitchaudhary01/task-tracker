@@ -84,6 +84,7 @@ export function LoginClient() {
   }, [authReady, isAuthenticated, router]);
 
   useEffect(() => {
+    router.prefetch('/dashboard');
     let active = true;
     getAuthStatusAction()
       .then(async (status) => {

@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { hashPassword } from '@/lib/password';
 import {
   getActionErrorMessage,
+  invalidateAuthCache,
   normalizeLoginRole,
   requireAdmin,
   requirePermission,
@@ -348,6 +349,7 @@ export async function updateTeamMemberAction(
         : {},
     });
 
+    invalidateAuthCache(userId);
     return { ok: true, data: serializeUser(updated) };
   } catch (err) {
     return {
@@ -406,6 +408,7 @@ export async function deleteTeamMemberAction(
       targetLabel: `${existing.name} (${existing.email})`,
     });
 
+    invalidateAuthCache(userId);
     return { ok: true, data: undefined };
   } catch (err) {
     return {

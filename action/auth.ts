@@ -12,13 +12,23 @@ import {
 import {
   getAuthenticatedUser,
   getActionErrorMessage,
+  invalidateAuthCache,
   loadAuthUserById,
   normalizeLoginRole,
+  type AuthUser,
 } from '@/lib/rbac';
+import { loadWorkspaceBundleForUser } from '@/lib/workspace-loader';
 import { serializeAuthUser } from '@/lib/serializers';
 import { recordAuditLog } from '@/lib/audit';
 import { computeInitials, todayYmdLocal } from '@/lib/domain-helpers';
-import type { ActionResult, LoginRole, TeamMember } from '@/types';
+import type {
+  ActionResult,
+  LoginRole,
+  PermissionKey,
+  TeamMember,
+  UserRole,
+  WorkspaceBundle,
+} from '@/types';
 
 export interface AuthSessionStatus {
   authenticated: boolean;
@@ -59,9 +69,8 @@ export async function loginAction(input: {
   email: string;
   password: string;
   role?: LoginRole;
-}): Promise<ActionResult<{ user: TeamMember }>> {
+}): Promise<ActionResult<{ user: TeamMember; workspace: WorkspaceBundle }>> {
   try {
-    await ensureSystemCatalog();
     const email = input.email.trim().toLowerCase();
     const password = input.password ?? '';
 
@@ -73,10 +82,33 @@ export async function loginAction(input: {
       where: { email },
       select: {
         id: true,
+        name: true,
+        email: true,
         passwordHash: true,
         loginRole: true,
+        roleTitle: true,
+        roleId: true,
+        departmentId: true,
+        teamId: true,
+        managerId: true,
+        teamLeadId: true,
         status: true,
-        role: { select: { name: true, isAdmin: true } },
+        availability: true,
+        avatarColor: true,
+        initials: true,
+        location: true,
+        joinedDate: true,
+        bio: true,
+        role: {
+          select: {
+            name: true,
+            isAdmin: true,
+            isSystem: true,
+            rolePermissions: {
+              select: { permission: { select: { key: true } } },
+            },
+          },
+        },
         department: { select: { name: true } },
       },
     });
@@ -92,10 +124,11 @@ export async function loginAction(input: {
       };
     }
 
+    const isAdmin = dbUser.role.isAdmin || dbUser.role.name === 'ADMIN';
     const userLoginRole = normalizeLoginRole(
       dbUser.loginRole,
       dbUser.department.name,
-      dbUser.role.isAdmin || dbUser.role.name === 'ADMIN'
+      isAdmin
     );
 
     if (input.role && input.role !== userLoginRole) {
@@ -105,25 +138,93 @@ export async function loginAction(input: {
       };
     }
 
-    const authUser = await loadAuthUserById(dbUser.id);
-    if (!authUser) {
-      return { ok: false, error: 'Unable to load active user session.' };
+    let memberProjectIds = new Set<string>();
+    let ownedProjectIds = new Set<string>();
+    let assignedTaskProjectIds = new Set<string>();
+    let directLeadReportIds = new Set<string>();
+    let directManagerReportIds = new Set<string>();
+
+    if (!isAdmin) {
+      const [memberships, owned, assigned, leadReports, directReports] =
+        await Promise.all([
+          prisma.projectMember.findMany({
+            where: { userId: dbUser.id },
+            select: { projectId: true },
+          }),
+          prisma.project.findMany({
+            where: { ownerId: dbUser.id },
+            select: { id: true },
+          }),
+          prisma.task.findMany({
+            where: { assigneeId: dbUser.id },
+            select: { projectId: true },
+            distinct: ['projectId'],
+          }),
+          prisma.user.findMany({
+            where: { teamLeadId: dbUser.id },
+            select: { id: true },
+          }),
+          prisma.user.findMany({
+            where: { managerId: dbUser.id },
+            select: { id: true },
+          }),
+        ]);
+      memberProjectIds = new Set(memberships.map((m) => m.projectId));
+      ownedProjectIds = new Set(owned.map((p) => p.id));
+      assignedTaskProjectIds = new Set(assigned.map((t) => t.projectId));
+      directLeadReportIds = new Set(leadReports.map((r) => r.id));
+      directManagerReportIds = new Set(directReports.map((r) => r.id));
     }
 
-    const token = await createSessionToken(dbUser.id);
+    const authUser: AuthUser = {
+      id: dbUser.id,
+      name: dbUser.name,
+      email: dbUser.email,
+      loginRole: userLoginRole,
+      roleTitle: dbUser.roleTitle,
+      roleId: dbUser.roleId,
+      roleName: dbUser.role.name as UserRole,
+      isAdmin,
+      isSystemRole: dbUser.role.isSystem,
+      departmentId: dbUser.departmentId,
+      departmentName: dbUser.department.name,
+      teamId: dbUser.teamId,
+      managerId: dbUser.managerId,
+      teamLeadId: dbUser.teamLeadId,
+      status: dbUser.status as 'ACTIVE' | 'INACTIVE',
+      availability: dbUser.availability,
+      avatarColor: dbUser.avatarColor,
+      initials: dbUser.initials,
+      location: dbUser.location,
+      joinedDate: dbUser.joinedDate,
+      bio: dbUser.bio,
+      permissions: dbUser.role.rolePermissions.map(
+        (rp) => rp.permission.key as PermissionKey
+      ),
+      memberProjectIds,
+      ownedProjectIds,
+      assignedTaskProjectIds,
+      directLeadReportIds,
+      directManagerReportIds,
+    };
+
+    const [workspace, token] = await Promise.all([
+      loadWorkspaceBundleForUser(authUser),
+      createSessionToken(dbUser.id),
+      recordAuditLog({
+        actor: authUser,
+        action: 'AUTH_LOGIN',
+        targetType: 'AUTH',
+        targetId: authUser.id,
+        targetLabel: `${authUser.name} (${authUser.email})`,
+        metadata: { loginRole: authUser.loginRole, systemRole: authUser.roleName },
+      }),
+    ]);
+
     const cookieStore = await cookies();
     cookieStore.set(SESSION_COOKIE_NAME, token, SESSION_COOKIE_OPTIONS);
 
-    await recordAuditLog({
-      actor: authUser,
-      action: 'AUTH_LOGIN',
-      targetType: 'AUTH',
-      targetId: authUser.id,
-      targetLabel: `${authUser.name} (${authUser.email})`,
-      metadata: { loginRole: authUser.loginRole, systemRole: authUser.roleName },
-    });
-
-    return { ok: true, data: { user: serializeAuthUser(authUser) } };
+    return { ok: true, data: { user: workspace.currentUser, workspace } };
   } catch (err) {
     return {
       ok: false,
@@ -322,7 +423,10 @@ export async function registerDepartmentUserAction(input: {
 export async function logoutAction(): Promise<ActionResult> {
   try {
     const authUser = await getAuthenticatedUser();
+    const cookieStore = await cookies();
+    cookieStore.delete(SESSION_COOKIE_NAME);
     if (authUser) {
+      invalidateAuthCache(authUser.id);
       await recordAuditLog({
         actor: authUser,
         action: 'AUTH_LOGOUT',
@@ -331,9 +435,6 @@ export async function logoutAction(): Promise<ActionResult> {
         targetLabel: `${authUser.name} (${authUser.email})`,
       });
     }
-
-    const cookieStore = await cookies();
-    cookieStore.delete(SESSION_COOKIE_NAME);
     return { ok: true, data: undefined };
   } catch (err) {
     return { ok: false, error: getActionErrorMessage(err, 'Logout failed.') };

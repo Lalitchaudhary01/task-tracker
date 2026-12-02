@@ -6,6 +6,7 @@ import {
   canAccessTask,
   getActionErrorMessage,
   hasPermission,
+  invalidateAuthCache,
   requireAuth,
   requirePermission,
 } from '@/lib/rbac';
@@ -60,10 +61,16 @@ export async function createTaskAction(
       return { ok: false, error: 'Task title is required.' };
     }
 
-    const project = await prisma.project.findUnique({
-      where: { id: input.projectId },
-      include: { members: { select: { userId: true } } },
-    });
+    const [project, existingProjectTasks] = await Promise.all([
+      prisma.project.findUnique({
+        where: { id: input.projectId },
+        include: { members: { select: { userId: true } } },
+      }),
+      prisma.task.findMany({
+        where: { projectId: input.projectId },
+        select: { code: true },
+      }),
+    ]);
     if (!project) {
       return { ok: false, error: 'Project not found.' };
     }
@@ -92,10 +99,10 @@ export async function createTaskAction(
       };
     }
 
-    const taskCount = await prisma.task.count({ where: { projectId: project.id } });
-    let nextSeq = 101 + taskCount;
+    const existingCodes = new Set(existingProjectTasks.map((t) => t.code));
+    let nextSeq = 101 + existingProjectTasks.length;
     let code = `${project.code}-${nextSeq}`;
-    while (await prisma.task.findUnique({ where: { code }, select: { id: true } })) {
+    while (existingCodes.has(code)) {
       nextSeq += 1;
       code = `${project.code}-${nextSeq}`;
     }
@@ -135,30 +142,32 @@ export async function createTaskAction(
       include: TASK_INCLUDE,
     });
 
-    if (assigneeId !== user.id) {
-      await prisma.notification.create({
-        data: {
-          userId: assigneeId,
-          title: `Task assigned: ${created.code}`,
-          message: `${user.name} assigned "${created.title}" to you.`,
-          timestamp,
-          read: false,
-          link: '/dashboard/tasks',
-          targetId: created.id,
-          targetType: 'task',
-        },
-      });
-    }
+    await Promise.all([
+      assigneeId !== user.id
+        ? prisma.notification.create({
+            data: {
+              userId: assigneeId,
+              title: `Task assigned: ${created.code}`,
+              message: `${user.name} assigned "${created.title}" to you.`,
+              timestamp,
+              read: false,
+              link: '/dashboard/tasks',
+              targetId: created.id,
+              targetType: 'task',
+            },
+          })
+        : Promise.resolve(),
+      recordAuditLog({
+        actor: user,
+        action: 'TASK_CREATED',
+        targetType: 'TASK',
+        targetId: created.id,
+        targetLabel: `${created.code} · ${created.title}`,
+        metadata: { projectId: project.id, assigneeId },
+      }),
+    ]);
 
-    await recordAuditLog({
-      actor: user,
-      action: 'TASK_CREATED',
-      targetType: 'TASK',
-      targetId: created.id,
-      targetLabel: `${created.code} · ${created.title}`,
-      metadata: { projectId: project.id, assigneeId },
-    });
-
+    invalidateAuthCache(assigneeId);
     return { ok: true, data: serializeTask(created) };
   } catch (err) {
     return {
@@ -311,28 +320,39 @@ export async function updateTaskAction(
       });
     });
 
-    if (updates.assigneeId && updates.assigneeId !== existing.assigneeId && updates.assigneeId !== user.id) {
-      await prisma.notification.create({
-        data: {
-          userId: updates.assigneeId,
-          title: `Task reassigned: ${updated.code}`,
-          message: `${user.name} assigned "${updated.title}" to you.`,
-          timestamp,
-          read: false,
-          link: '/dashboard/tasks',
-          targetId: updated.id,
-          targetType: 'task',
-        },
-      });
-    }
+    const reassigned = Boolean(
+      updates.assigneeId &&
+        updates.assigneeId !== existing.assigneeId &&
+        updates.assigneeId !== user.id
+    );
 
-    await recordAuditLog({
-      actor: user,
-      action: 'TASK_UPDATED',
-      targetType: 'TASK',
-      targetId: updated.id,
-      targetLabel: `${updated.code} · ${updated.title}`,
-    });
+    await Promise.all([
+      reassigned && updates.assigneeId
+        ? prisma.notification.create({
+            data: {
+              userId: updates.assigneeId,
+              title: `Task reassigned: ${updated.code}`,
+              message: `${user.name} assigned "${updated.title}" to you.`,
+              timestamp,
+              read: false,
+              link: '/dashboard/tasks',
+              targetId: updated.id,
+              targetType: 'task',
+            },
+          })
+        : Promise.resolve(),
+      recordAuditLog({
+        actor: user,
+        action: 'TASK_UPDATED',
+        targetType: 'TASK',
+        targetId: updated.id,
+        targetLabel: `${updated.code} · ${updated.title}`,
+      }),
+    ]);
+
+    if (updates.assigneeId && updates.assigneeId !== existing.assigneeId) {
+      invalidateAuthCache();
+    }
 
     return { ok: true, data: serializeTask(updated) };
   } catch (err) {
@@ -453,15 +473,16 @@ export async function deleteTaskAction(taskId: string): Promise<ActionResult> {
       return { ok: false, error: 'Forbidden: task outside your scope.' };
     }
 
-    await prisma.task.delete({ where: { id: taskId } });
-
-    await recordAuditLog({
-      actor: user,
-      action: 'TASK_DELETED',
-      targetType: 'TASK',
-      targetId: existing.id,
-      targetLabel: `${existing.code} · ${existing.title}`,
-    });
+    await Promise.all([
+      prisma.task.delete({ where: { id: taskId } }),
+      recordAuditLog({
+        actor: user,
+        action: 'TASK_DELETED',
+        targetType: 'TASK',
+        targetId: existing.id,
+        targetLabel: `${existing.code} · ${existing.title}`,
+      }),
+    ]);
 
     return { ok: true, data: undefined };
   } catch (err) {

@@ -372,12 +372,27 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const tasksRef = useRef<Task[]>(tasks);
+  const projectsRef = useRef<Project[]>(projects);
+  const departmentsRef = useRef<DepartmentItem[]>(departments);
+  const notesRef = useRef<WorkspaceNote[]>(notes);
   const currentMemberRef = useRef<TeamMember | null>(currentMember);
   const refreshInFlightRef = useRef<Promise<void> | null>(null);
 
   useEffect(() => {
     tasksRef.current = tasks;
   }, [tasks]);
+
+  useEffect(() => {
+    projectsRef.current = projects;
+  }, [projects]);
+
+  useEffect(() => {
+    departmentsRef.current = departments;
+  }, [departments]);
+
+  useEffect(() => {
+    notesRef.current = notes;
+  }, [notes]);
 
   useEffect(() => {
     currentMemberRef.current = currentMember;
@@ -534,7 +549,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       if (!res.ok) {
         return { ok: false, error: res.error };
       }
-      await refreshWorkspace();
+      applyWorkspaceBundle(res.data.workspace);
       pushToast({
         title: `Signed in as ${res.data.user.name}`,
         description: `${res.data.user.loginRole} · ${res.data.user.systemRole}`,
@@ -542,7 +557,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       });
       return { ok: true };
     },
-    [refreshWorkspace, pushToast]
+    [applyWorkspaceBundle, pushToast]
   );
 
   const logout = useCallback(async () => {
@@ -636,30 +651,93 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   // Task operations
   const createTask = useCallback(
     async (input: CreateTaskInput): Promise<Task | null> => {
-      const res = await createTaskAction(input);
-      if (!res.ok) {
-        pushToast({ title: 'Action blocked', description: res.error, variant: 'danger' });
-        return null;
-      }
-      setTasks((prev) => [res.data, ...prev]);
+      const proj = projectsRef.current.find((p) => p.id === input.projectId);
+      const actorId = currentMemberRef.current?.id ?? '';
+      const tempId = `temp-task-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const existingCount = tasksRef.current.filter(
+        (t) => t.projectId === input.projectId
+      ).length;
+      const tempCode = `${proj?.code ?? 'TSK'}-${101 + existingCount}`;
+      const nowIso = new Date().toISOString();
+
+      const optimisticTask: Task = {
+        id: tempId,
+        code: tempCode,
+        title: input.title.trim(),
+        description: input.description.trim(),
+        projectId: input.projectId,
+        assignedById: actorId,
+        assigneeId: input.assigneeId || actorId,
+        priority: input.priority,
+        status: input.status,
+        startDate: input.startDate,
+        dueDate: input.dueDate,
+        createdAt: nowIso,
+        attachments: input.attachments ?? [],
+        comments: [],
+        history: [
+          {
+            id: `temp-hist-${Date.now()}`,
+            actorId,
+            action: `Created task (${input.status})`,
+            timestamp: nowIso,
+          },
+        ],
+      };
+
+      setTasks((prev) => [optimisticTask, ...prev]);
       pushToast({
-        title: `Task ${res.data.code} created`,
-        description: res.data.title,
+        title: `Task ${optimisticTask.code} created`,
+        description: optimisticTask.title,
         variant: 'success',
       });
-      return res.data;
+
+      void createTaskAction(input).then((res) => {
+        if (!res.ok) {
+          setTasks((prev) => prev.filter((t) => t.id !== tempId));
+          setSelectedTaskId((cur) => (cur === tempId ? null : cur));
+          pushToast({
+            title: 'Action blocked',
+            description: res.error,
+            variant: 'danger',
+          });
+          return;
+        }
+        setTasks((prev) => prev.map((t) => (t.id === tempId ? res.data : t)));
+        setSelectedTaskId((cur) => (cur === tempId ? res.data.id : cur));
+      });
+
+      return optimisticTask;
     },
     [pushToast]
   );
 
   const updateTask = useCallback(
     async (taskId: string, updates: Partial<Task>): Promise<boolean> => {
-      const res = await updateTaskAction(taskId, updates);
-      if (!res.ok) {
-        pushToast({ title: 'Update denied', description: res.error, variant: 'danger' });
-        return false;
+      const previous = tasksRef.current.find((t) => t.id === taskId);
+      if (previous) {
+        setTasks((prev) =>
+          prev.map((t) => (t.id === taskId ? { ...t, ...updates } : t))
+        );
       }
-      setTasks((prev) => prev.map((t) => (t.id === taskId ? res.data : t)));
+      if (taskId.startsWith('temp-')) return true;
+
+      void updateTaskAction(taskId, updates).then((res) => {
+        if (!res.ok) {
+          if (previous) {
+            setTasks((prev) =>
+              prev.map((t) => (t.id === taskId ? previous : t))
+            );
+          }
+          pushToast({
+            title: 'Update denied',
+            description: res.error,
+            variant: 'danger',
+          });
+          return;
+        }
+        setTasks((prev) => prev.map((t) => (t.id === taskId ? res.data : t)));
+      });
       return true;
     },
     [pushToast]
@@ -673,18 +751,26 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           prev.map((t) => (t.id === taskId ? { ...t, status } : t))
         );
       }
-      const res = await updateTaskStatusAction(taskId, status);
-      if (!res.ok) {
-        if (previous) {
-          setTasks((prev) =>
-            prev.map((t) => (t.id === taskId ? previous : t))
-          );
-        }
-        pushToast({ title: 'Status update denied', description: res.error, variant: 'danger' });
-        return false;
-      }
-      setTasks((prev) => prev.map((t) => (t.id === taskId ? res.data : t)));
+      if (taskId.startsWith('temp-')) return true;
+
       pushToast({ title: `Status updated to ${status}`, variant: 'success' });
+
+      void updateTaskStatusAction(taskId, status).then((res) => {
+        if (!res.ok) {
+          if (previous) {
+            setTasks((prev) =>
+              prev.map((t) => (t.id === taskId ? previous : t))
+            );
+          }
+          pushToast({
+            title: 'Status update denied',
+            description: res.error,
+            variant: 'danger',
+          });
+          return;
+        }
+        setTasks((prev) => prev.map((t) => (t.id === taskId ? res.data : t)));
+      });
       return true;
     },
     [pushToast]
@@ -693,11 +779,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const deleteTask = useCallback(
     async (taskId: string): Promise<boolean> => {
       const target = tasksRef.current.find((t) => t.id === taskId);
-      const res = await deleteTaskAction(taskId);
-      if (!res.ok) {
-        pushToast({ title: 'Delete denied', description: res.error, variant: 'danger' });
-        return false;
-      }
       setTasks((prev) => prev.filter((t) => t.id !== taskId));
       setSelectedTaskId((cur) => (cur === taskId ? null : cur));
       if (target) {
@@ -707,6 +788,18 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           variant: 'warning',
         });
       }
+      if (taskId.startsWith('temp-')) return true;
+
+      void deleteTaskAction(taskId).then((res) => {
+        if (!res.ok && target) {
+          setTasks((prev) => [target, ...prev]);
+          pushToast({
+            title: 'Delete denied',
+            description: res.error,
+            variant: 'danger',
+          });
+        }
+      });
       return true;
     },
     [pushToast]
@@ -721,18 +814,54 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     ): Promise<boolean> => {
       const trimmed = content.trim();
       if (!trimmed) return false;
-      const res = await addTaskCommentAction({
+
+      const previous = tasksRef.current.find((t) => t.id === taskId);
+      const actor = currentMemberRef.current;
+      const tempComment = {
+        id: `temp-cmt-${Date.now()}`,
+        authorId: actor?.id ?? '',
+        authorName: actor?.name,
+        authorRole: actor?.loginRole,
+        content: trimmed,
+        kind: kind ?? 'comment',
+        targetUserId,
+        createdAt: new Date().toISOString(),
+        replies: [],
+      };
+      if (previous) {
+        setTasks((prev) =>
+          prev.map((t) =>
+            t.id === taskId
+              ? { ...t, comments: [...t.comments, tempComment] }
+              : t
+          )
+        );
+      }
+      pushToast({ title: 'Comment posted', variant: 'success' });
+
+      if (taskId.startsWith('temp-')) return true;
+
+      void addTaskCommentAction({
         taskId,
         content: trimmed,
         kind,
         targetUserId,
+      }).then((res) => {
+        if (!res.ok) {
+          if (previous) {
+            setTasks((prev) =>
+              prev.map((t) => (t.id === taskId ? previous : t))
+            );
+          }
+          pushToast({
+            title: 'Comment blocked',
+            description: res.error,
+            variant: 'danger',
+          });
+          return;
+        }
+        setTasks((prev) => prev.map((t) => (t.id === taskId ? res.data : t)));
       });
-      if (!res.ok) {
-        pushToast({ title: 'Comment blocked', description: res.error, variant: 'danger' });
-        return false;
-      }
-      setTasks((prev) => prev.map((t) => (t.id === taskId ? res.data : t)));
-      pushToast({ title: 'Comment posted', variant: 'success' });
       return true;
     },
     [pushToast]
@@ -746,17 +875,57 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     ): Promise<boolean> => {
       const trimmed = content.trim();
       if (!trimmed) return false;
-      const res = await addTaskCommentReplyAction({
+
+      const previous = tasksRef.current.find((t) => t.id === taskId);
+      const actor = currentMemberRef.current;
+      const tempReply = {
+        id: `temp-rpl-${Date.now()}`,
+        authorId: actor?.id ?? '',
+        authorName: actor?.name,
+        authorRole: actor?.loginRole ?? 'IT',
+        content: trimmed,
+        createdAt: new Date().toISOString(),
+      };
+      if (previous) {
+        setTasks((prev) =>
+          prev.map((t) =>
+            t.id === taskId
+              ? {
+                  ...t,
+                  comments: t.comments.map((c) =>
+                    c.id === commentId
+                      ? { ...c, replies: [...(c.replies ?? []), tempReply] }
+                      : c
+                  ),
+                }
+              : t
+          )
+        );
+      }
+      pushToast({ title: 'Reply posted', variant: 'success' });
+
+      if (taskId.startsWith('temp-') || commentId.startsWith('temp-')) return true;
+
+      void addTaskCommentReplyAction({
         taskId,
         commentId,
         content: trimmed,
+      }).then((res) => {
+        if (!res.ok) {
+          if (previous) {
+            setTasks((prev) =>
+              prev.map((t) => (t.id === taskId ? previous : t))
+            );
+          }
+          pushToast({
+            title: 'Reply blocked',
+            description: res.error,
+            variant: 'danger',
+          });
+          return;
+        }
+        setTasks((prev) => prev.map((t) => (t.id === taskId ? res.data : t)));
       });
-      if (!res.ok) {
-        pushToast({ title: 'Reply blocked', description: res.error, variant: 'danger' });
-        return false;
-      }
-      setTasks((prev) => prev.map((t) => (t.id === taskId ? res.data : t)));
-      pushToast({ title: 'Reply posted', variant: 'success' });
       return true;
     },
     [pushToast]
@@ -833,13 +1002,21 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const deleteNote = useCallback(
     async (id: string) => {
-      const res = await deleteNoteAction(id);
-      if (!res.ok) {
-        pushToast({ title: 'Delete blocked', description: res.error, variant: 'danger' });
-        return;
-      }
+      const previous = notesRef.current.find((n) => n.id === id);
       setNotes((prev) => prev.filter((n) => n.id !== id));
       pushToast({ title: 'Note deleted', variant: 'warning' });
+      if (id.startsWith('temp-')) return;
+
+      void deleteNoteAction(id).then((res) => {
+        if (!res.ok && previous) {
+          setNotes((prev) => [previous, ...prev]);
+          pushToast({
+            title: 'Delete blocked',
+            description: res.error,
+            variant: 'danger',
+          });
+        }
+      });
     },
     [pushToast]
   );
@@ -847,32 +1024,97 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   // Projects
   const createProject = useCallback(
     async (input: CreateProjectInput): Promise<Project | null> => {
-      const res = await createProjectAction(input);
-      if (!res.ok) {
-        pushToast({ title: 'Create project denied', description: res.error, variant: 'danger' });
-        return null;
-      }
-      setProjects((prev) => [res.data, ...prev]);
+      const tempId = `temp-proj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const dept = departmentsRef.current.find((d) => d.id === input.departmentId);
+      const ownerId = input.ownerId || currentMemberRef.current?.id || '';
+      const memberIds = Array.from(new Set([ownerId, ...(input.memberIds ?? [])]));
+      const derivedCode =
+        input.code.trim().toUpperCase() ||
+        input.name
+          .trim()
+          .split(/\s+/)
+          .map((w) => w[0] ?? '')
+          .join('')
+          .slice(0, 4)
+          .toUpperCase();
+
+      const optimisticProject: Project = {
+        id: tempId,
+        code: derivedCode,
+        name: input.name.trim(),
+        description: input.description.trim(),
+        ownerId,
+        memberIds,
+        startDate: input.startDate,
+        deadline: input.deadline,
+        status: input.status,
+        department: (dept?.name ??
+          input.department ??
+          currentMemberRef.current?.department ??
+          'IT') as DepartmentName,
+        departmentId: dept?.id ?? input.departmentId ?? '',
+      };
+
+      setProjects((prev) => [optimisticProject, ...prev]);
       pushToast({
-        title: `Project "${res.data.name}" created`,
+        title: `Project "${optimisticProject.name}" created`,
         variant: 'success',
       });
-      return res.data;
+
+      void createProjectAction(input).then((res) => {
+        if (!res.ok) {
+          setProjects((prev) => prev.filter((p) => p.id !== tempId));
+          pushToast({
+            title: 'Create project denied',
+            description: res.error,
+            variant: 'danger',
+          });
+          return;
+        }
+        setProjects((prev) =>
+          prev.map((p) => (p.id === tempId ? res.data : p))
+        );
+        setTasks((prev) =>
+          prev.map((t) =>
+            t.projectId === tempId ? { ...t, projectId: res.data.id } : t
+          )
+        );
+      });
+
+      return optimisticProject;
     },
     [pushToast]
   );
 
   const updateProject = useCallback(
     async (projectId: string, updates: Partial<Project>): Promise<boolean> => {
-      const res = await updateProjectAction(projectId, updates);
-      if (!res.ok) {
-        pushToast({ title: 'Project update denied', description: res.error, variant: 'danger' });
-        return false;
+      const previous = projectsRef.current.find((p) => p.id === projectId);
+      if (previous) {
+        setProjects((prev) =>
+          prev.map((p) => (p.id === projectId ? { ...p, ...updates } : p))
+        );
       }
-      setProjects((prev) =>
-        prev.map((p) => (p.id === projectId ? res.data : p))
-      );
       pushToast({ title: 'Project updated', variant: 'success' });
+      if (projectId.startsWith('temp-')) return true;
+
+      void updateProjectAction(projectId, updates).then((res) => {
+        if (!res.ok) {
+          if (previous) {
+            setProjects((prev) =>
+              prev.map((p) => (p.id === projectId ? previous : p))
+            );
+          }
+          pushToast({
+            title: 'Project update denied',
+            description: res.error,
+            variant: 'danger',
+          });
+          return;
+        }
+        setProjects((prev) =>
+          prev.map((p) => (p.id === projectId ? res.data : p))
+        );
+      });
       return true;
     },
     [pushToast]
@@ -880,14 +1122,28 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const deleteProject = useCallback(
     async (projectId: string): Promise<boolean> => {
-      const res = await deleteProjectAction(projectId);
-      if (!res.ok) {
-        pushToast({ title: 'Delete project denied', description: res.error, variant: 'danger' });
-        return false;
-      }
+      const previousProject = projectsRef.current.find((p) => p.id === projectId);
+      const previousTasks = tasksRef.current.filter((t) => t.projectId === projectId);
       setProjects((prev) => prev.filter((p) => p.id !== projectId));
       setTasks((prev) => prev.filter((t) => t.projectId !== projectId));
       pushToast({ title: 'Project deleted', variant: 'warning' });
+      if (projectId.startsWith('temp-')) return true;
+
+      void deleteProjectAction(projectId).then((res) => {
+        if (!res.ok) {
+          if (previousProject) {
+            setProjects((prev) => [previousProject, ...prev]);
+          }
+          if (previousTasks.length > 0) {
+            setTasks((prev) => [...previousTasks, ...prev]);
+          }
+          pushToast({
+            title: 'Delete project denied',
+            description: res.error,
+            variant: 'danger',
+          });
+        }
+      });
       return true;
     },
     [pushToast]
@@ -895,15 +1151,37 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const addProjectMember = useCallback(
     async (projectId: string, userId: string): Promise<boolean> => {
-      const res = await addProjectMemberAction(projectId, userId);
-      if (!res.ok) {
-        pushToast({ title: 'Member update denied', description: res.error, variant: 'danger' });
-        return false;
+      const previous = projectsRef.current.find((p) => p.id === projectId);
+      if (previous && !previous.memberIds.includes(userId)) {
+        setProjects((prev) =>
+          prev.map((p) =>
+            p.id === projectId
+              ? { ...p, memberIds: [...p.memberIds, userId] }
+              : p
+          )
+        );
       }
-      setProjects((prev) =>
-        prev.map((p) => (p.id === projectId ? res.data : p))
-      );
       pushToast({ title: 'Member added to project', variant: 'success' });
+      if (projectId.startsWith('temp-')) return true;
+
+      void addProjectMemberAction(projectId, userId).then((res) => {
+        if (!res.ok) {
+          if (previous) {
+            setProjects((prev) =>
+              prev.map((p) => (p.id === projectId ? previous : p))
+            );
+          }
+          pushToast({
+            title: 'Member update denied',
+            description: res.error,
+            variant: 'danger',
+          });
+          return;
+        }
+        setProjects((prev) =>
+          prev.map((p) => (p.id === projectId ? res.data : p))
+        );
+      });
       return true;
     },
     [pushToast]
@@ -911,15 +1189,37 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const removeProjectMember = useCallback(
     async (projectId: string, userId: string): Promise<boolean> => {
-      const res = await removeProjectMemberAction(projectId, userId);
-      if (!res.ok) {
-        pushToast({ title: 'Member removal denied', description: res.error, variant: 'danger' });
-        return false;
+      const previous = projectsRef.current.find((p) => p.id === projectId);
+      if (previous) {
+        setProjects((prev) =>
+          prev.map((p) =>
+            p.id === projectId
+              ? { ...p, memberIds: p.memberIds.filter((id) => id !== userId) }
+              : p
+          )
+        );
       }
-      setProjects((prev) =>
-        prev.map((p) => (p.id === projectId ? res.data : p))
-      );
       pushToast({ title: 'Member removed from project', variant: 'default' });
+      if (projectId.startsWith('temp-')) return true;
+
+      void removeProjectMemberAction(projectId, userId).then((res) => {
+        if (!res.ok) {
+          if (previous) {
+            setProjects((prev) =>
+              prev.map((p) => (p.id === projectId ? previous : p))
+            );
+          }
+          pushToast({
+            title: 'Member removal denied',
+            description: res.error,
+            variant: 'danger',
+          });
+          return;
+        }
+        setProjects((prev) =>
+          prev.map((p) => (p.id === projectId ? res.data : p))
+        );
+      });
       return true;
     },
     [pushToast]
