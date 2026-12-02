@@ -5,12 +5,15 @@ import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import {
   ArrowRight,
+  Briefcase,
   Code2,
   Eye,
   EyeOff,
+  Landmark,
   Lock,
   Mail,
   Megaphone,
+  Server,
   ShieldCheck,
   UserPlus,
 } from 'lucide-react';
@@ -28,27 +31,61 @@ const LOGIN_ROLES: Array<{
   role: LoginRole;
   label: string;
   hint: string;
+  titlePlaceholder: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   {
     role: 'Admin',
     label: 'Admin',
     hint: 'Full governance, projects, tasks & team controls',
+    titlePlaceholder: 'Workspace Administrator',
     icon: ShieldCheck,
   },
   {
     role: 'IT',
     label: 'IT',
     hint: 'Engineering deliverables, boards & assigned tasks',
+    titlePlaceholder: 'e.g., Software Engineer',
     icon: Code2,
   },
   {
     role: 'Marketing',
     label: 'Marketing',
     hint: 'Campaign workflows, deadlines & deliverables',
+    titlePlaceholder: 'e.g., Growth Marketer',
     icon: Megaphone,
   },
+  {
+    role: 'Operation',
+    label: 'Operation',
+    hint: 'Daily operations, delivery coordination & workflows',
+    titlePlaceholder: 'e.g., Operations Coordinator',
+    icon: Briefcase,
+  },
+  {
+    role: 'Backend',
+    label: 'Backend',
+    hint: 'APIs, database services, DevOps & system tasks',
+    titlePlaceholder: 'e.g., Backend Engineer',
+    icon: Server,
+  },
+  {
+    role: 'Finance',
+    label: 'Finance',
+    hint: 'Budgets, billing, invoicing & financial reports',
+    titlePlaceholder: 'e.g., Finance Analyst',
+    icon: Landmark,
+  },
 ];
+
+function getSafeNextPath(): string {
+  if (typeof window === 'undefined') return '/dashboard';
+  const raw = new URLSearchParams(window.location.search).get('next');
+  if (raw && raw.startsWith('/dashboard')) {
+    return raw;
+  }
+  return '/dashboard';
+}
 
 export function LoginClient() {
   const router = useRouter();
@@ -74,17 +111,18 @@ export function LoginClient() {
   const [setupMode, setSetupMode] = useState(false);
   const [dbError, setDbError] = useState('');
 
-  const supportsSelfSignUp = selectedRole === 'IT' || selectedRole === 'Marketing';
+  const supportsSelfSignUp = selectedRole !== 'Admin';
   const isDepartmentSignUp = !setupMode && supportsSelfSignUp && authMode === 'signup';
 
   useEffect(() => {
     if (authReady && isAuthenticated) {
-      router.replace('/dashboard');
+      router.replace(getSafeNextPath());
     }
   }, [authReady, isAuthenticated, router]);
 
   useEffect(() => {
-    router.prefetch('/dashboard');
+    const nextPath = getSafeNextPath();
+    router.prefetch(nextPath);
     let active = true;
     getAuthStatusAction()
       .then(async (status) => {
@@ -95,7 +133,7 @@ export function LoginClient() {
           setDbError('');
           if (status.authenticated) {
             await refreshWorkspace();
-            if (active) router.replace('/dashboard');
+            if (active) router.replace(nextPath);
             return;
           }
           if (!status.hasAnyUsers) {
@@ -138,7 +176,7 @@ export function LoginClient() {
         return;
       }
       await refreshWorkspace();
-      router.replace('/dashboard');
+      router.replace(getSafeNextPath());
       return;
     }
 
@@ -179,14 +217,14 @@ export function LoginClient() {
       setError(res.error ?? 'Invalid login credentials.');
       return;
     }
-    router.replace('/dashboard');
+    router.replace(getSafeNextPath());
   };
 
   const activeRoleMeta = LOGIN_ROLES.find((r) => r.role === selectedRole);
 
   return (
-    <div className="min-h-dvh bg-[#F8F9FB] flex flex-col items-center justify-center px-4 py-10">
-      <div className="w-full max-w-[420px]">
+    <div className="min-h-dvh bg-[#F8F9FB] flex flex-col items-center justify-center px-3 py-8 sm:px-4 sm:py-10">
+      <div className="w-full max-w-[460px]">
         {/* Brand Mark */}
         <div className="mb-6 flex flex-col items-center text-center">
           <div className="mb-3 flex h-11 w-11 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-white p-1.5 shadow-xs">
@@ -245,7 +283,7 @@ export function LoginClient() {
                 <div
                   role="radiogroup"
                   aria-label="Select workspace login role"
-                  className="grid grid-cols-3 gap-1.5 rounded-[10px] border border-slate-200 bg-slate-50 p-1"
+                  className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 rounded-[10px] border border-slate-200 bg-slate-50 p-1"
                 >
                   {LOGIN_ROLES.map((item) => {
                     const Icon = item.icon;
@@ -429,9 +467,7 @@ export function LoginClient() {
                     value={departmentTitle}
                     onChange={(e) => setDepartmentTitle(e.target.value)}
                     placeholder={
-                      selectedRole === 'IT'
-                        ? 'e.g., Software Engineer'
-                        : 'e.g., Growth Marketer'
+                      activeRoleMeta?.titlePlaceholder ?? 'e.g., Team Specialist'
                     }
                     className="h-10 w-full rounded-[10px] border border-slate-200 px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#635BDB] focus:outline-none focus:ring-2 focus:ring-[#635BDB]/15"
                   />

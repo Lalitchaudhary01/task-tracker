@@ -316,6 +316,17 @@ export async function registerFirstAdminAction(input: {
   }
 }
 
+const SELF_SIGNUP_ROLE_META: Record<
+  Exclude<LoginRole, 'Admin'>,
+  { defaultTitle: string; avatarColor: string }
+> = {
+  IT: { defaultTitle: 'IT Specialist', avatarColor: '#2563EB' },
+  Marketing: { defaultTitle: 'Marketing Specialist', avatarColor: '#D97706' },
+  Operation: { defaultTitle: 'Operations Specialist', avatarColor: '#059669' },
+  Backend: { defaultTitle: 'Backend Engineer', avatarColor: '#7C3AED' },
+  Finance: { defaultTitle: 'Finance Analyst', avatarColor: '#0284C7' },
+};
+
 export async function registerDepartmentUserAction(input: {
   name: string;
   email: string;
@@ -326,10 +337,11 @@ export async function registerDepartmentUserAction(input: {
   try {
     await ensureSystemCatalog();
 
-    if (input.loginRole !== 'IT' && input.loginRole !== 'Marketing') {
+    if (input.loginRole === 'Admin' || !(input.loginRole in SELF_SIGNUP_ROLE_META)) {
       return {
         ok: false,
-        error: 'Public registration is only available for IT and Marketing workspaces.',
+        error:
+          'Public registration is only available for IT, Marketing, Operation, Backend, and Finance workspaces.',
       };
     }
 
@@ -370,9 +382,9 @@ export async function registerDepartmentUserAction(input: {
       };
     }
 
-    const defaultTitle =
-      input.loginRole === 'IT' ? 'IT Specialist' : 'Marketing Specialist';
-    const avatarColor = input.loginRole === 'IT' ? '#2563EB' : '#D97706';
+    const roleMeta = SELF_SIGNUP_ROLE_META[input.loginRole];
+    const defaultTitle = roleMeta.defaultTitle;
+    const avatarColor = roleMeta.avatarColor;
 
     const created = await prisma.user.create({
       data: {

@@ -21,9 +21,13 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (authReady && !isAuthenticated) {
-      router.replace('/login');
+      const target =
+        pathname && pathname.startsWith('/dashboard') && pathname !== '/dashboard'
+          ? `/login?next=${encodeURIComponent(pathname)}`
+          : '/login';
+      router.replace(target);
     }
-  }, [authReady, isAuthenticated, router]);
+  }, [authReady, isAuthenticated, pathname, router]);
 
   if (!authReady || !isAuthenticated || !currentMember) {
     return (
@@ -42,9 +46,9 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
     <div className="flex min-h-dvh bg-[#F8F9FB]">
       <Sidebar />
 
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-w-0 flex-1 flex-col overflow-x-hidden">
         <Header onOpenMobileNav={() => setMobileNavOpen(true)} />
-        <main className="flex-1 px-4 py-6 lg:px-8">
+        <main className="w-full min-w-0 flex-1 px-3 py-4 sm:px-4 sm:py-6 lg:px-8">
           {routeAllowed ? (
             children
           ) : (

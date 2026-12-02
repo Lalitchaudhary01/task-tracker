@@ -199,7 +199,7 @@ export function Header({ onOpenMobileNav }: HeaderProps) {
         </nav>
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
         {/* Global Search */}
         <div className="relative" ref={searchRef}>
           <div className="relative flex items-center">
@@ -213,9 +213,9 @@ export function Header({ onOpenMobileNav }: HeaderProps) {
                 setSearchQuery(e.target.value);
                 setSearchOpen(true);
               }}
-              placeholder="Search tasks, projects..."
+              placeholder="Search..."
               aria-label="Global workspace search"
-              className="h-8 w-44 rounded-[10px] border border-slate-200 bg-slate-50/70 pl-8 pr-12 text-xs text-slate-900 placeholder:text-slate-400 transition-all focus:w-64 sm:w-60 sm:focus:w-72 focus:border-[#635BDB] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#635BDB]/15"
+              className="h-8 w-28 sm:w-56 md:w-60 rounded-[10px] border border-slate-200 bg-slate-50/70 pl-8 pr-3 sm:pr-12 text-xs text-slate-900 placeholder:text-slate-400 transition-all focus:w-40 sm:focus:w-72 focus:border-[#635BDB] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#635BDB]/15"
             />
             <kbd className="pointer-events-none absolute right-2 hidden rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-400 sm:inline-block">
               ⌘K
@@ -223,7 +223,7 @@ export function Header({ onOpenMobileNav }: HeaderProps) {
           </div>
 
           {searchOpen && searchQuery.trim() && searchResults && (
-            <div className="absolute right-0 mt-1.5 w-[min(92vw,360px)] rounded-xl border border-slate-200 bg-white p-2 shadow-xl">
+            <div className="fixed inset-x-3 top-14 sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-1.5 sm:w-[min(92vw,360px)] rounded-xl border border-slate-200 bg-white p-2 shadow-xl z-40">
               {searchResults.tasks.length === 0 &&
               searchResults.projects.length === 0 &&
               searchResults.members.length === 0 ? (
@@ -388,7 +388,7 @@ export function Header({ onOpenMobileNav }: HeaderProps) {
           </button>
 
           {notifOpen && (
-            <div className="absolute right-0 mt-1.5 w-[min(92vw,340px)] rounded-xl border border-slate-200 bg-white shadow-xl overflow-hidden">
+            <div className="fixed inset-x-3 top-14 sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-1.5 sm:w-[min(92vw,340px)] rounded-xl border border-slate-200 bg-white shadow-xl overflow-hidden z-40">
               <div className="flex items-center justify-between border-b border-slate-100 px-3.5 py-2.5">
                 <span className="text-xs font-semibold text-slate-900">
                   Notifications ({unreadCount} unread)

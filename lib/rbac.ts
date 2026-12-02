@@ -363,16 +363,27 @@ export async function requireAdmin(): Promise<AuthUser> {
   return user;
 }
 
+const VALID_LOGIN_ROLES = new Set<LoginRole>([
+  'Admin',
+  'IT',
+  'Marketing',
+  'Operation',
+  'Backend',
+  'Finance',
+]);
+
 export function normalizeLoginRole(
   rawLoginRole?: string | null,
   departmentName?: string | null,
   isAdmin?: boolean
 ): LoginRole {
-  if (rawLoginRole === 'Admin' || rawLoginRole === 'IT' || rawLoginRole === 'Marketing') {
-    return rawLoginRole;
+  if (rawLoginRole && VALID_LOGIN_ROLES.has(rawLoginRole as LoginRole)) {
+    return rawLoginRole as LoginRole;
   }
   if (isAdmin || departmentName === 'Admin') return 'Admin';
-  if (departmentName === 'Marketing') return 'Marketing';
+  if (departmentName && VALID_LOGIN_ROLES.has(departmentName as LoginRole)) {
+    return departmentName as LoginRole;
+  }
   return 'IT';
 }
 

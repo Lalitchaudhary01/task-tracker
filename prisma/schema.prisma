@@ -82,7 +82,7 @@ model User {
   name         String
   email        String     @unique
   passwordHash String
-  loginRole    String     @default("IT") // 'Admin' | 'IT' | 'Marketing'
+  loginRole    String     @default("IT") // 'Admin' | 'IT' | 'Marketing' | 'Operation' | 'Backend' | 'Finance'
   roleTitle    String
   roleId       String
   role         Role       @relation(fields: [roleId], references: [id], onDelete: Restrict)

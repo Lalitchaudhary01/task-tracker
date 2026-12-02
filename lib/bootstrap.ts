@@ -17,6 +17,18 @@ const DEFAULT_DEPARTMENTS = [
     name: 'Marketing',
     description: 'Growth campaigns, SEO, UI/UX design, and brand communications.',
   },
+  {
+    name: 'Operation',
+    description: 'Daily operations, delivery coordination, and workflow execution.',
+  },
+  {
+    name: 'Backend',
+    description: 'Server architecture, APIs, databases, and core services.',
+  },
+  {
+    name: 'Finance',
+    description: 'Budgets, billing, invoicing, and financial governance.',
+  },
 ];
 
 const globalForBootstrap = globalThis as unknown as {

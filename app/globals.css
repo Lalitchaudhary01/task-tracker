@@ -44,8 +44,8 @@ dialog.modal-dialog {
   border-radius: 12px;
   background: #FFFFFF;
   color: #111827;
-  max-height: calc(100dvh - 32px);
-  width: min(94vw, var(--dialog-max-w, 580px));
+  max-height: calc(100dvh - 20px);
+  width: min(calc(100vw - 20px), var(--dialog-max-w, 580px));
   box-shadow: 0 20px 25px -5px rgba(15, 23, 42, 0.08), 0 8px 10px -6px rgba(15, 23, 42, 0.04);
   overflow: hidden;
 }

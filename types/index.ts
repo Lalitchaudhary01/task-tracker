@@ -1,4 +1,10 @@
-export type LoginRole = 'Admin' | 'IT' | 'Marketing';
+export type LoginRole =
+  | 'Admin'
+  | 'IT'
+  | 'Marketing'
+  | 'Operation'
+  | 'Backend'
+  | 'Finance';
 
 export type SystemRoleName =
   | 'ADMIN'
@@ -49,7 +55,14 @@ export type AvailabilityStatus =
   | 'Focus Mode'
   | 'On Leave';
 
-export type DepartmentName = 'Admin' | 'IT' | 'Marketing' | (string & {});
+export type DepartmentName =
+  | 'Admin'
+  | 'IT'
+  | 'Marketing'
+  | 'Operation'
+  | 'Backend'
+  | 'Finance'
+  | (string & {});
 
 export type TaskStatus =
   | 'Todo'
