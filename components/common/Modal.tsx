@@ -109,34 +109,38 @@ export function Modal({
       style={styleObj}
       className={cn(variantClass, className)}
     >
-      {!hideHeader && (
-        <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-4 py-3 sm:px-5 sm:py-4 shrink-0 bg-white">
-          <div className="min-w-0">
-            <h1 id={titleId} className="text-base font-semibold text-slate-900 leading-6">
-              {title}
-            </h1>
-            {subtitle && (
-              <p className="mt-0.5 text-xs text-slate-500">{subtitle}</p>
-            )}
+      <div className={variant === 'modal' ? 'modal-shell' : 'drawer-shell'}>
+        {!hideHeader && (
+          <div className="flex items-start justify-between gap-3 border-b border-slate-200 px-4 py-3 sm:px-5 sm:py-4 shrink-0 bg-white">
+            <div className="min-w-0">
+              <h1 id={titleId} className="text-base font-semibold text-slate-900 leading-6">
+                {title}
+              </h1>
+              {subtitle && (
+                <p className="mt-0.5 text-xs text-slate-500">{subtitle}</p>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close panel"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close panel"
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-      )}
+        )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3.5 sm:px-5 sm:py-4">{children}</div>
-
-      {footer && (
-        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 bg-slate-50/70 px-4 py-3 sm:px-5 sm:py-3.5 shrink-0">
-          {footer}
+        <div className="min-h-0 flex-auto overflow-y-auto overscroll-contain px-4 py-3.5 sm:px-5 sm:py-4">
+          {children}
         </div>
-      )}
+
+        {footer && (
+          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 bg-slate-50/70 px-4 py-3 sm:px-5 sm:py-3.5 shrink-0">
+            {footer}
+          </div>
+        )}
+      </div>
     </dialog>
   );
 }
