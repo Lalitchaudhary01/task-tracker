@@ -151,7 +151,7 @@ function UserFormBody({
       )}
 
       <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-        <div>
+        <div className="min-w-0">
           <label
             htmlFor="user-full-name"
             className="block text-xs font-medium text-slate-700 mb-1.5"
@@ -171,7 +171,7 @@ function UserFormBody({
           />
         </div>
 
-        <div>
+        <div className="min-w-0">
           <label
             htmlFor="user-email"
             className="block text-xs font-medium text-slate-700 mb-1.5"
@@ -191,7 +191,7 @@ function UserFormBody({
         </div>
 
         {!editingUser && (
-          <div>
+          <div className="min-w-0">
             <label
               htmlFor="user-password"
               className="block text-xs font-medium text-slate-700 mb-1.5"
@@ -211,7 +211,7 @@ function UserFormBody({
           </div>
         )}
 
-        <div>
+        <div className="min-w-0">
           <label
             htmlFor="user-job-title"
             className="block text-xs font-medium text-slate-700 mb-1.5"
@@ -230,7 +230,7 @@ function UserFormBody({
           />
         </div>
 
-        <div>
+        <div className="min-w-0">
           <label
             htmlFor="user-role"
             className="block text-xs font-medium text-slate-700 mb-1.5"
@@ -254,7 +254,7 @@ function UserFormBody({
           </select>
         </div>
 
-        <div>
+        <div className="min-w-0">
           <label
             htmlFor="user-department"
             className="block text-xs font-medium text-slate-700 mb-1.5"
@@ -279,7 +279,7 @@ function UserFormBody({
           </select>
         </div>
 
-        <div>
+        <div className="min-w-0">
           <label
             htmlFor="user-team"
             className="block text-xs font-medium text-slate-700 mb-1.5"
@@ -302,7 +302,7 @@ function UserFormBody({
           </select>
         </div>
 
-        <div>
+        <div className="min-w-0">
           <label
             htmlFor="user-manager"
             className="block text-xs font-medium text-slate-700 mb-1.5"
@@ -325,7 +325,7 @@ function UserFormBody({
           </select>
         </div>
 
-        <div>
+        <div className="min-w-0">
           <label
             htmlFor="user-team-lead"
             className="block text-xs font-medium text-slate-700 mb-1.5"

@@ -117,7 +117,7 @@ export function SettingsClient() {
 
               <form onSubmit={handleSaveWorkspace} className="space-y-4">
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <div>
+                  <div className="min-w-0">
                     <label className="block text-xs font-medium text-slate-700 mb-1.5">
                       Workspace Name
                     </label>
@@ -129,7 +129,7 @@ export function SettingsClient() {
                       className="h-9 w-full rounded-[10px] border border-slate-200 px-3 text-sm text-slate-900 focus:border-[#635BDB] focus:outline-none"
                     />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <label className="block text-xs font-medium text-slate-700 mb-1.5">
                       Workspace Slug
                     </label>
@@ -141,7 +141,7 @@ export function SettingsClient() {
                       className="h-9 w-full rounded-[10px] border border-slate-200 px-3 font-mono text-sm text-slate-900 focus:border-[#635BDB] focus:outline-none"
                     />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <label className="block text-xs font-medium text-slate-700 mb-1.5">
                       Timezone
                     </label>
@@ -160,7 +160,7 @@ export function SettingsClient() {
                       </option>
                     </select>
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <label className="block text-xs font-medium text-slate-700 mb-1.5">
                       Working Schedule
                     </label>

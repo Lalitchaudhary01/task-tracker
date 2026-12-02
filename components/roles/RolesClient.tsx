@@ -151,7 +151,7 @@ function RoleFormModal({
         )}
 
         <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-          <div>
+          <div className="min-w-0">
             <label
               htmlFor="role-name-input"
               className="block text-xs font-medium text-slate-700 mb-1.5"
@@ -169,7 +169,7 @@ function RoleFormModal({
               className="h-9 w-full rounded-[10px] border border-slate-200 px-3 text-sm text-slate-900 disabled:bg-slate-100 disabled:text-slate-500 focus:border-[#635BDB] focus:outline-none"
             />
           </div>
-          <div>
+          <div className="min-w-0">
             <label
               htmlFor="role-desc-input"
               className="block text-xs font-medium text-slate-700 mb-1.5"

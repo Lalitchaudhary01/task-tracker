@@ -173,15 +173,15 @@ function ProjectFormBody({
   };
 
   return (
-    <form id="project-modal-form" onSubmit={handleSubmit} className="space-y-4">
+    <form id="project-modal-form" onSubmit={handleSubmit} className="min-w-0 space-y-3.5">
       {error && (
         <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
           {error}
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
-        <div className="sm:col-span-2">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="min-w-0 sm:col-span-2">
           <label className="block text-xs font-medium text-slate-700 mb-1.5">
             Project Name <span className="text-rose-500">*</span>
           </label>
@@ -191,10 +191,10 @@ function ProjectFormBody({
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="e.g., Partner Onboarding Portal"
-            className="h-9 w-full rounded-[10px] border border-slate-200 px-3 text-sm text-slate-900 focus:border-[#635BDB] focus:outline-none focus:ring-2 focus:ring-[#635BDB]/15"
+            className="h-9 w-full min-w-0 rounded-[10px] border border-slate-200 px-3 text-sm text-slate-900 focus:border-[#635BDB] focus:outline-none focus:ring-2 focus:ring-[#635BDB]/15"
           />
         </div>
-        <div>
+        <div className="min-w-0">
           <label className="block text-xs font-medium text-slate-700 mb-1.5">
             Key Code
           </label>
@@ -204,12 +204,12 @@ function ProjectFormBody({
             value={code}
             onChange={(e) => setCode(e.target.value.toUpperCase())}
             placeholder="POP"
-            className="h-9 w-full rounded-[10px] border border-slate-200 px-3 font-mono text-sm uppercase text-slate-900 focus:border-[#635BDB] focus:outline-none focus:ring-2 focus:ring-[#635BDB]/15"
+            className="h-9 w-full min-w-0 rounded-[10px] border border-slate-200 px-3 font-mono text-sm uppercase text-slate-900 focus:border-[#635BDB] focus:outline-none focus:ring-2 focus:ring-[#635BDB]/15"
           />
         </div>
       </div>
 
-      <div>
+      <div className="min-w-0">
         <label className="block text-xs font-medium text-slate-700 mb-1.5">
           Description
         </label>
@@ -218,12 +218,12 @@ function ProjectFormBody({
           value={description}
           onChange={(e) => setDescription(e.target.value)}
           placeholder="Summarize project scope, objectives, and key outcomes..."
-          className="w-full rounded-[10px] border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-[#635BDB] focus:outline-none focus:ring-2 focus:ring-[#635BDB]/15"
+          className="w-full min-w-0 rounded-[10px] border border-slate-200 px-3 py-2 text-sm text-slate-900 focus:border-[#635BDB] focus:outline-none focus:ring-2 focus:ring-[#635BDB]/15"
         />
       </div>
 
-      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
-        <div>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
+        <div className="min-w-0">
           <label className="block text-xs font-medium text-slate-700 mb-1.5">
             Project Manager / Owner
           </label>
@@ -231,7 +231,7 @@ function ProjectFormBody({
             disabled={!isAdmin}
             value={ownerId}
             onChange={(e) => handleOwnerChange(e.target.value)}
-            className="h-9 w-full rounded-[10px] border border-slate-200 bg-white px-2.5 text-sm text-slate-900 disabled:bg-slate-100 disabled:text-slate-500 focus:border-[#635BDB] focus:outline-none"
+            className="h-9 w-full min-w-0 rounded-[10px] border border-slate-200 bg-white px-2.5 text-sm text-slate-900 disabled:bg-slate-100 disabled:text-slate-500 focus:border-[#635BDB] focus:outline-none"
           >
             {teamMembers.map((m) => (
               <option key={m.id} value={m.id}>
@@ -240,7 +240,7 @@ function ProjectFormBody({
             ))}
           </select>
         </div>
-        <div>
+        <div className="min-w-0">
           <label className="block text-xs font-medium text-slate-700 mb-1.5">
             Department
           </label>
@@ -248,7 +248,7 @@ function ProjectFormBody({
             disabled={!isAdmin}
             value={departmentId}
             onChange={(e) => setDepartmentId(e.target.value)}
-            className="h-9 w-full rounded-[10px] border border-slate-200 bg-white px-2.5 text-sm text-slate-900 disabled:bg-slate-100 disabled:text-slate-500 focus:border-[#635BDB] focus:outline-none"
+            className="h-9 w-full min-w-0 rounded-[10px] border border-slate-200 bg-white px-2.5 text-sm text-slate-900 disabled:bg-slate-100 disabled:text-slate-500 focus:border-[#635BDB] focus:outline-none"
           >
             {departments.map((d) => (
               <option key={d.id} value={d.id}>
@@ -257,14 +257,14 @@ function ProjectFormBody({
             ))}
           </select>
         </div>
-        <div>
+        <div className="min-w-0 sm:col-span-2 md:col-span-1">
           <label className="block text-xs font-medium text-slate-700 mb-1.5">
             Status
           </label>
           <select
             value={status}
             onChange={(e) => setStatus(e.target.value as ProjectStatus)}
-            className="h-9 w-full rounded-[10px] border border-slate-200 bg-white px-2.5 text-sm text-slate-900 focus:border-[#635BDB] focus:outline-none"
+            className="h-9 w-full min-w-0 rounded-[10px] border border-slate-200 bg-white px-2.5 text-sm text-slate-900 focus:border-[#635BDB] focus:outline-none"
           >
             {PROJECT_STATUSES.map((s) => (
               <option key={s} value={s}>
@@ -275,8 +275,8 @@ function ProjectFormBody({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-        <div>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="min-w-0">
           <label className="block text-xs font-medium text-slate-700 mb-1.5">
             Start Date
           </label>
@@ -284,10 +284,10 @@ function ProjectFormBody({
             type="date"
             value={startDate}
             onChange={(e) => setStartDate(e.target.value)}
-            className="h-9 w-full rounded-[10px] border border-slate-200 px-3 text-sm text-slate-900 focus:border-[#635BDB] focus:outline-none"
+            className="h-9 w-full min-w-0 max-w-full rounded-[10px] border border-slate-200 px-3 text-sm text-slate-900 focus:border-[#635BDB] focus:outline-none"
           />
         </div>
-        <div>
+        <div className="min-w-0">
           <label className="block text-xs font-medium text-slate-700 mb-1.5">
             Deadline
           </label>
@@ -295,7 +295,7 @@ function ProjectFormBody({
             type="date"
             value={deadline}
             onChange={(e) => setDeadline(e.target.value)}
-            className="h-9 w-full rounded-[10px] border border-slate-200 px-3 text-sm text-slate-900 focus:border-[#635BDB] focus:outline-none"
+            className="h-9 w-full min-w-0 max-w-full rounded-[10px] border border-slate-200 px-3 text-sm text-slate-900 focus:border-[#635BDB] focus:outline-none"
           />
         </div>
       </div>
@@ -346,7 +346,7 @@ function ProjectFormBody({
             </div>
           )}
 
-          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 max-h-48 overflow-y-auto rounded-xl border border-slate-200 p-2">
+          <div className="grid max-h-40 grid-cols-1 gap-1.5 overflow-y-auto rounded-xl border border-slate-200 p-2 sm:max-h-44 sm:grid-cols-2">
             {filteredMembers.length === 0 ? (
               <p className="col-span-full py-3 text-center text-xs text-slate-400">
                 No matching members found.
@@ -359,7 +359,7 @@ function ProjectFormBody({
                   <label
                     key={m.id}
                     className={cn(
-                      'flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-2 text-xs transition-colors',
+                      'flex min-w-0 cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-2 text-xs transition-colors',
                       checked
                         ? 'border-indigo-200 bg-indigo-50/60'
                         : 'border-transparent hover:bg-slate-50'
@@ -379,7 +379,7 @@ function ProjectFormBody({
                           {m.name}
                         </span>
                         {isOwner && (
-                          <span className="rounded bg-white px-1 py-0.2 text-[9px] font-semibold uppercase tracking-wide text-[#5249C9] border border-indigo-200">
+                          <span className="shrink-0 rounded border border-indigo-200 bg-white px-1 py-0.2 text-[9px] font-semibold uppercase tracking-wide text-[#5249C9]">
                             Owner
                           </span>
                         )}
@@ -415,7 +415,7 @@ export function CreateProjectDialog({
       onClose={handleClose}
       title={editingProject ? `Edit ${editingProject.name}` : 'Create New Project'}
       subtitle="Configure ownership, team members, and target milestone deadline."
-      maxWidth="600px"
+      maxWidth="640px"
       footer={
         <>
           <button

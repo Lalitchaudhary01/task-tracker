@@ -199,14 +199,14 @@ function TaskFormBody({
       </div>
 
       <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-        <div>
+        <div className="min-w-0">
           <label className="block text-xs font-medium text-slate-700 mb-1.5">
             Project <span className="text-rose-500">*</span>
           </label>
           <select
             value={projectId}
             onChange={(e) => handleProjectChange(e.target.value)}
-            className="h-9 w-full rounded-[10px] border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-[#635BDB] focus:outline-none focus:ring-2 focus:ring-[#635BDB]/15"
+            className="h-9 w-full min-w-0 rounded-[10px] border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-[#635BDB] focus:outline-none focus:ring-2 focus:ring-[#635BDB]/15"
           >
             {projects.map((p) => (
               <option key={p.id} value={p.id}>
@@ -216,7 +216,7 @@ function TaskFormBody({
           </select>
         </div>
 
-        <div>
+        <div className="min-w-0">
           <label className="block text-xs font-medium text-slate-700 mb-1.5">
             Assign To
           </label>
@@ -224,7 +224,7 @@ function TaskFormBody({
             disabled={!permissions.canAssignTask}
             value={assigneeId}
             onChange={(e) => setAssigneeId(e.target.value)}
-            className="h-9 w-full rounded-[10px] border border-slate-200 bg-white px-3 text-sm text-slate-900 disabled:bg-slate-100 disabled:text-slate-500 focus:border-[#635BDB] focus:outline-none focus:ring-2 focus:ring-[#635BDB]/15"
+            className="h-9 w-full min-w-0 rounded-[10px] border border-slate-200 bg-white px-3 text-sm text-slate-900 disabled:bg-slate-100 disabled:text-slate-500 focus:border-[#635BDB] focus:outline-none focus:ring-2 focus:ring-[#635BDB]/15"
           >
             {projectAssignableMembers.length === 0 ? (
               <option value="">No project members assigned</option>
@@ -245,14 +245,14 @@ function TaskFormBody({
           )}
         </div>
 
-        <div>
+        <div className="min-w-0">
           <label className="block text-xs font-medium text-slate-700 mb-1.5">
             Priority
           </label>
           <select
             value={priority}
             onChange={(e) => setPriority(e.target.value as Priority)}
-            className="h-9 w-full rounded-[10px] border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-[#635BDB] focus:outline-none focus:ring-2 focus:ring-[#635BDB]/15"
+            className="h-9 w-full min-w-0 rounded-[10px] border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-[#635BDB] focus:outline-none focus:ring-2 focus:ring-[#635BDB]/15"
           >
             {PRIORITIES.map((p) => (
               <option key={p} value={p}>
@@ -262,14 +262,14 @@ function TaskFormBody({
           </select>
         </div>
 
-        <div>
+        <div className="min-w-0">
           <label className="block text-xs font-medium text-slate-700 mb-1.5">
             Status
           </label>
           <select
             value={status}
             onChange={(e) => setStatus(e.target.value as TaskStatus)}
-            className="h-9 w-full rounded-[10px] border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-[#635BDB] focus:outline-none focus:ring-2 focus:ring-[#635BDB]/15"
+            className="h-9 w-full min-w-0 rounded-[10px] border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-[#635BDB] focus:outline-none focus:ring-2 focus:ring-[#635BDB]/15"
           >
             {STATUSES.map((s) => (
               <option key={s} value={s}>
@@ -279,7 +279,7 @@ function TaskFormBody({
           </select>
         </div>
 
-        <div>
+        <div className="min-w-0">
           <label className="block text-xs font-medium text-slate-700 mb-1.5">
             Start Date
           </label>
@@ -287,11 +287,11 @@ function TaskFormBody({
             type="date"
             value={startDate}
             onChange={(e) => setStartDate(e.target.value)}
-            className="h-9 w-full rounded-[10px] border border-slate-200 px-3 text-sm text-slate-900 focus:border-[#635BDB] focus:outline-none focus:ring-2 focus:ring-[#635BDB]/15"
+            className="h-9 w-full min-w-0 max-w-full rounded-[10px] border border-slate-200 px-3 text-sm text-slate-900 focus:border-[#635BDB] focus:outline-none focus:ring-2 focus:ring-[#635BDB]/15"
           />
         </div>
 
-        <div>
+        <div className="min-w-0">
           <label className="block text-xs font-medium text-slate-700 mb-1.5">
             Due Date
           </label>
@@ -299,7 +299,7 @@ function TaskFormBody({
             type="date"
             value={dueDate}
             onChange={(e) => setDueDate(e.target.value)}
-            className="h-9 w-full rounded-[10px] border border-slate-200 px-3 text-sm text-slate-900 focus:border-[#635BDB] focus:outline-none focus:ring-2 focus:ring-[#635BDB]/15"
+            className="h-9 w-full min-w-0 max-w-full rounded-[10px] border border-slate-200 px-3 text-sm text-slate-900 focus:border-[#635BDB] focus:outline-none focus:ring-2 focus:ring-[#635BDB]/15"
           />
         </div>
       </div>

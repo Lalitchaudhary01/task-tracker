@@ -80,7 +80,7 @@ export function ProfileClient() {
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
+            <div className="min-w-0">
               <label
                 htmlFor="profile-name"
                 className="block text-xs font-medium text-slate-700 mb-1.5"
@@ -97,7 +97,7 @@ export function ProfileClient() {
               />
             </div>
 
-            <div>
+            <div className="min-w-0">
               <label
                 htmlFor="profile-title"
                 className="block text-xs font-medium text-slate-700 mb-1.5"
@@ -114,7 +114,7 @@ export function ProfileClient() {
               />
             </div>
 
-            <div>
+            <div className="min-w-0">
               <label
                 htmlFor="profile-location"
                 className="block text-xs font-medium text-slate-700 mb-1.5"
@@ -131,7 +131,7 @@ export function ProfileClient() {
               />
             </div>
 
-            <div>
+            <div className="min-w-0">
               <label
                 htmlFor="profile-availability"
                 className="block text-xs font-medium text-slate-700 mb-1.5"
