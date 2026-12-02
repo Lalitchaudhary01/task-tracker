@@ -2,11 +2,11 @@
 
 import React from 'react';
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
-import { useWorkspace } from '@/components/providers/WorkspaceProvider';
+import { useWorkspaceToasts } from '@/components/providers/WorkspaceProvider';
 import { cn } from '@/lib/utils';
 
 export function ToastContainer() {
-  const { toasts, dismissToast } = useWorkspace();
+  const { toasts, dismissToast } = useWorkspaceToasts();
 
   if (toasts.length === 0) return null;
 

@@ -1,6 +1,5 @@
 'use server';
 
-import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/prisma';
 import {
   canAccessProject,
@@ -208,7 +207,6 @@ export async function createNoteAction(input: {
       });
     }
 
-    revalidatePath('/dashboard', 'layout');
     return {
       ok: true,
       data: {
@@ -351,7 +349,6 @@ export async function deleteNoteAction(noteId: string): Promise<ActionResult> {
     }
 
     await prisma.workspaceNote.delete({ where: { id: noteId } });
-    revalidatePath('/dashboard', 'layout');
     return { ok: true, data: undefined };
   } catch (err) {
     return {

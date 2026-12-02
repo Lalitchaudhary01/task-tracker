@@ -1,7 +1,6 @@
 'use server';
 
 import { cookies } from 'next/headers';
-import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/prisma';
 import { ensureSystemCatalog } from '@/lib/bootstrap';
 import { hashPassword, verifyPassword } from '@/lib/password';
@@ -32,8 +31,10 @@ export interface AuthSessionStatus {
 export async function getAuthStatusAction(): Promise<AuthSessionStatus> {
   try {
     await ensureSystemCatalog();
-    const userCount = await prisma.user.count();
-    const authUser = await getAuthenticatedUser();
+    const [userCount, authUser] = await Promise.all([
+      prisma.user.count(),
+      getAuthenticatedUser(),
+    ]);
     return {
       authenticated: Boolean(authUser),
       user: authUser ? serializeAuthUser(authUser) : null,
@@ -70,9 +71,13 @@ export async function loginAction(input: {
 
     const dbUser = await prisma.user.findUnique({
       where: { email },
-      include: {
-        role: true,
-        department: true,
+      select: {
+        id: true,
+        passwordHash: true,
+        loginRole: true,
+        status: true,
+        role: { select: { name: true, isAdmin: true } },
+        department: { select: { name: true } },
       },
     });
 
@@ -118,7 +123,6 @@ export async function loginAction(input: {
       metadata: { loginRole: authUser.loginRole, systemRole: authUser.roleName },
     });
 
-    revalidatePath('/dashboard', 'layout');
     return { ok: true, data: { user: serializeAuthUser(authUser) } };
   } catch (err) {
     return {
@@ -202,7 +206,6 @@ export async function registerFirstAdminAction(input: {
       metadata: { loginRole: 'Admin', systemRole: 'ADMIN' },
     });
 
-    revalidatePath('/dashboard', 'layout');
     return { ok: true, data: { user: serializeAuthUser(authUser) } };
   } catch (err) {
     return {
@@ -307,7 +310,6 @@ export async function registerDepartmentUserAction(input: {
       },
     });
 
-    revalidatePath('/dashboard', 'layout');
     return { ok: true, data: { user: serializeAuthUser(authUser) } };
   } catch (err) {
     return {
@@ -332,7 +334,6 @@ export async function logoutAction(): Promise<ActionResult> {
 
     const cookieStore = await cookies();
     cookieStore.delete(SESSION_COOKIE_NAME);
-    revalidatePath('/dashboard', 'layout');
     return { ok: true, data: undefined };
   } catch (err) {
     return { ok: false, error: getActionErrorMessage(err, 'Logout failed.') };

@@ -58,18 +58,43 @@ export interface TaskScopeTarget {
 export async function loadAuthUserById(userId: string): Promise<AuthUser | null> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    include: {
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      loginRole: true,
+      roleTitle: true,
+      roleId: true,
+      departmentId: true,
+      teamId: true,
+      managerId: true,
+      teamLeadId: true,
+      status: true,
+      availability: true,
+      avatarColor: true,
+      initials: true,
+      location: true,
+      joinedDate: true,
+      bio: true,
       role: {
-        include: {
+        select: {
+          name: true,
+          isAdmin: true,
+          isSystem: true,
           rolePermissions: {
-            include: { permission: true },
+            select: {
+              permission: { select: { key: true } },
+            },
           },
         },
       },
-      department: true,
+      department: { select: { name: true } },
       projectMemberships: { select: { projectId: true } },
       ownedProjects: { select: { id: true } },
-      assignedTasks: { select: { projectId: true } },
+      assignedTasks: {
+        select: { projectId: true },
+        distinct: ['projectId'],
+      },
       leadReports: { select: { id: true } },
       directReports: { select: { id: true } },
     },

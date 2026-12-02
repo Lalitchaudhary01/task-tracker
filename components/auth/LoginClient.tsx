@@ -85,12 +85,17 @@ export function LoginClient() {
   useEffect(() => {
     let active = true;
     getAuthStatusAction()
-      .then((status) => {
+      .then(async (status) => {
         if (!active) return;
         if (!status.dbReady && status.dbError) {
           setDbError(status.dbError);
         } else {
           setDbError('');
+          if (status.authenticated) {
+            await refreshWorkspace();
+            if (active) router.replace('/dashboard');
+            return;
+          }
           if (!status.hasAnyUsers) {
             setSetupMode(true);
             setSelectedRole('Admin');
@@ -101,7 +106,7 @@ export function LoginClient() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [refreshWorkspace, router]);
 
   const handleSelectRole = (role: LoginRole) => {
     setSelectedRole(role);

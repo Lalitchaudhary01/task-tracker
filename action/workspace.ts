@@ -1,6 +1,5 @@
 'use server';
 
-import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/prisma';
 import {
   canAccessProject,
@@ -75,13 +74,29 @@ export async function getWorkspaceDataAction(): Promise<ActionResult<WorkspaceBu
         orderBy: { createdAt: 'desc' },
       }),
       prisma.user.findMany({
-        include: {
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          loginRole: true,
+          roleTitle: true,
+          roleId: true,
+          departmentId: true,
+          teamId: true,
+          managerId: true,
+          teamLeadId: true,
+          status: true,
+          availability: true,
+          avatarColor: true,
+          initials: true,
+          location: true,
+          joinedDate: true,
+          bio: true,
           role: {
             select: {
               id: true,
               name: true,
               isAdmin: true,
-              rolePermissions: { include: { permission: true } },
             },
           },
           department: { select: { id: true, name: true } },
@@ -99,7 +114,9 @@ export async function getWorkspaceDataAction(): Promise<ActionResult<WorkspaceBu
       prisma.role.findMany({
         include: {
           _count: { select: { users: true } },
-          rolePermissions: { include: { permission: true } },
+          rolePermissions: {
+            select: { permission: { select: { key: true } } },
+          },
         },
         orderBy: [{ isSystem: 'desc' }, { name: 'asc' }],
       }),
@@ -128,11 +145,11 @@ export async function getWorkspaceDataAction(): Promise<ActionResult<WorkspaceBu
       }),
       prisma.workspaceSettings.findUnique({ where: { id: 'default' } }),
       user.isAdmin
-        ? prisma.auditLog.findMany({ orderBy: { createdAt: 'desc' }, take: 50 })
+        ? prisma.auditLog.findMany({ orderBy: { createdAt: 'desc' }, take: 40 })
         : prisma.auditLog.findMany({
             where: { actorId: user.id },
             orderBy: { createdAt: 'desc' },
-            take: 25,
+            take: 15,
           }),
     ]);
 
@@ -205,6 +222,13 @@ export async function getWorkspaceDataAction(): Promise<ActionResult<WorkspaceBu
       hasPermission(user, 'users.view') ||
       hasPermission(user, 'analytics.team_view');
 
+    const rolePermsByRoleId = new Map<string, PermissionKey[]>(
+      roles.map((r) => [
+        r.id,
+        r.rolePermissions.map((rp) => rp.permission.key as PermissionKey),
+      ])
+    );
+
     const visibleUsers = (canViewAllUsers
       ? allUsers
       : allUsers.filter(
@@ -213,7 +237,11 @@ export async function getWorkspaceDataAction(): Promise<ActionResult<WorkspaceBu
             u.departmentId === user.departmentId ||
             referencedUserIds.has(u.id)
         )
-    ).map(serializeUser);
+    ).map((u) => {
+      const serialized = serializeUser(u);
+      serialized.permissions = rolePermsByRoleId.get(u.roleId) ?? [];
+      return serialized;
+    });
 
     const serializedSettings: WorkspaceSettings = {
       workspaceName: settingsRow?.workspaceName ?? 'ArthoVista Workspace',
@@ -232,10 +260,12 @@ export async function getWorkspaceDataAction(): Promise<ActionResult<WorkspaceBu
 
     const auditLogs: AuditLogEntry[] = recentAuditLogs.map((log) => {
       let metadata: Record<string, unknown> = {};
-      try {
-        metadata = JSON.parse(log.metadata) as Record<string, unknown>;
-      } catch {
-        metadata = {};
+      if (log.metadata && log.metadata !== '{}') {
+        try {
+          metadata = JSON.parse(log.metadata) as Record<string, unknown>;
+        } catch {
+          metadata = {};
+        }
       }
       return {
         id: log.id,
@@ -402,8 +432,6 @@ export async function updateWorkspaceSettingsAction(
       metadata: updates,
     });
 
-    revalidatePath('/dashboard', 'layout');
-
     return {
       ok: true,
       data: {
@@ -531,7 +559,6 @@ export async function updateMyProfileAction(input: {
       targetLabel: updated.name,
     });
 
-    revalidatePath('/dashboard', 'layout');
     return { ok: true, data: serializeUser(updated) };
   } catch (err) {
     return {

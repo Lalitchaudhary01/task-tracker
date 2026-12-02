@@ -1,6 +1,5 @@
 'use server';
 
-import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/prisma';
 import {
   canAccessProject,
@@ -114,7 +113,6 @@ export async function createProjectAction(
       metadata: { department: dept.name, memberCount: memberSet.size },
     });
 
-    revalidatePath('/dashboard', 'layout');
     return { ok: true, data: serializeProject(created) };
   } catch (err) {
     return {
@@ -243,7 +241,6 @@ export async function updateProjectAction(
       targetLabel: `${updated.code} · ${updated.name}`,
     });
 
-    revalidatePath('/dashboard', 'layout');
     return { ok: true, data: serializeProject(updated) };
   } catch (err) {
     return {
@@ -288,7 +285,6 @@ export async function deleteProjectAction(
       targetLabel: `${existing.code} · ${existing.name}`,
     });
 
-    revalidatePath('/dashboard', 'layout');
     return { ok: true, data: undefined };
   } catch (err) {
     return {
@@ -338,7 +334,6 @@ export async function addProjectMemberAction(
       },
     });
 
-    revalidatePath('/dashboard', 'layout');
     return { ok: true, data: serializeProject(refreshed) };
   } catch (err) {
     return {
@@ -422,7 +417,6 @@ export async function removeProjectMemberAction(
       },
     });
 
-    revalidatePath('/dashboard', 'layout');
     return { ok: true, data: serializeProject(refreshed) };
   } catch (err) {
     return {

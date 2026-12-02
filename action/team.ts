@@ -1,6 +1,5 @@
 'use server';
 
-import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/prisma';
 import { hashPassword } from '@/lib/password';
 import {
@@ -162,7 +161,6 @@ export async function createTeamMemberAction(
       },
     });
 
-    revalidatePath('/dashboard', 'layout');
     return { ok: true, data: serializeUser(created) };
   } catch (err) {
     return {
@@ -350,7 +348,6 @@ export async function updateTeamMemberAction(
         : {},
     });
 
-    revalidatePath('/dashboard', 'layout');
     return { ok: true, data: serializeUser(updated) };
   } catch (err) {
     return {
@@ -409,7 +406,6 @@ export async function deleteTeamMemberAction(
       targetLabel: `${existing.name} (${existing.email})`,
     });
 
-    revalidatePath('/dashboard', 'layout');
     return { ok: true, data: undefined };
   } catch (err) {
     return {

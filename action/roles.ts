@@ -1,6 +1,5 @@
 'use server';
 
-import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/prisma';
 import { ADMIN_ONLY_PERMISSION_KEYS } from '@/lib/permissions-catalog';
 import { getActionErrorMessage, requireAdmin } from '@/lib/rbac';
@@ -85,7 +84,6 @@ export async function createRoleAction(input: {
       },
     });
 
-    revalidatePath('/dashboard', 'layout');
     return {
       ok: true,
       data: {
@@ -178,7 +176,6 @@ export async function updateRolePermissionsAction(
       metadata: { permissions },
     });
 
-    revalidatePath('/dashboard', 'layout');
     return {
       ok: true,
       data: {
@@ -233,7 +230,6 @@ export async function deleteRoleAction(roleId: string): Promise<ActionResult> {
       targetLabel: role.name,
     });
 
-    revalidatePath('/dashboard', 'layout');
     return { ok: true, data: undefined };
   } catch (err) {
     return {

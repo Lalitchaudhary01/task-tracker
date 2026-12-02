@@ -1,6 +1,5 @@
 'use server';
 
-import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/prisma';
 import {
   canAccessProject,
@@ -160,7 +159,6 @@ export async function createTaskAction(
       metadata: { projectId: project.id, assigneeId },
     });
 
-    revalidatePath('/dashboard', 'layout');
     return { ok: true, data: serializeTask(created) };
   } catch (err) {
     return {
@@ -336,7 +334,6 @@ export async function updateTaskAction(
       targetLabel: `${updated.code} · ${updated.title}`,
     });
 
-    revalidatePath('/dashboard', 'layout');
     return { ok: true, data: serializeTask(updated) };
   } catch (err) {
     return {
@@ -414,7 +411,6 @@ export async function updateTaskStatusAction(
       metadata: { from: existing.status, to: status },
     });
 
-    revalidatePath('/dashboard', 'layout');
     return { ok: true, data: serializeTask(updated) };
   } catch (err) {
     return {
@@ -467,7 +463,6 @@ export async function deleteTaskAction(taskId: string): Promise<ActionResult> {
       targetLabel: `${existing.code} · ${existing.title}`,
     });
 
-    revalidatePath('/dashboard', 'layout');
     return { ok: true, data: undefined };
   } catch (err) {
     return {
@@ -585,7 +580,6 @@ export async function addTaskCommentAction(input: {
       metadata: { targetUserId: targetId, kind: resolvedKind },
     });
 
-    revalidatePath('/dashboard', 'layout');
     return { ok: true, data: serializeTask(updated) };
   } catch (err) {
     return {
@@ -698,7 +692,6 @@ export async function addTaskCommentReplyAction(input: {
       targetLabel: `${comment.task.code} · ${comment.task.title}`,
     });
 
-    revalidatePath('/dashboard', 'layout');
     return { ok: true, data: serializeTask(refreshed) };
   } catch (err) {
     return {
@@ -789,7 +782,6 @@ export async function addTaskAttachmentAction(input: {
       targetLabel: `${updated.code} · ${input.name}`,
     });
 
-    revalidatePath('/dashboard', 'layout');
     return { ok: true, data: serializeTask(updated) };
   } catch (err) {
     return {

@@ -6,6 +6,7 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import {
@@ -26,6 +27,7 @@ import {
   TeamItem,
   TeamMember,
   UserRole,
+  WorkspaceBundle,
   WorkspaceNote,
   WorkspaceOption,
   WorkspaceSettings,
@@ -313,7 +315,6 @@ interface WorkspaceContextValue {
   closeCreateProjectModal: () => void;
 
   // Toasts
-  toasts: ToastMessage[];
   pushToast: (toast: Omit<ToastMessage, 'id'>) => void;
   dismissToast: (id: string) => void;
 
@@ -322,7 +323,14 @@ interface WorkspaceContextValue {
   getProjectById: (id?: string) => Project | undefined;
 }
 
+interface ToastContextValue {
+  toasts: ToastMessage[];
+  pushToast: (toast: Omit<ToastMessage, 'id'>) => void;
+  dismissToast: (id: string) => void;
+}
+
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
+const ToastContext = createContext<ToastContextValue | null>(null);
 
 function makeToastId(): string {
   return `toast-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -362,6 +370,18 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [createProjectModalOpen, setCreateProjectModalOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  const tasksRef = useRef<Task[]>(tasks);
+  const currentMemberRef = useRef<TeamMember | null>(currentMember);
+  const refreshInFlightRef = useRef<Promise<void> | null>(null);
+
+  useEffect(() => {
+    tasksRef.current = tasks;
+  }, [tasks]);
+
+  useEffect(() => {
+    currentMemberRef.current = currentMember;
+  }, [currentMember]);
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -418,33 +438,46 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     setEditingTask(null);
   }, []);
 
-  const refreshWorkspace = useCallback(async () => {
-    const res = await getWorkspaceDataAction();
-
-    if (!res.ok) {
-      clearWorkspaceState();
-      setAuthReady(true);
-      return;
-    }
-
-    setCurrentMember(res.data.currentUser);
-    setWorkspaceMeta(res.data.workspace);
-    setActiveWorkspaceId(res.data.workspace.id);
-    setProjects(res.data.projects);
-    setTasks(res.data.tasks);
-    setTeamMembers(res.data.teamMembers);
-    setDepartments(res.data.departments);
-    setTeams(res.data.teams);
-    setRoles(res.data.roles);
-    setPermissionsCatalog(res.data.permissionsCatalog);
-    setNotifications(res.data.notifications);
-    setNotes(res.data.notes);
-    setSettings(res.data.settings);
-    setActivities(res.data.activities);
-    setAuditLogs(res.data.auditLogs);
+  const applyWorkspaceBundle = useCallback((bundle: WorkspaceBundle) => {
+    setCurrentMember(bundle.currentUser);
+    setWorkspaceMeta(bundle.workspace);
+    setActiveWorkspaceId(bundle.workspace.id);
+    setProjects(bundle.projects);
+    setTasks(bundle.tasks);
+    setTeamMembers(bundle.teamMembers);
+    setDepartments(bundle.departments);
+    setTeams(bundle.teams);
+    setRoles(bundle.roles);
+    setPermissionsCatalog(bundle.permissionsCatalog);
+    setNotifications(bundle.notifications);
+    setNotes(bundle.notes);
+    setSettings(bundle.settings);
+    setActivities(bundle.activities);
+    setAuditLogs(bundle.auditLogs);
     setIsAuthenticated(true);
     setAuthReady(true);
-  }, [clearWorkspaceState]);
+  }, []);
+
+  const refreshWorkspace = useCallback(async () => {
+    if (refreshInFlightRef.current) {
+      return refreshInFlightRef.current;
+    }
+    const promise = (async () => {
+      try {
+        const res = await getWorkspaceDataAction();
+        if (!res.ok) {
+          clearWorkspaceState();
+          setAuthReady(true);
+          return;
+        }
+        applyWorkspaceBundle(res.data);
+      } finally {
+        refreshInFlightRef.current = null;
+      }
+    })();
+    refreshInFlightRef.current = promise;
+    return promise;
+  }, [applyWorkspaceBundle, clearWorkspaceState]);
 
   useEffect(() => {
     let active = true;
@@ -460,6 +493,16 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       }
     });
 
+    // Skip heavy full-workspace load on /login (LoginClient checks auth status directly)
+    if (typeof window !== 'undefined' && window.location.pathname === '/login') {
+      queueMicrotask(() => {
+        if (active) setAuthReady(true);
+      });
+      return () => {
+        active = false;
+      };
+    }
+
     getWorkspaceDataAction()
       .then((res) => {
         if (!active) return;
@@ -468,23 +511,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
           setAuthReady(true);
           return;
         }
-        setCurrentMember(res.data.currentUser);
-        setWorkspaceMeta(res.data.workspace);
-        setActiveWorkspaceId(res.data.workspace.id);
-        setProjects(res.data.projects);
-        setTasks(res.data.tasks);
-        setTeamMembers(res.data.teamMembers);
-        setDepartments(res.data.departments);
-        setTeams(res.data.teams);
-        setRoles(res.data.roles);
-        setPermissionsCatalog(res.data.permissionsCatalog);
-        setNotifications(res.data.notifications);
-        setNotes(res.data.notes);
-        setSettings(res.data.settings);
-        setActivities(res.data.activities);
-        setAuditLogs(res.data.auditLogs);
-        setIsAuthenticated(true);
-        setAuthReady(true);
+        applyWorkspaceBundle(res.data);
       })
       .catch(() => {
         if (!active) return;
@@ -495,7 +522,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     return () => {
       active = false;
     };
-  }, [clearWorkspaceState]);
+  }, [applyWorkspaceBundle, clearWorkspaceState]);
 
   const loginWithCredentials = useCallback(
     async (
@@ -640,8 +667,19 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const updateTaskStatus = useCallback(
     async (taskId: string, status: TaskStatus): Promise<boolean> => {
+      const previous = tasksRef.current.find((t) => t.id === taskId);
+      if (previous) {
+        setTasks((prev) =>
+          prev.map((t) => (t.id === taskId ? { ...t, status } : t))
+        );
+      }
       const res = await updateTaskStatusAction(taskId, status);
       if (!res.ok) {
+        if (previous) {
+          setTasks((prev) =>
+            prev.map((t) => (t.id === taskId ? previous : t))
+          );
+        }
         pushToast({ title: 'Status update denied', description: res.error, variant: 'danger' });
         return false;
       }
@@ -654,14 +692,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const deleteTask = useCallback(
     async (taskId: string): Promise<boolean> => {
-      const target = tasks.find((t) => t.id === taskId);
+      const target = tasksRef.current.find((t) => t.id === taskId);
       const res = await deleteTaskAction(taskId);
       if (!res.ok) {
         pushToast({ title: 'Delete denied', description: res.error, variant: 'danger' });
         return false;
       }
       setTasks((prev) => prev.filter((t) => t.id !== taskId));
-      if (selectedTaskId === taskId) setSelectedTaskId(null);
+      setSelectedTaskId((cur) => (cur === taskId ? null : cur));
       if (target) {
         pushToast({
           title: `Deleted ${target.code}`,
@@ -671,7 +709,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       }
       return true;
     },
-    [tasks, selectedTaskId, pushToast]
+    [pushToast]
   );
 
   const addTaskComment = useCallback(
@@ -895,14 +933,21 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         pushToast({ title: 'Create user failed', description: res.error, variant: 'danger' });
         return null;
       }
-      await refreshWorkspace();
+      setTeamMembers((prev) =>
+        [...prev, res.data].sort((a, b) => a.name.localeCompare(b.name))
+      );
+      setRoles((prev) =>
+        prev.map((r) =>
+          r.id === res.data.roleId ? { ...r, userCount: r.userCount + 1 } : r
+        )
+      );
       pushToast({
         title: `${res.data.name} account created`,
         variant: 'success',
       });
       return res.data;
     },
-    [pushToast, refreshWorkspace]
+    [pushToast]
   );
 
   const updateUser = useCallback(
@@ -912,7 +957,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         pushToast({ title: 'User update denied', description: res.error, variant: 'danger' });
         return null;
       }
-      await refreshWorkspace();
+      setTeamMembers((prev) => prev.map((m) => (m.id === id ? res.data : m)));
+      if (currentMemberRef.current?.id === id) {
+        await refreshWorkspace();
+      }
       pushToast({ title: 'User updated', variant: 'success' });
       return res.data;
     },
@@ -926,11 +974,11 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         pushToast({ title: 'Delete user denied', description: res.error, variant: 'danger' });
         return false;
       }
-      await refreshWorkspace();
+      setTeamMembers((prev) => prev.filter((m) => m.id !== id));
       pushToast({ title: 'User removed', variant: 'warning' });
       return true;
     },
-    [pushToast, refreshWorkspace]
+    [pushToast]
   );
 
   // Roles & Permissions
@@ -980,7 +1028,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         return null;
       }
       setRoles((prev) => prev.map((r) => (r.id === id ? res.data : r)));
-      await refreshWorkspace();
+      if (currentMemberRef.current?.roleId === id) {
+        await refreshWorkspace();
+      }
       pushToast({ title: `Role "${res.data.name}" saved`, variant: 'success' });
       return res.data;
     },
@@ -1077,84 +1127,161 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const openCreateProjectModal = useCallback(() => setCreateProjectModalOpen(true), []);
   const closeCreateProjectModal = useCallback(() => setCreateProjectModalOpen(false), []);
 
-  const value: WorkspaceContextValue = {
-    authReady,
-    isAuthenticated,
-    loginRole: currentMember?.loginRole ?? 'IT',
-    loginWithCredentials,
-    logout,
-    refreshWorkspace,
-    workspaces,
-    activeWorkspace,
-    setActiveWorkspaceId,
-    currentUserId: currentMember?.id ?? '',
-    currentMember,
-    activeRole: currentMember?.systemRole ?? null,
-    hasPermission,
-    hasRole,
-    permissions,
-    sidebarCollapsed,
-    setSidebarCollapsed,
-    toggleSidebar,
-    tasks,
-    projects,
-    teamMembers,
-    departments,
-    teams,
-    roles,
-    permissionsCatalog,
-    activities,
-    auditLogs,
-    notifications,
-    settings,
-    notes,
-    createTask,
-    updateTask,
-    updateTaskStatus,
-    deleteTask,
-    addTaskComment,
-    addTaskCommentReply,
-    addNote,
-    updateNote,
-    deleteNote,
-    createProject,
-    updateProject,
-    deleteProject,
-    addProjectMember,
-    removeProjectMember,
-    createUser,
-    updateUser,
-    deleteUser,
-    addTeamMember: createUser,
-    updateTeamMember: updateUser,
-    createRole,
-    updateRole,
-    deleteRole,
-    updateProfile,
-    markNotificationRead,
-    markAllNotificationsRead,
-    updateSettings,
-    selectedTaskId,
-    openTaskDrawer,
-    createTaskModalOpen,
-    createTaskDefaultProjectId,
-    openCreateTaskModal,
-    closeCreateTaskModal,
-    editingTask,
-    openEditTaskModal,
-    createProjectModalOpen,
-    openCreateProjectModal,
-    closeCreateProjectModal,
-    toasts,
-    pushToast,
-    dismissToast,
-    getMemberById,
-    getProjectById,
-  };
+  const toastValue = useMemo<ToastContextValue>(
+    () => ({
+      toasts,
+      pushToast,
+      dismissToast,
+    }),
+    [toasts, pushToast, dismissToast]
+  );
+
+  const value = useMemo<WorkspaceContextValue>(
+    () => ({
+      authReady,
+      isAuthenticated,
+      loginRole: currentMember?.loginRole ?? 'IT',
+      loginWithCredentials,
+      logout,
+      refreshWorkspace,
+      workspaces,
+      activeWorkspace,
+      setActiveWorkspaceId,
+      currentUserId: currentMember?.id ?? '',
+      currentMember,
+      activeRole: currentMember?.systemRole ?? null,
+      hasPermission,
+      hasRole,
+      permissions,
+      sidebarCollapsed,
+      setSidebarCollapsed,
+      toggleSidebar,
+      tasks,
+      projects,
+      teamMembers,
+      departments,
+      teams,
+      roles,
+      permissionsCatalog,
+      activities,
+      auditLogs,
+      notifications,
+      settings,
+      notes,
+      createTask,
+      updateTask,
+      updateTaskStatus,
+      deleteTask,
+      addTaskComment,
+      addTaskCommentReply,
+      addNote,
+      updateNote,
+      deleteNote,
+      createProject,
+      updateProject,
+      deleteProject,
+      addProjectMember,
+      removeProjectMember,
+      createUser,
+      updateUser,
+      deleteUser,
+      addTeamMember: createUser,
+      updateTeamMember: updateUser,
+      createRole,
+      updateRole,
+      deleteRole,
+      updateProfile,
+      markNotificationRead,
+      markAllNotificationsRead,
+      updateSettings,
+      selectedTaskId,
+      openTaskDrawer,
+      createTaskModalOpen,
+      createTaskDefaultProjectId,
+      openCreateTaskModal,
+      closeCreateTaskModal,
+      editingTask,
+      openEditTaskModal,
+      createProjectModalOpen,
+      openCreateProjectModal,
+      closeCreateProjectModal,
+      pushToast,
+      dismissToast,
+      getMemberById,
+      getProjectById,
+    }),
+    [
+      authReady,
+      isAuthenticated,
+      currentMember,
+      loginWithCredentials,
+      logout,
+      refreshWorkspace,
+      workspaces,
+      activeWorkspace,
+      hasPermission,
+      hasRole,
+      permissions,
+      sidebarCollapsed,
+      setSidebarCollapsed,
+      toggleSidebar,
+      tasks,
+      projects,
+      teamMembers,
+      departments,
+      teams,
+      roles,
+      permissionsCatalog,
+      activities,
+      auditLogs,
+      notifications,
+      settings,
+      notes,
+      createTask,
+      updateTask,
+      updateTaskStatus,
+      deleteTask,
+      addTaskComment,
+      addTaskCommentReply,
+      addNote,
+      updateNote,
+      deleteNote,
+      createProject,
+      updateProject,
+      deleteProject,
+      addProjectMember,
+      removeProjectMember,
+      createUser,
+      updateUser,
+      deleteUser,
+      createRole,
+      updateRole,
+      deleteRole,
+      updateProfile,
+      markNotificationRead,
+      markAllNotificationsRead,
+      updateSettings,
+      selectedTaskId,
+      openTaskDrawer,
+      createTaskModalOpen,
+      createTaskDefaultProjectId,
+      openCreateTaskModal,
+      closeCreateTaskModal,
+      editingTask,
+      openEditTaskModal,
+      createProjectModalOpen,
+      openCreateProjectModal,
+      closeCreateProjectModal,
+      pushToast,
+      dismissToast,
+      getMemberById,
+      getProjectById,
+    ]
+  );
 
   return (
     <WorkspaceContext.Provider value={value}>
-      {children}
+      <ToastContext.Provider value={toastValue}>{children}</ToastContext.Provider>
     </WorkspaceContext.Provider>
   );
 }
@@ -1163,6 +1290,14 @@ export function useWorkspace() {
   const ctx = useContext(WorkspaceContext);
   if (!ctx) {
     throw new Error('useWorkspace must be used inside WorkspaceProvider');
+  }
+  return ctx;
+}
+
+export function useWorkspaceToasts() {
+  const ctx = useContext(ToastContext);
+  if (!ctx) {
+    throw new Error('useWorkspaceToasts must be used inside WorkspaceProvider');
   }
   return ctx;
 }
