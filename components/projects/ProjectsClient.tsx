@@ -125,7 +125,13 @@ export function ProjectsClient() {
             onChange={setDeptFilter}
             options={[
               { label: 'All', value: 'all' },
-              ...departments.map((d) => ({ label: d.name, value: d.name })),
+              ...departments
+                .filter(
+                  (d) =>
+                    d.name !== 'Admin' ||
+                    projects.some((p) => p.departmentId === d.id)
+                )
+                .map((d) => ({ label: d.name, value: d.name })),
             ]}
           />
         </div>

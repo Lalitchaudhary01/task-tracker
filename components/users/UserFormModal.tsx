@@ -46,8 +46,13 @@ function UserFormBody({
     roles.find((r) => r.name === 'EMPLOYEE')?.id ??
     roles[0]?.id ??
     '';
+  const operationalDepartments = departments.filter((d) => d.name !== 'Admin');
   const defaultDeptId =
-    editingUser?.departmentId ?? departments[0]?.id ?? '';
+    editingUser?.departmentId ??
+    operationalDepartments.find((d) => d.name === 'IT')?.id ??
+    operationalDepartments[0]?.id ??
+    departments[0]?.id ??
+    '';
 
   const [name, setName] = useState(editingUser?.name ?? '');
   const [email, setEmail] = useState(editingUser?.email ?? '');
@@ -271,11 +276,21 @@ function UserFormBody({
             }}
             className="h-9 w-full rounded-[10px] border border-slate-200 bg-white px-2.5 text-sm text-slate-900 focus:border-[#635BDB] focus:outline-none"
           >
-            {departments.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.name}
-              </option>
-            ))}
+            {departments
+              .filter(
+                (d) =>
+                  d.name !== 'Admin' ||
+                  d.id === editingUser?.departmentId ||
+                  Boolean(
+                    roles.find((r) => r.id === roleId)?.isAdmin ||
+                      roles.find((r) => r.id === roleId)?.name === 'ADMIN'
+                  )
+              )
+              .map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                </option>
+              ))}
           </select>
         </div>
 

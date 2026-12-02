@@ -5,7 +5,7 @@ import { Search, Users } from 'lucide-react';
 import { Modal } from '@/components/common/Modal';
 import { UserAvatar } from '@/components/common/UserAvatar';
 import { useWorkspace } from '@/components/providers/WorkspaceProvider';
-import { formatRoleLabel } from '@/lib/auth-client';
+import { formatRoleLabel, isAdminMember } from '@/lib/auth-client';
 import { Project, ProjectStatus } from '@/types';
 import { cn, REFERENCE_TODAY } from '@/lib/utils';
 
@@ -39,24 +39,31 @@ function ProjectFormBody({
     updateProject,
   } = useWorkspace();
 
-  const isAdmin = Boolean(
-    currentMember?.isAdminRole || currentMember?.systemRole === 'ADMIN'
+  const isAdmin = isAdminMember(currentMember);
+
+  const projectDepartments = useMemo(
+    () => departments.filter((d) => d.name !== 'Admin'),
+    [departments]
   );
 
+  const initialDepartmentId =
+    editingProject?.departmentId &&
+    projectDepartments.some((d) => d.id === editingProject.departmentId)
+      ? editingProject.departmentId
+      : currentMember?.departmentId &&
+          projectDepartments.some((d) => d.id === currentMember.departmentId)
+        ? currentMember.departmentId
+        : (projectDepartments[0]?.id ?? departments[0]?.id ?? '');
+
+  const initialOwnerId =
+    editingProject?.ownerId ?? currentUserId ?? teamMembers[0]?.id ?? '';
+
   const [name, setName] = useState(editingProject?.name ?? '');
-  const [code, setCode] = useState(editingProject?.code ?? '');
   const [description, setDescription] = useState(
     editingProject?.description ?? ''
   );
-  const [ownerId, setOwnerId] = useState(
-    editingProject?.ownerId ?? currentUserId ?? teamMembers[0]?.id ?? ''
-  );
-  const [departmentId, setDepartmentId] = useState(
-    editingProject?.departmentId ??
-      currentMember?.departmentId ??
-      departments[0]?.id ??
-      ''
-  );
+  const [ownerId, setOwnerId] = useState(initialOwnerId);
+  const [departmentId, setDepartmentId] = useState(initialDepartmentId);
   const [status, setStatus] = useState<ProjectStatus>(
     editingProject?.status ?? 'Active'
   );
@@ -66,16 +73,29 @@ function ProjectFormBody({
   const [deadline, setDeadline] = useState(
     editingProject?.deadline ?? '2027-01-15'
   );
-  const [memberIds, setMemberIds] = useState<string[]>(
-    editingProject?.memberIds ?? (currentUserId ? [currentUserId] : [])
-  );
+  const [memberIds, setMemberIds] = useState<string[]>(() => {
+    if (editingProject) {
+      return editingProject.memberIds.filter(
+        (id) => !isAdminMember(teamMembers.find((m) => m.id === id))
+      );
+    }
+    const creator = teamMembers.find((m) => m.id === initialOwnerId);
+    return initialOwnerId && !isAdminMember(creator) ? [initialOwnerId] : [];
+  });
   const [memberSearch, setMemberSearch] = useState('');
   const [error, setError] = useState('');
+
+  const ownerIsAssignable = useMemo(() => {
+    const owner = teamMembers.find((m) => m.id === ownerId);
+    return Boolean(ownerId && !isAdminMember(owner));
+  }, [teamMembers, ownerId]);
 
   const assignableMembers = useMemo(
     () =>
       teamMembers.filter(
-        (m) => m.status === 'ACTIVE' || memberIds.includes(m.id) || m.id === ownerId
+        (m) =>
+          !isAdminMember(m) &&
+          (m.status === 'ACTIVE' || memberIds.includes(m.id) || m.id === ownerId)
       ),
     [teamMembers, memberIds, ownerId]
   );
@@ -94,23 +114,28 @@ function ProjectFormBody({
 
   const effectiveSelectedIds = useMemo(() => {
     const set = new Set(memberIds);
-    if (ownerId) set.add(ownerId);
+    if (ownerId && ownerIsAssignable) set.add(ownerId);
     return set;
-  }, [memberIds, ownerId]);
+  }, [memberIds, ownerId, ownerIsAssignable]);
 
   const handleOwnerChange = (nextOwnerId: string) => {
     const prevOwnerId = ownerId;
+    const nextOwner = teamMembers.find((m) => m.id === nextOwnerId);
+    const nextAssignable = Boolean(nextOwnerId && !isAdminMember(nextOwner));
     setOwnerId(nextOwnerId);
     setMemberIds((prev) => {
       if (prev.length === 1 && prev[0] === prevOwnerId) {
-        return nextOwnerId ? [nextOwnerId] : [];
+        return nextAssignable ? [nextOwnerId] : [];
+      }
+      if (!nextAssignable) {
+        return prev;
       }
       return prev.includes(nextOwnerId) ? prev : [...prev, nextOwnerId];
     });
   };
 
   const toggleMember = (id: string) => {
-    if (id === ownerId) return;
+    if (id === ownerId && ownerIsAssignable) return;
     setMemberIds((prev) =>
       prev.includes(id) ? prev.filter((m) => m !== id) : [...prev, id]
     );
@@ -121,7 +146,7 @@ function ProjectFormBody({
   };
 
   const clearNonOwnerMembers = () => {
-    setMemberIds(ownerId ? [ownerId] : []);
+    setMemberIds(ownerId && ownerIsAssignable ? [ownerId] : []);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -131,7 +156,7 @@ function ProjectFormBody({
       return;
     }
     const derivedCode =
-      code.trim().toUpperCase() ||
+      editingProject?.code?.trim().toUpperCase() ||
       name
         .trim()
         .split(/\s+/)
@@ -140,9 +165,10 @@ function ProjectFormBody({
         .slice(0, 4)
         .toUpperCase();
 
-    const finalMembers = memberIds.includes(ownerId)
-      ? memberIds
-      : [ownerId, ...memberIds];
+    const finalMembers =
+      ownerId && ownerIsAssignable && !memberIds.includes(ownerId)
+        ? [ownerId, ...memberIds]
+        : memberIds;
 
     if (editingProject) {
       const ok = await updateProject(editingProject.id, {
@@ -180,33 +206,18 @@ function ProjectFormBody({
         </div>
       )}
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <div className="min-w-0 sm:col-span-2">
-          <label className="block text-xs font-medium text-slate-700 mb-1.5">
-            Project Name <span className="text-rose-500">*</span>
-          </label>
-          <input
-            type="text"
-            autoFocus
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="e.g., Partner Onboarding Portal"
-            className="h-9 w-full min-w-0 rounded-[10px] border border-slate-200 px-3 text-sm text-slate-900 focus:border-[#635BDB] focus:outline-none focus:ring-2 focus:ring-[#635BDB]/15"
-          />
-        </div>
-        <div className="min-w-0">
-          <label className="block text-xs font-medium text-slate-700 mb-1.5">
-            Key Code
-          </label>
-          <input
-            type="text"
-            maxLength={6}
-            value={code}
-            onChange={(e) => setCode(e.target.value.toUpperCase())}
-            placeholder="POP"
-            className="h-9 w-full min-w-0 rounded-[10px] border border-slate-200 px-3 font-mono text-sm uppercase text-slate-900 focus:border-[#635BDB] focus:outline-none focus:ring-2 focus:ring-[#635BDB]/15"
-          />
-        </div>
+      <div className="min-w-0">
+        <label className="block text-xs font-medium text-slate-700 mb-1.5">
+          Project Name <span className="text-rose-500">*</span>
+        </label>
+        <input
+          type="text"
+          autoFocus
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="e.g., Partner Onboarding Portal"
+          className="h-9 w-full min-w-0 rounded-[10px] border border-slate-200 px-3 text-sm text-slate-900 focus:border-[#635BDB] focus:outline-none focus:ring-2 focus:ring-[#635BDB]/15"
+        />
       </div>
 
       <div className="min-w-0">
@@ -250,7 +261,7 @@ function ProjectFormBody({
             onChange={(e) => setDepartmentId(e.target.value)}
             className="h-9 w-full min-w-0 rounded-[10px] border border-slate-200 bg-white px-2.5 text-sm text-slate-900 disabled:bg-slate-100 disabled:text-slate-500 focus:border-[#635BDB] focus:outline-none"
           >
-            {departments.map((d) => (
+            {projectDepartments.map((d) => (
               <option key={d.id} value={d.id}>
                 {d.name}
               </option>
@@ -328,7 +339,7 @@ function ProjectFormBody({
                 onClick={clearNonOwnerMembers}
                 className="rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
               >
-                Only Owner
+                {ownerIsAssignable ? 'Only Owner' : 'Clear'}
               </button>
             </div>
           </div>

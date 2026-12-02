@@ -4,6 +4,7 @@ import React, { useMemo, useState } from 'react';
 import { Paperclip, Trash2, Upload } from 'lucide-react';
 import { Modal } from '@/components/common/Modal';
 import { useWorkspace } from '@/components/providers/WorkspaceProvider';
+import { isAdminMember } from '@/lib/auth-client';
 import { Attachment, Priority, Task, TaskStatus } from '@/types';
 import { REFERENCE_TODAY } from '@/lib/utils';
 
@@ -44,10 +45,14 @@ function TaskFormBody({
 
   const getProjectMembers = (targetProjectId: string) => {
     const proj = projects.find((p) => p.id === targetProjectId);
-    if (!proj) return teamMembers.filter((m) => m.status === 'ACTIVE');
+    if (!proj) {
+      return teamMembers.filter(
+        (m) => m.status === 'ACTIVE' && !isAdminMember(m)
+      );
+    }
     const allowedIds = new Set([proj.ownerId, ...proj.memberIds]);
     return teamMembers.filter(
-      (m) => m.status === 'ACTIVE' && allowedIds.has(m.id)
+      (m) => m.status === 'ACTIVE' && !isAdminMember(m) && allowedIds.has(m.id)
     );
   };
 
@@ -57,7 +62,7 @@ function TaskFormBody({
     if (initialMembers.some((m) => m.id === currentUserId)) {
       return currentUserId;
     }
-    return initialMembers[0]?.id ?? currentUserId ?? '';
+    return initialMembers[0]?.id ?? '';
   });
 
   const selectedProject = useMemo(
@@ -66,14 +71,20 @@ function TaskFormBody({
   );
 
   const projectAssignableMembers = useMemo(() => {
-    if (!selectedProject) return teamMembers.filter((m) => m.status === 'ACTIVE');
+    if (!selectedProject) {
+      return teamMembers.filter(
+        (m) =>
+          (m.status === 'ACTIVE' && !isAdminMember(m)) ||
+          m.id === editingTask?.assigneeId
+      );
+    }
     const allowedIds = new Set([
       selectedProject.ownerId,
       ...selectedProject.memberIds,
     ]);
     return teamMembers.filter(
       (m) =>
-        (m.status === 'ACTIVE' && allowedIds.has(m.id)) ||
+        (m.status === 'ACTIVE' && !isAdminMember(m) && allowedIds.has(m.id)) ||
         m.id === editingTask?.assigneeId
     );
   }, [selectedProject, teamMembers, editingTask?.assigneeId]);

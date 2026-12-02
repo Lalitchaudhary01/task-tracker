@@ -25,6 +25,34 @@ export interface CreateProjectInputAction {
   departmentId?: string;
 }
 
+async function resolveOperationalProjectMemberIds(
+  ownerId: string,
+  candidateIds: string[]
+): Promise<string[]> {
+  const uniqueIds = Array.from(new Set([ownerId, ...candidateIds].filter(Boolean)));
+  if (uniqueIds.length === 0) return [];
+
+  const users = await prisma.user.findMany({
+    where: { id: { in: uniqueIds } },
+    select: {
+      id: true,
+      role: { select: { name: true, isAdmin: true } },
+    },
+  });
+
+  const nonAdminIds = new Set(
+    users
+      .filter((u) => !u.role.isAdmin && u.role.name !== 'ADMIN')
+      .map((u) => u.id)
+  );
+
+  const result = candidateIds.filter((id) => nonAdminIds.has(id));
+  if (nonAdminIds.has(ownerId) && !result.includes(ownerId)) {
+    result.unshift(ownerId);
+  }
+  return Array.from(new Set(result));
+}
+
 export async function createProjectAction(
   input: CreateProjectInputAction
 ): Promise<ActionResult<Project>> {
@@ -52,13 +80,18 @@ export async function createProjectAction(
       }),
       input.departmentId && user.isAdmin
         ? prisma.department.findUnique({ where: { id: input.departmentId } })
-        : prisma.department.findUnique({
-            where: {
-              name: user.isAdmin
-                ? input.department || user.departmentName
-                : user.departmentName,
-            },
-          }),
+        : user.isAdmin && !input.department && user.departmentName === 'Admin'
+          ? prisma.department.findFirst({
+              where: { name: { not: 'Admin' } },
+              orderBy: { name: 'asc' },
+            })
+          : prisma.department.findUnique({
+              where: {
+                name: user.isAdmin
+                  ? input.department || user.departmentName
+                  : user.departmentName,
+              },
+            }),
     ]);
 
     const code = existingWithCode
@@ -70,7 +103,10 @@ export async function createProjectAction(
     }
 
     const ownerId = input.ownerId || user.id;
-    const memberSet = new Set<string>([ownerId, ...input.memberIds]);
+    const memberIds = await resolveOperationalProjectMemberIds(
+      ownerId,
+      input.memberIds
+    );
 
     const created = await prisma.project.create({
       data: {
@@ -83,7 +119,7 @@ export async function createProjectAction(
         startDate: input.startDate,
         deadline: input.deadline,
         members: {
-          create: Array.from(memberSet).map((memberId) => ({
+          create: memberIds.map((memberId) => ({
             userId: memberId,
             projectRole: memberId === ownerId ? 'OWNER' : 'MEMBER',
           })),
@@ -96,7 +132,7 @@ export async function createProjectAction(
     });
 
     const timestamp = nowIsoLocal();
-    const notifyTargets = Array.from(memberSet).filter((id) => id !== user.id);
+    const notifyTargets = memberIds.filter((id) => id !== user.id);
 
     await Promise.all([
       notifyTargets.length > 0
@@ -119,7 +155,7 @@ export async function createProjectAction(
         targetType: 'PROJECT',
         targetId: created.id,
         targetLabel: `${created.code} · ${created.name}`,
-        metadata: { department: dept.name, memberCount: memberSet.size },
+        metadata: { department: dept.name, memberCount: memberIds.length },
       }),
     ]);
 
@@ -145,6 +181,7 @@ export async function updateProjectAction(
     deadline: string;
     status: ProjectStatus;
     department: DepartmentName;
+    departmentId: string;
   }>
 ): Promise<ActionResult<Project>> {
   try {
@@ -180,7 +217,14 @@ export async function updateProjectAction(
     }
 
     let nextDepartmentId = existing.departmentId;
-    if (updates.department && user.isAdmin) {
+    if (updates.departmentId && user.isAdmin) {
+      const dept = await prisma.department.findUnique({
+        where: { id: updates.departmentId },
+      });
+      if (dept) {
+        nextDepartmentId = dept.id;
+      }
+    } else if (updates.department && user.isAdmin) {
       const dept = await prisma.department.findUnique({
         where: { name: updates.department },
       });
@@ -190,17 +234,20 @@ export async function updateProjectAction(
     }
 
     const nextOwnerId = updates.ownerId ?? existing.ownerId;
+    const nextMemberIds =
+      updates.memberIds !== undefined
+        ? await resolveOperationalProjectMemberIds(nextOwnerId, updates.memberIds)
+        : undefined;
 
     const updated = await prisma.$transaction(async (tx) => {
-      if (updates.memberIds !== undefined) {
-        const nextMemberSet = new Set<string>([nextOwnerId, ...updates.memberIds]);
+      if (nextMemberIds !== undefined) {
         await tx.projectMember.deleteMany({
           where: {
             projectId,
-            userId: { notIn: Array.from(nextMemberSet) },
+            userId: { notIn: nextMemberIds },
           },
         });
-        for (const memberId of nextMemberSet) {
+        for (const memberId of nextMemberIds) {
           await tx.projectMember.upsert({
             where: {
               projectId_userId: { projectId, userId: memberId },
@@ -332,6 +379,20 @@ export async function addProjectMemberAction(
       })
     ) {
       return { ok: false, error: 'Forbidden: outside project scope.' };
+    }
+
+    const targetUser = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { role: { select: { isAdmin: true, name: true } } },
+    });
+    if (!targetUser) {
+      return { ok: false, error: 'User not found.' };
+    }
+    if (targetUser.role.isAdmin || targetUser.role.name === 'ADMIN') {
+      return {
+        ok: false,
+        error: 'Workspace Admin accounts have automatic access and do not need project member assignment.',
+      };
     }
 
     await prisma.projectMember.upsert({

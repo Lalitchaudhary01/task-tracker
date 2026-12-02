@@ -32,7 +32,7 @@ import {
   WorkspaceOption,
   WorkspaceSettings,
 } from '@/types';
-import { hasClientPermission, hasClientRole } from '@/lib/auth-client';
+import { hasClientPermission, hasClientRole, isAdminMember } from '@/lib/auth-client';
 import { loginAction, logoutAction } from '@/action/auth';
 import {
   getWorkspaceDataAction,
@@ -373,6 +373,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const tasksRef = useRef<Task[]>(tasks);
   const projectsRef = useRef<Project[]>(projects);
+  const teamMembersRef = useRef<TeamMember[]>(teamMembers);
   const departmentsRef = useRef<DepartmentItem[]>(departments);
   const notesRef = useRef<WorkspaceNote[]>(notes);
   const currentMemberRef = useRef<TeamMember | null>(currentMember);
@@ -385,6 +386,10 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     projectsRef.current = projects;
   }, [projects]);
+
+  useEffect(() => {
+    teamMembersRef.current = teamMembers;
+  }, [teamMembers]);
 
   useEffect(() => {
     departmentsRef.current = departments;
@@ -1027,7 +1032,17 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       const tempId = `temp-proj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const dept = departmentsRef.current.find((d) => d.id === input.departmentId);
       const ownerId = input.ownerId || currentMemberRef.current?.id || '';
-      const memberIds = Array.from(new Set([ownerId, ...(input.memberIds ?? [])]));
+      const ownerMember = teamMembersRef.current.find((m) => m.id === ownerId);
+      const nonAdminMemberIds = (input.memberIds ?? []).filter(
+        (id) => !isAdminMember(teamMembersRef.current.find((m) => m.id === id))
+      );
+      const memberIds = Array.from(
+        new Set(
+          isAdminMember(ownerMember)
+            ? nonAdminMemberIds
+            : [ownerId, ...nonAdminMemberIds]
+        )
+      );
       const derivedCode =
         input.code.trim().toUpperCase() ||
         input.name
@@ -1089,9 +1104,18 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const updateProject = useCallback(
     async (projectId: string, updates: Partial<Project>): Promise<boolean> => {
       const previous = projectsRef.current.find((p) => p.id === projectId);
+      const nextDept = updates.departmentId
+        ? departmentsRef.current.find((d) => d.id === updates.departmentId)
+        : undefined;
+      const normalizedUpdates: Partial<Project> = {
+        ...updates,
+        ...(nextDept ? { department: nextDept.name } : {}),
+      };
       if (previous) {
         setProjects((prev) =>
-          prev.map((p) => (p.id === projectId ? { ...p, ...updates } : p))
+          prev.map((p) =>
+            p.id === projectId ? { ...p, ...normalizedUpdates } : p
+          )
         );
       }
       pushToast({ title: 'Project updated', variant: 'success' });

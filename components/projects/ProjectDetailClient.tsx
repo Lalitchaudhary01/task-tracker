@@ -18,6 +18,7 @@ import { EmptyState } from '@/components/common/EmptyState';
 import { AccessDenied } from '@/components/common/AccessDenied';
 import { CreateProjectDialog } from './CreateProjectDialog';
 import { Project } from '@/types';
+import { isAdminMember } from '@/lib/auth-client';
 import { formatMonthDay, formatShortDate, isTaskOverdue } from '@/lib/utils';
 
 export function ProjectDetailClient({ projectId }: { projectId: string }) {
@@ -111,7 +112,10 @@ export function ProjectDetailClient({ projectId }: { projectId: string }) {
       : 0;
 
   const availableMembers = teamMembers.filter(
-    (m) => m.status === 'ACTIVE' && !project.memberIds.includes(m.id)
+    (m) =>
+      m.status === 'ACTIVE' &&
+      !isAdminMember(m) &&
+      !project.memberIds.includes(m.id)
   );
 
   const handleAddMember = async () => {

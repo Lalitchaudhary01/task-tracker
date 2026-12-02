@@ -1,5 +1,11 @@
 import { PermissionKey, TeamMember, UserRole } from '@/types';
 
+export function isAdminMember(
+  user: Pick<TeamMember, 'systemRole' | 'isAdminRole'> | null | undefined
+): boolean {
+  return Boolean(user?.isAdminRole || user?.systemRole === 'ADMIN');
+}
+
 export function hasClientPermission(
   user: Pick<TeamMember, 'systemRole' | 'isAdminRole' | 'permissions'> | null | undefined,
   permission: PermissionKey
