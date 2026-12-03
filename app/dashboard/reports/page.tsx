@@ -1,5 +1,5 @@
 import React from 'react';
-import { ReportsClient } from '@/components/reports/ReportsClient';
+import { ReportsClient } from '@/features/reports';
 
 export default function ReportsPage() {
   return <ReportsClient />;

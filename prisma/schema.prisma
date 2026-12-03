@@ -337,6 +337,14 @@ model AuditLog {
   @@index([createdAt])
 }
 
+// ==========================================
+// PASSWORD MANAGER MODELS
+// ==========================================
+// Models: PasswordEntry (legacy), VaultAccount, VaultUserKey, Vault,
+// VaultMember, VaultKeyEnvelope, VaultItem, VaultItemVersion,
+// VaultAuditEvent, VaultMigrationState, VaultShare,
+// VaultShareRecipient, VaultRecoveryKey, VaultDevice
+
 model PasswordEntry {
   id                String   @id @default(cuid())
   userId            String

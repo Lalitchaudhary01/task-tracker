@@ -8,7 +8,7 @@
     "postinstall": "prisma generate",
     "start": "next start",
     "lint": "eslint",
-    "test:passwords": "tsx --test modules/passwords/__tests__/phase1-security.test.ts modules/passwords/__tests__/phase2-security.test.ts modules/passwords/__tests__/phase3-security.test.ts modules/passwords/__tests__/phase4-security.test.ts modules/passwords/__tests__/phase5-security.test.ts modules/passwords/__tests__/phase6-security.test.ts",
+    "test:passwords": "tsx --test features/passwords/__tests__/phase1-security.test.ts features/passwords/__tests__/phase2-security.test.ts features/passwords/__tests__/phase3-security.test.ts features/passwords/__tests__/phase4-security.test.ts features/passwords/__tests__/phase5-security.test.ts features/passwords/__tests__/phase6-security.test.ts",
     "db:seed": "tsx prisma/seed.ts"
   },
   "prisma": {

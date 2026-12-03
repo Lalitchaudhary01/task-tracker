@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { AlertCircle, CheckCircle2, Info, X } from 'lucide-react';
-import { useWorkspaceToasts } from '@/components/providers/WorkspaceProvider';
+import { useWorkspaceToasts } from '@/features/providers';
 import { cn } from '@/lib/utils';
 
 export function ToastContainer() {

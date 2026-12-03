@@ -17,7 +17,7 @@ import {
   UserCircle,
   Users,
 } from 'lucide-react';
-import { useWorkspace } from '@/components/providers/WorkspaceProvider';
+import { useWorkspace } from '@/features/providers';
 import { UserAvatar } from '@/components/common/UserAvatar';
 import { RoleBadge } from '@/components/common/RoleBadge';
 import { formatRoleLabel } from '@/lib/auth-client';

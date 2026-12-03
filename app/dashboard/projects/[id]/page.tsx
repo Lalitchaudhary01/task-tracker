@@ -1,5 +1,5 @@
 import React, { Suspense } from 'react';
-import { ProjectDetailClient } from '@/components/projects/ProjectDetailClient';
+import { ProjectDetailClient } from '@/features/projects';
 
 async function ProjectDetailLoader({
   params,

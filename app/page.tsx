@@ -2,7 +2,7 @@
 
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
-import { useWorkspace } from '@/components/providers/WorkspaceProvider';
+import { useWorkspace } from '@/features/providers';
 
 export default function HomePage() {
   const router = useRouter();

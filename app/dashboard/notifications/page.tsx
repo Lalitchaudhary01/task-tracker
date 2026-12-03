@@ -1,5 +1,5 @@
 import React from 'react';
-import { NotificationsClient } from '@/components/notifications/NotificationsClient';
+import { NotificationsClient } from '@/features/notifications';
 
 export default function NotificationsPage() {
   return <NotificationsClient />;

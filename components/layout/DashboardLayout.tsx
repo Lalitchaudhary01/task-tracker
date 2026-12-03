@@ -7,10 +7,9 @@ import { Header } from './Header';
 import { Modal } from '@/components/common/Modal';
 import { ToastContainer } from '@/components/common/ToastContainer';
 import { AccessDenied } from '@/components/common/AccessDenied';
-import { CreateTaskDialog } from '@/components/tasks/CreateTaskDialog';
-import { TaskDetailsDrawer } from '@/components/tasks/TaskDetailsDrawer';
-import { CreateProjectDialog } from '@/components/projects/CreateProjectDialog';
-import { useWorkspace } from '@/components/providers/WorkspaceProvider';
+import { CreateTaskDialog, TaskDetailsDrawer } from '@/features/tasks';
+import { CreateProjectDialog } from '@/features/projects';
+import { useWorkspace } from '@/features/providers';
 import { isRouteAllowedForUser } from '@/lib/auth-client';
 
 export function DashboardLayout({ children }: { children: React.ReactNode }) {

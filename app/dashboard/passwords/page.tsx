@@ -1,6 +1,6 @@
 import React from 'react';
-import { PasswordVaultWorkspace } from '@/modules/passwords/components/PasswordVaultWorkspace';
+import { PasswordManagerClient } from '@/features/passwords';
 
 export default function PasswordsPage() {
-  return <PasswordVaultWorkspace />;
+  return <PasswordManagerClient />;
 }

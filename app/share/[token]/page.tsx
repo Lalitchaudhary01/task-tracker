@@ -1,5 +1,5 @@
 import React, { Suspense } from 'react';
-import { ExternalShareViewer } from '@/modules/passwords/components/ExternalShareViewer';
+import { ExternalShareViewer } from '@/features/passwords';
 
 async function ShareLinkLoader({
   params,

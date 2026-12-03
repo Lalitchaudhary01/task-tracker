@@ -1,5 +1,5 @@
 import React from 'react';
-import { CalendarClient } from '@/components/calendar/CalendarClient';
+import { CalendarClient } from '@/features/calendar';
 
 export default function CalendarPage() {
   return <CalendarClient />;

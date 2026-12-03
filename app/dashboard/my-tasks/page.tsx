@@ -1,8 +1,8 @@
 'use client';
 
 import React from 'react';
-import { TasksWorkspace } from '@/components/tasks/TasksWorkspace';
-import { useWorkspace } from '@/components/providers/WorkspaceProvider';
+import { TasksWorkspace } from '@/features/tasks';
+import { useWorkspace } from '@/features/providers';
 import { AccessDenied } from '@/components/common/AccessDenied';
 
 export default function MyTasksPage() {

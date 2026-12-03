@@ -12,7 +12,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { PageHeader } from '@/components/common/PageHeader';
-import { useWorkspace } from '@/components/providers/WorkspaceProvider';
+import { useWorkspace } from '@/features/providers';
 
 export default function HelpSupportPage() {
   const { pushToast } = useWorkspace();
