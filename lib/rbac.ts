@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { getSessionFromCookies } from '@/lib/session';
 import { LoginRole, PermissionKey, UserRole } from '@/types';
@@ -329,6 +330,120 @@ export function canAccessTask(
     task.assigneeId === user.id ||
     task.assignedById === user.id
   );
+}
+
+/** Returns true when a task was created by and assigned to the same user. */
+export function isSelfAssignedTask(
+  task: Pick<TaskScopeTarget, 'assigneeId' | 'assignedById'>,
+  userId: string
+): boolean {
+  return task.assignedById === userId && task.assigneeId === userId;
+}
+
+/** Employees can create self-assigned daily tasks; Viewer accounts remain read-only. */
+export function canCreateSelfAssignedTask(user: AuthUser): boolean {
+  if (user.roleName === 'VIEWER') return false;
+  if (hasPermission(user, 'tasks.create')) return true;
+  return user.roleName === 'EMPLOYEE' && hasPermission(user, 'tasks.view');
+}
+
+/**
+ * Editing task details (title, priority, due date, etc.) is permitted for roles
+ * with `tasks.edit`, EXCEPT Employee accounts can only edit tasks they created
+ * for themselves — Admin/Manager-assigned task details remain locked.
+ */
+export function canEditTaskDetails(
+  user: AuthUser,
+  task: TaskScopeTarget,
+  project?: ProjectScopeTarget
+): boolean {
+  if (!canAccessTask(user, task, project)) return false;
+  if (user.roleName === 'VIEWER') return false;
+  if (user.isAdmin || user.roleName === 'ADMIN') return true;
+  if (user.roleName === 'EMPLOYEE') {
+    return isSelfAssignedTask(task, user.id);
+  }
+  return hasPermission(user, 'tasks.edit') || isSelfAssignedTask(task, user.id);
+}
+
+/** Same ownership boundary applies cleanly for task deletion. */
+export function canDeleteOwnedTask(
+  user: AuthUser,
+  task: TaskScopeTarget,
+  project?: ProjectScopeTarget
+): boolean {
+  if (!canAccessTask(user, task, project)) return false;
+  if (user.roleName === 'VIEWER') return false;
+  if (user.isAdmin || user.roleName === 'ADMIN') return true;
+  if (user.roleName === 'EMPLOYEE') {
+    return isSelfAssignedTask(task, user.id);
+  }
+  return hasPermission(user, 'tasks.delete') || isSelfAssignedTask(task, user.id);
+}
+
+/**
+ * Translates project authorization rules into a Prisma `where` clause so
+ * unauthorized organization projects are excluded directly in SQL.
+ */
+export function buildProjectScopeWhere(user: AuthUser): Prisma.ProjectWhereInput {
+  if (user.isAdmin || user.roleName === 'ADMIN') return {};
+
+  const conditions: Prisma.ProjectWhereInput[] = [
+    { ownerId: user.id },
+    { members: { some: { userId: user.id } } },
+  ];
+
+  if (user.roleName === 'MANAGER') {
+    conditions.push({ departmentId: user.departmentId });
+  }
+  if (user.roleName === 'EMPLOYEE' && user.assignedTaskProjectIds.size > 0) {
+    conditions.push({ id: { in: Array.from(user.assignedTaskProjectIds) } });
+  }
+
+  return { OR: conditions };
+}
+
+/**
+ * Translates task authorization rules into a Prisma `where` clause so
+ * unauthorized tasks and nested attachments/comments are never hydrated from DB.
+ */
+export function buildTaskScopeWhere(user: AuthUser): Prisma.TaskWhereInput {
+  if (user.isAdmin || user.roleName === 'ADMIN') return {};
+  if (!hasPermission(user, 'tasks.view')) {
+    return { id: '__unauthorized__' };
+  }
+
+  if (user.roleName === 'VIEWER') {
+    return { project: { members: { some: { userId: user.id } } } };
+  }
+
+  if (user.roleName === 'EMPLOYEE') {
+    return {
+      OR: [{ assigneeId: user.id }, { assignedById: user.id }],
+    };
+  }
+
+  const conditions: Prisma.TaskWhereInput[] = [
+    { assigneeId: user.id },
+    { assignedById: user.id },
+    { project: { ownerId: user.id } },
+    { project: { members: { some: { userId: user.id } } } },
+  ];
+
+  if (user.roleName === 'TEAM_LEAD' && user.directLeadReportIds.size > 0) {
+    conditions.push({
+      assigneeId: { in: Array.from(user.directLeadReportIds) },
+    });
+  } else if (user.roleName === 'MANAGER') {
+    if (user.directManagerReportIds.size > 0) {
+      conditions.push({
+        assigneeId: { in: Array.from(user.directManagerReportIds) },
+      });
+    }
+    conditions.push({ project: { departmentId: user.departmentId } });
+  }
+
+  return { OR: conditions };
 }
 
 export async function requireAuth(): Promise<AuthUser> {

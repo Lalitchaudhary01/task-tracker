@@ -13,7 +13,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { Modal } from '@/components/common/Modal';
-import { cn, formatTimestamp } from '@/lib/utils';
+import { cn, formatTimestamp, triggerBrowserFileDownload } from '@/lib/utils';
 import { createVaultItemAction } from '../actions/items.actions';
 import {
   createRecoveryKeyAction,
@@ -128,17 +128,11 @@ export function BackupRecoveryPanel({
   }, [loadSecurityLists]);
 
   const downloadJson = (filename: string, obj: unknown) => {
-    const blob = new Blob([JSON.stringify(obj, null, 2)], {
-      type: 'application/json;charset=utf-8',
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+    triggerBrowserFileDownload(
+      JSON.stringify(obj, null, 2),
+      filename,
+      'application/json;charset=utf-8'
+    );
   };
 
   const handleEncryptedExport = async (e: React.FormEvent) => {

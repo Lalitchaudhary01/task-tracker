@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import {
   Clock,
@@ -21,10 +22,15 @@ import type {
   MatrixPermissionCapabilityKey,
   PermissionMatrixEntryDTO,
 } from '../types';
+import { OverlayLoadingFallback } from '@/components/common/LazyFallback';
 import { DriveSectionHeader } from './DriveSectionHeader';
 import { MatrixViewSwitcher } from './MatrixViewSwitcher';
-import { PermissionDetailsDrawer } from './PermissionDetailsDrawer';
 import { PermissionMatrixTable } from './PermissionMatrixTable';
+
+const PermissionDetailsDrawer = dynamic(
+  () => import('./PermissionDetailsDrawer').then((m) => m.PermissionDetailsDrawer),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
 
 export function PermissionMatrixClient() {
   const {

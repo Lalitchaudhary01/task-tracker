@@ -6,6 +6,10 @@ import type { ActionResult } from '@/types';
 import { recordDriveActivityLog } from '../lib/audit';
 import { syncSinglePermissionWithGoogle } from '../lib/google-drive/sync';
 import {
+  getWorkspaceSecurityPolicy,
+  validatePermissionAgainstSecurityPolicy,
+} from '../services/security-center.service';
+import {
   notifyEmployeeOfRequestDecision,
   notifyWorkspaceAdminsOfAccessRequest,
 } from '../lib/notifications';
@@ -250,23 +254,27 @@ export async function approveAccessRequestAction(rawInput: unknown): Promise<
       return { ok: false, error: 'Approved expiration timestamp must be in the future.' };
     }
 
-    const req = await prisma.driveAccessRequest.findUnique({
-      where: { id: requestId },
-      include: {
-        requester: { select: { id: true, name: true, status: true } },
-        client: { select: { id: true, workspaceId: true, name: true } },
-        folder: {
-          select: {
-            id: true,
-            workspaceId: true,
-            clientId: true,
-            path: true,
-            isArchived: true,
-            googleFolderId: true,
+    const [req, securityPolicy] = await Promise.all([
+      prisma.driveAccessRequest.findUnique({
+        where: { id: requestId },
+        include: {
+          requester: { select: { id: true, name: true, status: true } },
+          client: { select: { id: true, workspaceId: true, name: true } },
+          folder: {
+            select: {
+              id: true,
+              workspaceId: true,
+              clientId: true,
+              path: true,
+              isSensitive: true,
+              isArchived: true,
+              googleFolderId: true,
+            },
           },
         },
-      },
-    });
+      }),
+      getWorkspaceSecurityPolicy(WORKSPACE_ID),
+    ]);
 
     if (!req || req.workspaceId !== WORKSPACE_ID) {
       return { ok: false, error: 'Access request not found in this workspace.' };
@@ -287,6 +295,18 @@ export async function approveAccessRequestAction(rawInput: unknown): Promise<
     }
 
     const normalizedCaps = { ...approvedCapabilities, canView: true };
+    const policyCheck = validatePermissionAgainstSecurityPolicy({
+      policy: securityPolicy,
+      folderIsSensitive: req.folder.isSensitive,
+      capabilities: normalizedCaps,
+      expiresAt: expiryDate,
+    });
+    if (!policyCheck.allowed) {
+      return {
+        ok: false,
+        error: `Blocked by Security Policy: ${policyCheck.violations[0]}`,
+      };
+    }
     const serializedApproved = serializeRequestedCapabilities(normalizedCaps);
     const now = new Date();
 

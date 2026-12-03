@@ -4,65 +4,45 @@ import { prisma } from '@/lib/prisma';
 import { getActionErrorMessage, requireAdmin } from '@/lib/rbac';
 import type { ActionResult } from '@/types';
 import { recordDriveActivityLog } from '../lib/audit';
-import { resolveWorkspaceGoogleConnectionDetails } from '../lib/integration';
-import { resolveSecurityFindingSchema } from '../schemas';
-import type {
-  GoogleConnectionDetailsDTO,
-  PermissionDriftFindingDTO,
-} from '../types';
+import {
+  securityFindingUpdateSchema,
+  securityPolicySchema,
+} from '../schemas';
+import {
+  loadSecurityCenterData,
+  runComprehensiveSecurityScan,
+} from '../services/security-center.service';
+import type { SecurityCenterDataDTO } from '../types';
 
 const WORKSPACE_ID = 'default';
 
 export async function getDriveSecurityAuditDataAction(): Promise<
-  ActionResult<{
-    connection: GoogleConnectionDetailsDTO;
-    findings: PermissionDriftFindingDTO[];
-    openCount: number;
-    highCriticalCount: number;
-    resolvedCount: number;
-  }>
+  ActionResult<SecurityCenterDataDTO>
 > {
   try {
     await requireAdmin();
-    const [connection, findingRows] = await Promise.all([
-      resolveWorkspaceGoogleConnectionDetails(WORKSPACE_ID),
-      prisma.driveSecurityFinding.findMany({
-        where: { workspaceId: WORKSPACE_ID },
-        orderBy: [{ status: 'asc' }, { detectedAt: 'desc' }],
-        take: 120,
-      }),
-    ]);
+    const data = await loadSecurityCenterData(WORKSPACE_ID);
+    return { ok: true, data };
+  } catch (err) {
+    return { ok: false, error: getActionErrorMessage(err) };
+  }
+}
 
-    const findings: PermissionDriftFindingDTO[] = findingRows.map((f) => ({
-      id: f.id,
-      findingType: f.findingType,
-      severity: f.severity as PermissionDriftFindingDTO['severity'],
-      resourceType: f.resourceType,
-      resourceId: f.resourceId,
-      resourceLabel: f.resourceLabel,
-      description: f.description,
-      recommendedAction: f.recommendedAction,
-      status: f.status as PermissionDriftFindingDTO['status'],
-      detectedAt: f.detectedAt.toISOString(),
-      resolvedAt: f.resolvedAt ? f.resolvedAt.toISOString() : null,
-    }));
-
-    const openCount = findings.filter((f) => f.status === 'OPEN').length;
-    const highCriticalCount = findings.filter(
-      (f) => f.status === 'OPEN' && (f.severity === 'HIGH' || f.severity === 'CRITICAL')
-    ).length;
-    const resolvedCount = findings.filter((f) => f.status === 'RESOLVED').length;
-
-    return {
-      ok: true,
-      data: {
-        connection,
-        findings,
-        openCount,
-        highCriticalCount,
-        resolvedCount,
-      },
-    };
+export async function runSecurityScanAction(): Promise<
+  ActionResult<{
+    checkedLocalFolders: number;
+    checkedGoogleFolders: number;
+    newFindingsCount: number;
+    googleSkipped: boolean;
+  }>
+> {
+  try {
+    const admin = await requireAdmin();
+    const res = await runComprehensiveSecurityScan({
+      workspaceId: WORKSPACE_ID,
+      actorId: admin.id,
+    });
+    return { ok: true, data: res };
   } catch (err) {
     return { ok: false, error: getActionErrorMessage(err) };
   }
@@ -73,9 +53,12 @@ export async function resolveDriveSecurityFindingAction(
 ): Promise<ActionResult<{ findingId: string; status: string }>> {
   try {
     const admin = await requireAdmin();
-    const parsed = resolveSecurityFindingSchema.safeParse(rawInput);
+    const parsed = securityFindingUpdateSchema.safeParse(rawInput);
     if (!parsed.success) {
-      return { ok: false, error: 'Invalid finding remediation request.' };
+      return {
+        ok: false,
+        error: parsed.error.issues[0]?.message ?? 'Invalid finding remediation request.',
+      };
     }
 
     const finding = await prisma.driveSecurityFinding.findUnique({
@@ -90,14 +73,35 @@ export async function resolveDriveSecurityFindingAction(
         ? 'RESOLVED'
         : parsed.data.action === 'DISMISS'
           ? 'DISMISSED'
-          : 'OPEN';
+          : parsed.data.action === 'REOPEN'
+            ? 'OPEN'
+            : finding.status;
 
     await prisma.driveSecurityFinding.update({
       where: { id: finding.id },
       data: {
         status: nextStatus,
-        resolvedAt: nextStatus === 'OPEN' ? null : new Date(),
-        resolvedById: nextStatus === 'OPEN' ? null : admin.id,
+        ...(parsed.data.assignedToId !== undefined
+          ? { assignedToId: parsed.data.assignedToId }
+          : {}),
+        ...(parsed.data.investigationNotes !== undefined
+          ? { investigationNotes: parsed.data.investigationNotes }
+          : {}),
+        ...(parsed.data.dismissReason !== undefined
+          ? { dismissReason: parsed.data.dismissReason }
+          : {}),
+        resolvedAt:
+          parsed.data.action === 'RESOLVE' || parsed.data.action === 'DISMISS'
+            ? new Date()
+            : parsed.data.action === 'REOPEN'
+              ? null
+              : finding.resolvedAt,
+        resolvedById:
+          parsed.data.action === 'RESOLVE' || parsed.data.action === 'DISMISS'
+            ? admin.id
+            : parsed.data.action === 'REOPEN'
+              ? null
+              : finding.resolvedById,
       },
     });
 
@@ -105,11 +109,54 @@ export async function resolveDriveSecurityFindingAction(
       workspaceId: WORKSPACE_ID,
       actorId: admin.id,
       action: 'SECURITY_REMEDIATED',
+      clientId: finding.clientId,
+      folderId: finding.folderId,
       targetLabel: `${finding.findingType} -> ${nextStatus}: ${finding.resourceLabel}`,
-      metadata: { findingId: finding.id, action: parsed.data.action },
+      metadata: {
+        findingId: finding.id,
+        action: parsed.data.action,
+        dismissReason: parsed.data.dismissReason,
+      },
     });
 
     return { ok: true, data: { findingId: finding.id, status: nextStatus } };
+  } catch (err) {
+    return { ok: false, error: getActionErrorMessage(err) };
+  }
+}
+
+export async function updateSecurityPolicyAction(
+  rawInput: unknown
+): Promise<ActionResult<{ updated: boolean }>> {
+  try {
+    const admin = await requireAdmin();
+    const parsed = securityPolicySchema.safeParse(rawInput);
+    if (!parsed.success) {
+      return { ok: false, error: 'Invalid security policy configuration.' };
+    }
+
+    await prisma.driveSecurityPolicy.upsert({
+      where: { workspaceId: WORKSPACE_ID },
+      create: {
+        workspaceId: WORKSPACE_ID,
+        ...parsed.data,
+        updatedById: admin.id,
+      },
+      update: {
+        ...parsed.data,
+        updatedById: admin.id,
+      },
+    });
+
+    await recordDriveActivityLog({
+      workspaceId: WORKSPACE_ID,
+      actorId: admin.id,
+      action: 'SECURITY_REMEDIATED',
+      targetLabel: 'Updated Workspace Drive Security Policies',
+      metadata: parsed.data,
+    });
+
+    return { ok: true, data: { updated: true } };
   } catch (err) {
     return { ok: false, error: getActionErrorMessage(err) };
   }

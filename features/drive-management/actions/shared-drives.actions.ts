@@ -36,6 +36,7 @@ import {
   decryptGoogleToken,
 } from '../lib/google-drive/tokens';
 import { resolveWorkspaceGoogleConnectionDetails } from '../lib/integration';
+import { getWorkspaceSecurityPolicy } from '../services/security-center.service';
 import {
   googleDriveIdSchema,
   mapApplicationClientSchema,
@@ -971,9 +972,10 @@ export async function addSharedDriveMemberAction(
       return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid member request.' };
     }
 
-    const [{ accessToken }, integration] = await Promise.all([
+    const [{ accessToken }, integration, securityPolicy] = await Promise.all([
       getValidWorkspaceGoogleToken(WORKSPACE_ID),
       prisma.driveGoogleIntegration.findUnique({ where: { workspaceId: WORKSPACE_ID } }),
+      getWorkspaceSecurityPolicy(WORKSPACE_ID),
     ]);
 
     const orgDomain = integration?.connectedEmail?.split('@')[1]?.toLowerCase() ?? '';
@@ -981,6 +983,14 @@ export async function addSharedDriveMemberAction(
       parsed.data.emailAddress,
       orgDomain ? [orgDomain] : []
     );
+
+    if (isExternal && !securityPolicy.allowExternalSharing) {
+      return {
+        ok: false,
+        error:
+          'Blocked by Workspace Drive Security Policy: External Google Drive sharing is disabled.',
+      };
+    }
 
     if (isExternal && !parsed.data.allowExternal) {
       return {

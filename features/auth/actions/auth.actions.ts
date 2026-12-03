@@ -17,18 +17,26 @@ import {
   invalidateAuthCache,
   loadAuthUserById,
   normalizeLoginRole,
-  type AuthUser,
 } from '@/lib/rbac';
 import { loadWorkspaceBundleForUser } from '@/lib/workspace-loader';
 import { serializeAuthUser } from '@/lib/serializers';
 import { recordAuditLog } from '@/lib/audit';
 import { computeInitials, todayYmdLocal } from '@/lib/domain-helpers';
+import {
+  loginInputSchema,
+  registerAdminInputSchema,
+  registerDepartmentUserSchema,
+} from '../schemas/auth.schemas';
+import {
+  checkLoginThrottle,
+  clearLoginThrottle,
+  getLoginRequestFingerprint,
+  recordLoginFailure,
+} from '../lib/rate-limit';
 import type {
   ActionResult,
   LoginRole,
-  PermissionKey,
   TeamMember,
-  UserRole,
   WorkspaceBundle,
 } from '@/types';
 
@@ -73,57 +81,45 @@ export async function loginAction(input: {
   role?: LoginRole;
 }): Promise<ActionResult<{ user: TeamMember; workspace: WorkspaceBundle }>> {
   try {
-    const email = input.email.trim().toLowerCase();
-    const password = input.password ?? '';
+    const parsed = loginInputSchema.safeParse(input);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error: parsed.error.issues[0]?.message ?? 'Work email and password are required.',
+      };
+    }
 
-    if (!email || !password) {
-      return { ok: false, error: 'Work email and password are required.' };
+    const email = parsed.data.email;
+    const password = parsed.data.password;
+    const fingerprint = await getLoginRequestFingerprint();
+    const throttle = await checkLoginThrottle(email, fingerprint);
+    if (!throttle.allowed) {
+      return {
+        ok: false,
+        error: 'Too many failed sign-in attempts. Please wait a few minutes and try again.',
+      };
     }
 
     const dbUser = await prisma.user.findUnique({
       where: { email },
       select: {
         id: true,
-        name: true,
-        email: true,
         passwordHash: true,
         loginRole: true,
-        roleTitle: true,
-        roleId: true,
-        departmentId: true,
-        teamId: true,
-        managerId: true,
-        teamLeadId: true,
         status: true,
-        availability: true,
-        avatarColor: true,
-        initials: true,
-        location: true,
-        joinedDate: true,
-        bio: true,
         role: {
           select: {
             name: true,
             isAdmin: true,
-            isSystem: true,
-            rolePermissions: {
-              select: { permission: { select: { key: true } } },
-            },
           },
         },
         department: { select: { name: true } },
       },
     });
 
-    if (!dbUser || !verifyPassword(password, dbUser.passwordHash)) {
+    if (!dbUser || !verifyPassword(password, dbUser.passwordHash) || dbUser.status !== 'ACTIVE') {
+      await recordLoginFailure(email, fingerprint);
       return { ok: false, error: 'Invalid email or password.' };
-    }
-
-    if (dbUser.status !== 'ACTIVE') {
-      return {
-        ok: false,
-        error: 'Account is deactivated. Contact your workspace administrator.',
-      };
     }
 
     const isAdmin = dbUser.role.isAdmin || dbUser.role.name === 'ADMIN';
@@ -133,82 +129,19 @@ export async function loginAction(input: {
       isAdmin
     );
 
-    if (input.role && input.role !== userLoginRole) {
+    if (parsed.data.role && parsed.data.role !== userLoginRole) {
       return {
         ok: false,
         error: `This account is assigned to the ${userLoginRole} role. Select ${userLoginRole} above to sign in.`,
       };
     }
 
-    let memberProjectIds = new Set<string>();
-    let ownedProjectIds = new Set<string>();
-    let assignedTaskProjectIds = new Set<string>();
-    let directLeadReportIds = new Set<string>();
-    let directManagerReportIds = new Set<string>();
-
-    if (!isAdmin) {
-      const [memberships, owned, assigned, leadReports, directReports] =
-        await Promise.all([
-          prisma.projectMember.findMany({
-            where: { userId: dbUser.id },
-            select: { projectId: true },
-          }),
-          prisma.project.findMany({
-            where: { ownerId: dbUser.id },
-            select: { id: true },
-          }),
-          prisma.task.findMany({
-            where: { assigneeId: dbUser.id },
-            select: { projectId: true },
-            distinct: ['projectId'],
-          }),
-          prisma.user.findMany({
-            where: { teamLeadId: dbUser.id },
-            select: { id: true },
-          }),
-          prisma.user.findMany({
-            where: { managerId: dbUser.id },
-            select: { id: true },
-          }),
-        ]);
-      memberProjectIds = new Set(memberships.map((m) => m.projectId));
-      ownedProjectIds = new Set(owned.map((p) => p.id));
-      assignedTaskProjectIds = new Set(assigned.map((t) => t.projectId));
-      directLeadReportIds = new Set(leadReports.map((r) => r.id));
-      directManagerReportIds = new Set(directReports.map((r) => r.id));
+    await clearLoginThrottle(email, fingerprint);
+    invalidateAuthCache(dbUser.id);
+    const authUser = await loadAuthUserById(dbUser.id);
+    if (!authUser) {
+      return { ok: false, error: 'Failed to load authenticated user profile.' };
     }
-
-    const authUser: AuthUser = {
-      id: dbUser.id,
-      name: dbUser.name,
-      email: dbUser.email,
-      loginRole: userLoginRole,
-      roleTitle: dbUser.roleTitle,
-      roleId: dbUser.roleId,
-      roleName: dbUser.role.name as UserRole,
-      isAdmin,
-      isSystemRole: dbUser.role.isSystem,
-      departmentId: dbUser.departmentId,
-      departmentName: dbUser.department.name,
-      teamId: dbUser.teamId,
-      managerId: dbUser.managerId,
-      teamLeadId: dbUser.teamLeadId,
-      status: dbUser.status as 'ACTIVE' | 'INACTIVE',
-      availability: dbUser.availability,
-      avatarColor: dbUser.avatarColor,
-      initials: dbUser.initials,
-      location: dbUser.location,
-      joinedDate: dbUser.joinedDate,
-      bio: dbUser.bio,
-      permissions: dbUser.role.rolePermissions.map(
-        (rp) => rp.permission.key as PermissionKey
-      ),
-      memberProjectIds,
-      ownedProjectIds,
-      assignedTaskProjectIds,
-      directLeadReportIds,
-      directManagerReportIds,
-    };
 
     const [workspace, token] = await Promise.all([
       loadWorkspaceBundleForUser(authUser),
@@ -256,16 +189,19 @@ export async function registerFirstAdminAction(input: {
       };
     }
 
-    const name = input.name.trim();
-    const email = input.email.trim().toLowerCase();
-    const password = input.password ?? '';
-
-    if (!name || !email || password.length < 6) {
+    const parsedAdmin = registerAdminInputSchema.safeParse(input);
+    if (!parsedAdmin.success) {
       return {
         ok: false,
-        error: 'Name, valid email, and password (min 6 characters) are required.',
+        error:
+          parsedAdmin.error.issues[0]?.message ??
+          'Name, valid email, and password (min 6 characters) are required.',
       };
     }
+
+    const name = parsedAdmin.data.name;
+    const email = parsedAdmin.data.email.toLowerCase();
+    const password = parsedAdmin.data.password;
 
     const adminRole = await prisma.role.findUnique({ where: { name: 'ADMIN' } });
     const adminDept = await prisma.department.findUnique({ where: { name: 'Admin' } });
@@ -351,20 +287,20 @@ export async function registerDepartmentUserAction(input: {
       };
     }
 
-    const name = input.name.trim();
-    const email = input.email.trim().toLowerCase();
-    const password = input.password ?? '';
+    const parsed = registerDepartmentUserSchema.safeParse(input);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error: parsed.error.issues[0]?.message ?? 'Please enter valid registration details.',
+      };
+    }
+
+    const name = parsed.data.name;
+    const email = parsed.data.email;
+    const password = parsed.data.password;
 
     if (name.length < 2) {
       return { ok: false, error: 'Please enter your full name (at least 2 characters).' };
-    }
-
-    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      return { ok: false, error: 'Please enter a valid work email address.' };
-    }
-
-    if (password.length < 6) {
-      return { ok: false, error: 'Password must be at least 6 characters.' };
     }
 
     const existingUser = await prisma.user.findUnique({ where: { email } });

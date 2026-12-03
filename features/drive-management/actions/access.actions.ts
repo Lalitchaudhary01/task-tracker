@@ -13,6 +13,10 @@ import {
 } from '../schemas';
 import { evaluateEffectiveFolderPermission } from '../services/authorization.service';
 import { syncSinglePermissionWithGoogle } from '../lib/google-drive/sync';
+import {
+  getWorkspaceSecurityPolicy,
+  validatePermissionAgainstSecurityPolicy,
+} from '../services/security-center.service';
 import type {
   DriveAccessAssignmentDTO,
   DriveAccessManagementDataDTO,
@@ -316,7 +320,7 @@ export async function assignFolderPermissionAction(
       return { ok: false, error: 'Expiry date must be in the future.' };
     }
 
-    const [targetUser, client, validFolders] = await Promise.all([
+    const [targetUser, client, validFolders, securityPolicy] = await Promise.all([
       prisma.user.findUnique({
         where: { id: userId },
         select: { id: true, name: true, email: true, status: true },
@@ -332,8 +336,9 @@ export async function assignFolderPermissionAction(
           workspaceId: WORKSPACE_ID,
           isArchived: false,
         },
-        select: { id: true, path: true },
+        select: { id: true, path: true, isSensitive: true },
       }),
+      getWorkspaceSecurityPolicy(WORKSPACE_ID),
     ]);
 
     if (!targetUser || targetUser.status !== 'ACTIVE') {
@@ -347,6 +352,21 @@ export async function assignFolderPermissionAction(
         ok: false,
         error: 'One or more selected folders are invalid, archived, or belong to another client.',
       };
+    }
+
+    for (const vf of validFolders) {
+      const policyCheck = validatePermissionAgainstSecurityPolicy({
+        policy: securityPolicy,
+        folderIsSensitive: vf.isSensitive,
+        capabilities,
+        expiresAt: expiryDate,
+      });
+      if (!policyCheck.allowed) {
+        return {
+          ok: false,
+          error: `Blocked by Security Policy (${vf.path}): ${policyCheck.violations[0]}`,
+        };
+      }
     }
 
     const auditPayloads: Array<{

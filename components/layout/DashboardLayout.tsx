@@ -1,16 +1,29 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { usePathname, useRouter } from 'next/navigation';
 import { Sidebar, SidebarContent } from './Sidebar';
 import { Header } from './Header';
 import { Modal } from '@/components/common/Modal';
 import { ToastContainer } from '@/components/common/ToastContainer';
 import { AccessDenied } from '@/components/common/AccessDenied';
-import { CreateTaskDialog, TaskDetailsDrawer } from '@/features/tasks';
-import { CreateProjectDialog } from '@/features/projects';
+import { OverlayLoadingFallback } from '@/components/common/LazyFallback';
 import { useWorkspace } from '@/features/providers';
 import { isRouteAllowedForUser } from '@/lib/auth-client';
+
+const CreateTaskDialog = dynamic(
+  () => import('@/features/tasks').then((m) => m.CreateTaskDialog),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
+const TaskDetailsDrawer = dynamic(
+  () => import('@/features/tasks').then((m) => m.TaskDetailsDrawer),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
+const CreateProjectDialog = dynamic(
+  () => import('@/features/projects').then((m) => m.CreateProjectDialog),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
 
 export function DashboardLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();

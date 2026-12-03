@@ -88,6 +88,10 @@ export interface DriveDocumentDTO {
   uploaderId: string | null;
   uploaderName: string | null;
   accessUrl: string;
+  currentVersion?: number;
+  description?: string;
+  syncStatus?: string;
+  googleFileId?: string | null;
   createdAt: string;
   updatedAt: string;
 }

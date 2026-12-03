@@ -5,8 +5,8 @@ import { Paperclip, Trash2, Upload } from 'lucide-react';
 import { Modal } from '@/components/common/Modal';
 import { useWorkspace } from '@/features/providers';
 import { isAdminMember } from '@/lib/auth-client';
+import { todayYmdLocal } from '@/lib/domain-helpers';
 import { Attachment, Priority, Task, TaskStatus } from '@/types';
-import { REFERENCE_TODAY } from '@/lib/utils';
 
 const STATUSES: TaskStatus[] = [
   'Todo',
@@ -31,16 +31,18 @@ function TaskFormBody({
     projects,
     teamMembers,
     currentUserId,
+    currentMember,
     permissions,
     createTask,
     updateTask,
     pushToast,
   } = useWorkspace();
 
+  const todayYmd = todayYmdLocal();
   const [title, setTitle] = useState(editingTask?.title ?? '');
   const [description, setDescription] = useState(editingTask?.description ?? '');
   const initialProjectId =
-    editingTask?.projectId ?? defaultProjectId ?? projects[0]?.id ?? '';
+    editingTask?.projectId ?? defaultProjectId ?? projects[0]?.id ?? '__personal__';
   const [projectId, setProjectId] = useState(initialProjectId);
 
   const getProjectMembers = (targetProjectId: string) => {
@@ -58,6 +60,7 @@ function TaskFormBody({
 
   const [assigneeId, setAssigneeId] = useState(() => {
     if (editingTask?.assigneeId) return editingTask.assigneeId;
+    if (!permissions.canAssignTask) return currentUserId;
     const initialMembers = getProjectMembers(initialProjectId);
     if (initialMembers.some((m) => m.id === currentUserId)) {
       return currentUserId;
@@ -102,9 +105,9 @@ function TaskFormBody({
   );
   const [status, setStatus] = useState<TaskStatus>(editingTask?.status ?? 'Todo');
   const [startDate, setStartDate] = useState(
-    editingTask?.startDate ?? REFERENCE_TODAY
+    editingTask?.startDate ?? todayYmd
   );
-  const [dueDate, setDueDate] = useState(editingTask?.dueDate ?? '2026-12-08');
+  const [dueDate, setDueDate] = useState(editingTask?.dueDate ?? todayYmd);
   const [attachments, setAttachments] = useState<Attachment[]>(
     editingTask?.attachments ?? []
   );
@@ -121,7 +124,7 @@ function TaskFormBody({
           ? `${(f.size / (1024 * 1024)).toFixed(1)} MB`
           : `${Math.max(1, Math.round(f.size / 1024))} KB`,
       type: f.name.split('.').pop()?.toUpperCase() || 'FILE',
-      uploadedAt: REFERENCE_TODAY,
+      uploadedAt: todayYmd,
     }));
     setAttachments((prev) => [...prev, ...added]);
     e.target.value = '';
@@ -219,11 +222,15 @@ function TaskFormBody({
             onChange={(e) => handleProjectChange(e.target.value)}
             className="h-9 w-full min-w-0 rounded-[10px] border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-[#635BDB] focus:outline-none focus:ring-2 focus:ring-[#635BDB]/15"
           >
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
+            {projects.length === 0 ? (
+              <option value="__personal__">My Daily Plan</option>
+            ) : (
+              projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))
+            )}
           </select>
         </div>
 
@@ -231,29 +238,41 @@ function TaskFormBody({
           <label className="block text-xs font-medium text-slate-700 mb-1.5">
             Assign To
           </label>
-          <select
-            disabled={!permissions.canAssignTask}
-            value={assigneeId}
-            onChange={(e) => setAssigneeId(e.target.value)}
-            className="h-9 w-full min-w-0 rounded-[10px] border border-slate-200 bg-white px-3 text-sm text-slate-900 disabled:bg-slate-100 disabled:text-slate-500 focus:border-[#635BDB] focus:outline-none focus:ring-2 focus:ring-[#635BDB]/15"
-          >
-            {projectAssignableMembers.length === 0 ? (
-              <option value="">No project members assigned</option>
-            ) : (
-              projectAssignableMembers.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name} ({m.roleTitle})
-                </option>
-              ))
-            )}
-          </select>
-          {selectedProject && (
+          {!permissions.canAssignTask ? (
+            <input
+              type="text"
+              disabled
+              value={`Self-Assigned (${currentMember?.name ?? 'Me'})`}
+              className="h-9 w-full min-w-0 rounded-[10px] border border-slate-200 bg-slate-100 px-3 text-sm text-slate-600"
+            />
+          ) : (
+            <select
+              value={assigneeId}
+              onChange={(e) => setAssigneeId(e.target.value)}
+              className="h-9 w-full min-w-0 rounded-[10px] border border-slate-200 bg-white px-3 text-sm text-slate-900 disabled:bg-slate-100 disabled:text-slate-500 focus:border-[#635BDB] focus:outline-none focus:ring-2 focus:ring-[#635BDB]/15"
+            >
+              {projectAssignableMembers.length === 0 ? (
+                <option value="">No project members assigned</option>
+              ) : (
+                projectAssignableMembers.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name} ({m.roleTitle})
+                  </option>
+                ))
+              )}
+            </select>
+          )}
+          {!permissions.canAssignTask ? (
+            <p className="mt-1 text-[11px] text-slate-400">
+              Self-created tasks are assigned to you and can be edited anytime.
+            </p>
+          ) : selectedProject ? (
             <p className="mt-1 text-[11px] text-slate-400">
               Showing {projectAssignableMembers.length} member
               {projectAssignableMembers.length === 1 ? '' : 's'} assigned to{' '}
               <span className="font-medium text-slate-600">{selectedProject.name}</span>
             </p>
-          )}
+          ) : null}
         </div>
 
         <div className="min-w-0">

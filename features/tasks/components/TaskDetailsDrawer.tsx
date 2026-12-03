@@ -7,6 +7,7 @@ import {
   Edit3,
   FolderKanban,
   History,
+  Lock,
   Paperclip,
   Trash2,
   Upload,
@@ -18,6 +19,8 @@ import { PriorityBadge } from '@/components/common/PriorityBadge';
 import { UserAvatar } from '@/components/common/UserAvatar';
 import { TaskInlineComments } from './TaskInlineComments';
 import { useWorkspace } from '@/features/providers';
+import { canDeleteTaskItem, canEditTaskItem, isSelfAssignedTask } from '@/lib/auth-client';
+import { todayYmdLocal } from '@/lib/domain-helpers';
 import { Priority, TaskStatus } from '@/types';
 import { formatShortDate, formatTimestamp, isTaskOverdue } from '@/lib/utils';
 
@@ -38,11 +41,13 @@ export function TaskDetailsDrawer() {
     tasks,
     teamMembers,
     currentUserId,
+    currentMember,
     activeRole,
     permissions,
     getMemberById,
     getProjectById,
     updateTask,
+    updateTaskStatus,
     deleteTask,
     openEditTaskModal,
     refreshWorkspace,
@@ -55,7 +60,10 @@ export function TaskDetailsDrawer() {
   const project = task ? getProjectById(task.projectId) : undefined;
   const assignee = task ? getMemberById(task.assigneeId) : undefined;
   const assignedBy = task ? getMemberById(task.assignedById) : undefined;
-  const overdue = task ? isTaskOverdue(task) : false;
+  const overdue = task ? isTaskOverdue(task, todayYmdLocal()) : false;
+  const isSelfTask = task ? isSelfAssignedTask(task, currentUserId) : false;
+  const canEditThisTask = task ? canEditTaskItem(currentMember, task) : false;
+  const canDeleteThisTask = task ? canDeleteTaskItem(currentMember, task) : false;
 
   const canUpdateStatus =
     Boolean(task) &&
@@ -104,7 +112,7 @@ export function TaskDetailsDrawer() {
         footer={
           task ? (
             <div className="flex w-full items-center justify-between gap-2">
-              {permissions.canDeleteTask ? (
+              {canDeleteThisTask ? (
                 <button
                   type="button"
                   onClick={() => setConfirmDeleteOpen(true)}
@@ -114,12 +122,19 @@ export function TaskDetailsDrawer() {
                   Delete
                 </button>
               ) : (
-                <span className="text-[11px] text-slate-400">
-                  {permissions.isReadOnly ? 'Read-only access' : ''}
+                <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
+                  {permissions.isReadOnly ? (
+                    'Read-only access'
+                  ) : activeRole === 'EMPLOYEE' && !isSelfTask ? (
+                    <>
+                      <Lock className="h-3 w-3" />
+                      Assigned by {assignedBy?.name ?? 'Admin'} · Details locked
+                    </>
+                  ) : null}
                 </span>
               )}
               <div className="flex items-center gap-2">
-                {permissions.canEditTask && (
+                {canEditThisTask && (
                   <button
                     type="button"
                     onClick={() => {
@@ -174,7 +189,7 @@ export function TaskDetailsDrawer() {
                   value={task.status}
                   onChange={async (e) => {
                     const next = e.target.value as TaskStatus;
-                    const ok = await updateTask(task.id, { status: next });
+                    const ok = await updateTaskStatus(task.id, next);
                     if (ok) {
                       pushToast({
                         title: `Marked ${task.code} as ${next}`,
@@ -198,7 +213,7 @@ export function TaskDetailsDrawer() {
                 </span>
                 <select
                   aria-label="Update task priority"
-                  disabled={!permissions.canEditTask || permissions.isReadOnly}
+                  disabled={!canEditThisTask || permissions.isReadOnly}
                   value={task.priority}
                   onChange={async (e) => {
                     const next = e.target.value as Priority;

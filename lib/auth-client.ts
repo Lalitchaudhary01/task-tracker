@@ -106,3 +106,40 @@ export function isRouteAllowedForUser(
   return true;
 }
 
+export function isSelfAssignedTask(
+  task: { assignedById: string; assigneeId: string },
+  userId: string
+): boolean {
+  return task.assignedById === userId && task.assigneeId === userId;
+}
+
+export function canEditTaskItem(
+  user:
+    | Pick<TeamMember, 'id' | 'systemRole' | 'isAdminRole' | 'permissions'>
+    | null
+    | undefined,
+  task: { assignedById: string; assigneeId: string }
+): boolean {
+  if (!user || user.systemRole === 'VIEWER') return false;
+  if (isAdminMember(user)) return true;
+  if (user.systemRole === 'EMPLOYEE') {
+    return isSelfAssignedTask(task, user.id);
+  }
+  return hasClientPermission(user, 'tasks.edit') || isSelfAssignedTask(task, user.id);
+}
+
+export function canDeleteTaskItem(
+  user:
+    | Pick<TeamMember, 'id' | 'systemRole' | 'isAdminRole' | 'permissions'>
+    | null
+    | undefined,
+  task: { assignedById: string; assigneeId: string }
+): boolean {
+  if (!user || user.systemRole === 'VIEWER') return false;
+  if (isAdminMember(user)) return true;
+  if (user.systemRole === 'EMPLOYEE') {
+    return isSelfAssignedTask(task, user.id);
+  }
+  return hasClientPermission(user, 'tasks.delete') || isSelfAssignedTask(task, user.id);
+}
+

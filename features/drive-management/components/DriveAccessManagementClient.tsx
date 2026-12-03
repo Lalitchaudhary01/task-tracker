@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
+import dynamic from 'next/dynamic';
 import {
   Ban,
   Clock,
@@ -19,6 +20,7 @@ import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { EmptyState } from '@/components/common/EmptyState';
 import { FilterDropdown } from '@/components/common/FilterDropdown';
 import { Modal } from '@/components/common/Modal';
+import { OverlayLoadingFallback } from '@/components/common/LazyFallback';
 import { SearchInput } from '@/components/common/SearchInput';
 import { formatTimestamp } from '@/lib/utils';
 import { useWorkspace } from '@/features/providers';
@@ -32,14 +34,21 @@ import type {
   DriveAccessManagementDataDTO,
   DriveIntegrationStatusDTO,
 } from '../types';
-import { AccessAssignmentModal } from './AccessAssignmentModal';
-import { BulkAccessModal } from './BulkAccessModal';
 import { DriveSectionHeader } from './DriveSectionHeader';
 import {
   CapabilityBadges,
   PermissionSourceBadge,
   PermissionStatusBadge,
 } from './PermissionBadges';
+
+const AccessAssignmentModal = dynamic(
+  () => import('./AccessAssignmentModal').then((m) => m.AccessAssignmentModal),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
+const BulkAccessModal = dynamic(
+  () => import('./BulkAccessModal').then((m) => m.BulkAccessModal),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
 
 export function DriveAccessManagementClient() {
   const { pushToast } = useWorkspace();

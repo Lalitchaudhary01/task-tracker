@@ -82,18 +82,13 @@ export function DriveSectionHeader({
               key={route.key}
               href={route.href}
               className={cn(
-                'inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors',
+                'inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer',
                 active
                   ? 'border-[#635BDB]/30 bg-indigo-50 text-[#5249C9]'
                   : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900'
               )}
             >
               <span>{route.label}</span>
-              {!route.implementedInPhase1 && (
-                <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-semibold text-slate-500">
-                  P{route.phase}
-                </span>
-              )}
             </Link>
           );
         })}

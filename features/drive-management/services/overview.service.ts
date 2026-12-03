@@ -1,5 +1,8 @@
 import { prisma } from '@/lib/prisma';
-import { getGoogleDriveIntegrationStatus } from '../lib/integration';
+import {
+  getGoogleDriveIntegrationStatus,
+  resolveWorkspaceGoogleConnectionDetails,
+} from '../lib/integration';
 import type {
   DriveFolderAccessSummaryDTO,
   DriveOverviewDataDTO,
@@ -60,7 +63,22 @@ export async function loadDriveOverviewData(
 ): Promise<DriveOverviewDataDTO> {
   const now = new Date();
   const soonCutoff = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
-  const integration = getGoogleDriveIntegrationStatus();
+  const envFallback = getGoogleDriveIntegrationStatus();
+  const conn = await resolveWorkspaceGoogleConnectionDetails(workspaceId);
+  const integration =
+    conn.connected
+      ? {
+          connected: true,
+          mode: (conn.authMethod === 'OAUTH' ? 'OAUTH' : 'SERVICE_ACCOUNT') as
+            | 'OAUTH'
+            | 'SERVICE_ACCOUNT',
+          providerLabel:
+            conn.authMethod === 'OAUTH'
+              ? 'Google Drive API (OAuth 2.0)'
+              : 'Google Drive API (Service Account)',
+          notice: envFallback.notice,
+        }
+      : envFallback;
 
   const [
     totalClients,

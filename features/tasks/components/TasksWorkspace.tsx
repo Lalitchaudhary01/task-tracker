@@ -1,8 +1,10 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
+import dynamic from 'next/dynamic';
 import {
   ArrowUpDown,
+  CalendarCheck2,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -11,6 +13,7 @@ import {
   Eye,
   Kanban,
   LayoutList,
+  Lock,
   MessageSquare,
   NotebookPen,
   Plus,
@@ -18,6 +21,8 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useWorkspace } from '@/features/providers';
+import { canDeleteTaskItem, canEditTaskItem, isSelfAssignedTask } from '@/lib/auth-client';
+import { todayYmdLocal } from '@/lib/domain-helpers';
 import { PageHeader } from '@/components/common/PageHeader';
 import { SearchInput } from '@/components/common/SearchInput';
 import { FilterDropdown } from '@/components/common/FilterDropdown';
@@ -26,13 +31,20 @@ import { PriorityBadge } from '@/components/common/PriorityBadge';
 import { UserAvatar } from '@/components/common/UserAvatar';
 import { EmptyState } from '@/components/common/EmptyState';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
+import { PanelLoadingFallback } from '@/components/common/LazyFallback';
 import { TaskInlineComments } from './TaskInlineComments';
 import { TaskNotepad } from './TaskNotepad';
+
+const TaskKanbanBoard = dynamic(
+  () => import('./TaskKanbanBoard').then((m) => m.TaskKanbanBoard),
+  { ssr: false, loading: () => <PanelLoadingFallback /> }
+);
 import { Priority, Task, TaskStatus } from '@/types';
 import {
   cn,
   exportTasksToCsv,
   formatMonthDay,
+  formatShortDate,
   isDueWithinDays,
   isTaskOverdue,
   priorityWeight,
@@ -71,12 +83,14 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
     openTaskDrawer,
     openCreateTaskModal,
     openEditTaskModal,
+    createTask,
     updateTaskStatus,
     deleteTask,
     pushToast,
     settings,
   } = useWorkspace();
 
+  const todayYmd = todayYmdLocal();
   const [viewMode, setViewMode] = useState<ViewMode>(
     settings.defaultTaskView === 'kanban' ? 'kanban' : 'list'
   );
@@ -88,11 +102,13 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
   const [dueFilter, setDueFilter] = useState('all');
   const [sortKey, setSortKey] = useState<SortKey>('dueDate');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
-  const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
-  const [dragOverStatus, setDragOverStatus] = useState<TaskStatus | null>(null);
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
   const [expandedTaskIds, setExpandedTaskIds] = useState<Set<string>>(new Set());
   const [taskToDelete, setTaskToDelete] = useState<Task | null>(null);
+  const [quickTitle, setQuickTitle] = useState('');
+  const [quickPriority, setQuickPriority] = useState<Priority>('Medium');
+  const [quickProjectId, setQuickProjectId] = useState('');
+  const [quickAdding, setQuickAdding] = useState(false);
 
   const toggleExpandedTask = (taskId: string) => {
     setExpandedTaskIds((prev) => {
@@ -132,10 +148,10 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
         if (!onlyMine && assigneeFilter !== 'all' && t.assigneeId !== assigneeFilter) {
           return false;
         }
-        if (dueFilter === 'overdue' && !isTaskOverdue(t)) return false;
-        if (dueFilter === 'today' && t.dueDate !== '2026-12-01') return false;
-        if (dueFilter === 'week' && !isDueWithinDays(t.dueDate, 7)) return false;
-        if (dueFilter === 'upcoming' && t.dueDate < '2026-12-01') return false;
+        if (dueFilter === 'overdue' && !isTaskOverdue(t, todayYmd)) return false;
+        if (dueFilter === 'today' && t.dueDate !== todayYmd) return false;
+        if (dueFilter === 'week' && !isDueWithinDays(t.dueDate, 7, todayYmd)) return false;
+        if (dueFilter === 'upcoming' && t.dueDate < todayYmd) return false;
         return true;
       })
       .sort((a, b) => {
@@ -171,8 +187,47 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
     sortKey,
     sortDir,
     onlyMine,
+    todayYmd,
     getProjectById,
   ]);
+
+  const canCreateHere = permissions.canCreateTask || permissions.canCreateSelfTask;
+  const resolvedQuickProjectId = quickProjectId || projects[0]?.id || '__personal__';
+  const todaysPlanTasks = useMemo(
+    () =>
+      baseTasks.filter(
+        (t) => t.dueDate === todayYmd || t.startDate === todayYmd
+      ),
+    [baseTasks, todayYmd]
+  );
+  const todaysCompletedCount = todaysPlanTasks.filter(
+    (t) => t.status === 'Completed'
+  ).length;
+
+  const handleQuickPlanSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const title = quickTitle.trim();
+    if (!title || quickAdding || !canCreateHere) return;
+    setQuickAdding(true);
+    try {
+      const created = await createTask({
+        title,
+        description: '',
+        projectId: resolvedQuickProjectId,
+        assigneeId: currentUserId,
+        priority: quickPriority,
+        status: 'Todo',
+        startDate: todayYmd,
+        dueDate: todayYmd,
+        attachments: [],
+      });
+      if (created) {
+        setQuickTitle('');
+      }
+    } finally {
+      setQuickAdding(false);
+    }
+  };
 
   const hasActiveFilters =
     Boolean(search) ||
@@ -245,19 +300,98 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
               <Download className="h-3.5 w-3.5 text-slate-500" />
               Export CSV
             </button>
-            {permissions.canCreateTask && (
+            {(permissions.canCreateTask || (onlyMine && permissions.canCreateSelfTask)) && (
               <button
                 type="button"
                 onClick={() => openCreateTaskModal()}
                 className="inline-flex h-9 items-center gap-1.5 rounded-[10px] bg-[#635BDB] px-3.5 text-xs font-medium text-white hover:bg-[#5249C9]"
               >
                 <Plus className="h-3.5 w-3.5" />
-                Create Task
+                {permissions.canCreateTask ? 'Create Task' : 'Add Self Task'}
               </button>
             )}
           </>
         }
       />
+
+      {onlyMine && !permissions.isReadOnly && canCreateHere && (
+        <form
+          onSubmit={(e) => void handleQuickPlanSubmit(e)}
+          className="flex flex-col gap-3 rounded-xl border border-indigo-200/80 bg-gradient-to-r from-indigo-50/60 via-white to-white p-3.5 shadow-2xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#635BDB]/10 text-[#635BDB]">
+                <CalendarCheck2 className="h-4 w-4" />
+              </span>
+              <div>
+                <h2 className="text-xs font-semibold text-slate-900">
+                  Today&apos;s Daily Plan ({formatShortDate(todayYmd)})
+                </h2>
+                <p className="text-[11px] text-slate-500">
+                  Plan self-assigned tasks in the morning and check them off before logging off. Admin-assigned task details stay locked.
+                </p>
+              </div>
+            </div>
+            <span
+              className={cn(
+                'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold tabular-nums',
+                todaysPlanTasks.length > 0 &&
+                  todaysCompletedCount === todaysPlanTasks.length
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                  : 'border-slate-200 bg-white text-slate-700'
+              )}
+            >
+              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+              {todaysCompletedCount} / {todaysPlanTasks.length} done today
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              value={quickTitle}
+              onChange={(e) => setQuickTitle(e.target.value)}
+              placeholder="What will you complete today? (e.g., Audit weekly client checklist)"
+              className="h-9 min-w-[220px] flex-1 rounded-[10px] border border-slate-200 bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#635BDB] focus:outline-none focus:ring-2 focus:ring-[#635BDB]/15"
+            />
+            {projects.length > 1 && (
+              <select
+                aria-label="Project for daily task"
+                value={resolvedQuickProjectId}
+                onChange={(e) => setQuickProjectId(e.target.value)}
+                className="h-9 rounded-[10px] border border-slate-200 bg-white px-2.5 text-xs text-slate-700 focus:border-[#635BDB] focus:outline-none"
+              >
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            <select
+              aria-label="Priority for daily task"
+              value={quickPriority}
+              onChange={(e) => setQuickPriority(e.target.value as Priority)}
+              className="h-9 rounded-[10px] border border-slate-200 bg-white px-2.5 text-xs text-slate-700 focus:border-[#635BDB] focus:outline-none"
+            >
+              {PRIORITIES.map((p) => (
+                <option key={p} value={p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+            <button
+              type="submit"
+              disabled={!quickTitle.trim() || quickAdding}
+              className="inline-flex h-9 items-center gap-1.5 rounded-[10px] bg-[#635BDB] px-3.5 text-xs font-medium text-white hover:bg-[#5249C9] disabled:opacity-50"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Add for Today
+            </button>
+          </div>
+        </form>
+      )}
 
       {/* Toolbar */}
       <div className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-3.5">
@@ -397,133 +531,16 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
 
       {/* Kanban View */}
       {viewMode === 'kanban' && (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-5">
-          {STATUSES.map((status) => {
-            const colTasks = filteredTasks.filter((t) => t.status === status);
-            const isDropTarget = dragOverStatus === status;
-            return (
-              <div
-                key={status}
-                onDragOver={(e) => {
-                  if (permissions.isReadOnly) return;
-                  e.preventDefault();
-                  setDragOverStatus(status);
-                }}
-                onDragLeave={() => setDragOverStatus(null)}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  setDragOverStatus(null);
-                  if (draggedTaskId && !permissions.isReadOnly) {
-                    void updateTaskStatus(draggedTaskId, status);
-                    setDraggedTaskId(null);
-                  }
-                }}
-                className={cn(
-                  'flex flex-col rounded-xl border bg-slate-50/70 p-3 min-h-[380px] transition-colors',
-                  isDropTarget
-                    ? 'border-[#635BDB] bg-indigo-50/40'
-                    : 'border-slate-200'
-                )}
-              >
-                <div className="mb-3 flex items-center justify-between gap-2 px-0.5">
-                  <StatusBadge status={status} />
-                  <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-600 border border-slate-200 tabular-nums">
-                    {colTasks.length}
-                  </span>
-                </div>
-
-                <div className="space-y-2.5 overflow-y-auto max-h-[620px] pr-0.5">
-                  {colTasks.length === 0 ? (
-                    <div className="rounded-lg border border-dashed border-slate-200 bg-white/60 py-8 text-center text-[11px] text-slate-400">
-                      {permissions.isReadOnly ? 'No tasks' : 'Drop task here'}
-                    </div>
-                  ) : (
-                    colTasks.slice(0, 24).map((task) => {
-                      const assignee = getMemberById(task.assigneeId);
-                      const project = getProjectById(task.projectId);
-                      const overdue = isTaskOverdue(task);
-                      const draggable = canChangeStatusFor(task);
-                      const taskNotes = notes.filter(
-                        (n) =>
-                          n.taskId === task.id &&
-                          Boolean(n.content.trim() || n.title.trim())
-                      );
-                      const latestNote = taskNotes[0];
-                      return (
-                        <div
-                          key={task.id}
-                          draggable={draggable}
-                          onDragStart={() => draggable && setDraggedTaskId(task.id)}
-                          onDragEnd={() => {
-                            setDraggedTaskId(null);
-                            setDragOverStatus(null);
-                          }}
-                          className={cn(
-                            'group rounded-xl border border-slate-200 bg-white p-3 transition-shadow hover:border-slate-300 hover:shadow-xs',
-                            draggable && 'cursor-grab active:cursor-grabbing'
-                          )}
-                        >
-                          <div className="flex items-center justify-between gap-2 mb-1.5">
-                            <span className="font-mono text-[10px] font-medium text-slate-400">
-                              {task.code} · {project?.code}
-                            </span>
-                            <PriorityBadge priority={task.priority} compact />
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => openTaskDrawer(task.id)}
-                            className="text-left text-xs font-medium text-slate-900 hover:text-[#635BDB] line-clamp-2 leading-snug"
-                          >
-                            {task.title}
-                          </button>
-                          {latestNote && (
-                            <button
-                              type="button"
-                              onClick={() => openTaskDrawer(task.id)}
-                              className="mt-2 flex w-full items-center gap-1.5 rounded-md border border-indigo-200/80 bg-indigo-50/70 px-2 py-1 text-left text-[10px] text-[#5249C9] hover:bg-indigo-100/70"
-                            >
-                              <NotebookPen className="h-3 w-3 shrink-0" />
-                              <span className="truncate font-medium">
-                                {latestNote.authorRole === 'Admin' ? 'Admin' : 'Note'}:{' '}
-                                {latestNote.content.trim() || latestNote.title}
-                              </span>
-                            </button>
-                          )}
-                          <div className="mt-3 flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-1.5">
-                              <UserAvatar member={assignee} size="xs" />
-                              <span className="text-[11px] text-slate-500 truncate max-w-[90px]">
-                                {assignee?.name.split(' ')[0]}
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-2">
-                              {task.comments.length > 0 && (
-                                <span className="inline-flex items-center gap-0.5 text-[10px] text-[#635BDB]">
-                                  <MessageSquare className="h-2.5 w-2.5" />
-                                  {task.comments.length}
-                                </span>
-                              )}
-                              <span
-                                className={cn(
-                                  'text-[11px] tabular-nums',
-                                  overdue
-                                    ? 'font-semibold text-rose-600'
-                                    : 'text-slate-400'
-                                )}
-                              >
-                                {formatMonthDay(task.dueDate)}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
+        <TaskKanbanBoard
+          tasks={filteredTasks}
+          notes={notes}
+          isReadOnly={permissions.isReadOnly}
+          canChangeStatusFor={canChangeStatusFor}
+          getMemberById={getMemberById}
+          getProjectById={getProjectById}
+          onUpdateStatus={updateTaskStatus}
+          onOpenTask={openTaskDrawer}
+        />
       )}
 
       {/* List View */}
@@ -582,10 +599,14 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
                     <div className="divide-y divide-slate-100">
                       {groupTasks.map((task) => {
                         const assignee = getMemberById(task.assigneeId);
+                        const assigner = getMemberById(task.assignedById);
                         const project = getProjectById(task.projectId);
-                        const overdue = isTaskOverdue(task);
+                        const overdue = isTaskOverdue(task, todayYmd);
                         const isExpanded = expandedTaskIds.has(task.id);
                         const canStatus = canChangeStatusFor(task);
+                        const isSelfTask = isSelfAssignedTask(task, currentUserId);
+                        const canEditThisTask = canEditTaskItem(currentMember, task);
+                        const canDeleteThisTask = canDeleteTaskItem(currentMember, task);
                         const taskNotes = notes.filter(
                           (n) =>
                             n.taskId === task.id &&
@@ -638,6 +659,19 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
                                   >
                                     {task.title}
                                   </span>
+                                  {isSelfTask ? (
+                                    <span className="inline-flex items-center rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-[#5249C9] shrink-0">
+                                      Self-assigned
+                                    </span>
+                                  ) : activeRole === 'EMPLOYEE' ? (
+                                    <span
+                                      title={`Assigned by ${assigner?.name ?? 'Admin'}. Task details are read-only; you can check off completion or update status.`}
+                                      className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-500 shrink-0"
+                                    >
+                                      <Lock className="h-2.5 w-2.5" />
+                                      Assigned by {assigner?.name.split(' ')[0] ?? 'Admin'}
+                                    </span>
+                                  ) : null}
                                   {latestNote && (
                                     <span
                                       title={`${latestNoteAuthor?.name ?? latestNote.authorRole}: ${latestNote.content.trim() || latestNote.title}`}
@@ -733,7 +767,7 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
                                   >
                                     <Eye className="h-3.5 w-3.5" />
                                   </button>
-                                  {permissions.canEditTask && (
+                                  {canEditThisTask && (
                                     <button
                                       type="button"
                                       onClick={() => openEditTaskModal(task)}
@@ -744,7 +778,7 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
                                       <Edit3 className="h-3.5 w-3.5" />
                                     </button>
                                   )}
-                                  {permissions.canDeleteTask && (
+                                  {canDeleteThisTask && (
                                     <button
                                       type="button"
                                       onClick={() => setTaskToDelete(task)}

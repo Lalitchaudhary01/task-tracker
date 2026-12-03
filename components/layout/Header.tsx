@@ -159,7 +159,10 @@ export function Header({ onOpenMobileNav }: HeaderProps) {
   }, [searchQuery, tasks, projects, teamMembers, permissions.canViewUsers]);
 
   const unreadCount = notifications.filter((n) => !n.read).length;
-  const canQuickCreate = permissions.canCreateTask || permissions.canCreateProject;
+  const canQuickCreate =
+    permissions.canCreateTask ||
+    permissions.canCreateSelfTask ||
+    permissions.canCreateProject;
 
   return (
     <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-slate-200 bg-white/95 px-4 backdrop-blur-xs lg:px-6">
@@ -339,7 +342,7 @@ export function Header({ onOpenMobileNav }: HeaderProps) {
                 <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                   Quick Create
                 </div>
-                {permissions.canCreateTask && (
+                {(permissions.canCreateTask || permissions.canCreateSelfTask) && (
                   <button
                     type="button"
                     onClick={() => {
@@ -349,7 +352,7 @@ export function Header({ onOpenMobileNav }: HeaderProps) {
                     className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
                   >
                     <ListTodo className="h-3.5 w-3.5 text-[#635BDB]" />
-                    New Task
+                    {permissions.canCreateTask ? 'New Task' : 'Plan Self Task'}
                   </button>
                 )}
                 {permissions.canCreateProject && (

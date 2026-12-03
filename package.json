@@ -9,7 +9,7 @@
     "start": "next start",
     "lint": "eslint",
     "test:passwords": "tsx --test features/passwords/__tests__/phase1-security.test.ts features/passwords/__tests__/phase2-security.test.ts features/passwords/__tests__/phase3-security.test.ts features/passwords/__tests__/phase4-security.test.ts features/passwords/__tests__/phase5-security.test.ts features/passwords/__tests__/phase6-security.test.ts",
-    "test:drive": "tsx --test features/drive-management/__tests__/phase1-foundation.test.ts features/drive-management/__tests__/phase2-clients-folders.test.ts features/drive-management/__tests__/phase3-access-management.test.ts features/drive-management/__tests__/phase4-matrix-team.test.ts features/drive-management/__tests__/phase5-google-integration.test.ts features/drive-management/__tests__/phase6-requests-activity.test.ts",
+    "test:drive": "tsx --test features/drive-management/__tests__/phase1-foundation.test.ts features/drive-management/__tests__/phase2-clients-folders.test.ts features/drive-management/__tests__/phase3-access-management.test.ts features/drive-management/__tests__/phase4-matrix-team.test.ts features/drive-management/__tests__/phase5-google-integration.test.ts features/drive-management/__tests__/phase6-requests-activity.test.ts features/drive-management/__tests__/phase7to10-final-security.test.ts",
     "db:seed": "tsx prisma/seed.ts"
   },
   "prisma": {

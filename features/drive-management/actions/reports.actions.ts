@@ -1,0 +1,82 @@
+'use server';
+
+import { getActionErrorMessage, requireAdmin } from '@/lib/rbac';
+import type { ActionResult } from '@/types';
+import { recordDriveActivityLog } from '../lib/audit';
+import { reportFilterSchema } from '../schemas';
+import {
+  buildDriveReportCsv,
+  generateDriveReportData,
+  loadDriveAnalyticsOverview,
+} from '../services/reports.service';
+import type {
+  DriveAnalyticsOverviewDTO,
+  DriveReportTableResultDTO,
+} from '../types';
+
+export async function getDriveAnalyticsOverviewAction(): Promise<
+  ActionResult<DriveAnalyticsOverviewDTO>
+> {
+  try {
+    await requireAdmin();
+    const data = await loadDriveAnalyticsOverview('default');
+    return { ok: true, data };
+  } catch (err) {
+    return { ok: false, error: getActionErrorMessage(err) };
+  }
+}
+
+export async function generateDriveReportAction(
+  rawInput: unknown
+): Promise<ActionResult<DriveReportTableResultDTO>> {
+  try {
+    await requireAdmin();
+    const parsed = reportFilterSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      return { ok: false, error: 'Invalid report filter parameters.' };
+    }
+    const report = await generateDriveReportData(parsed.data, 'default');
+    return { ok: true, data: report };
+  } catch (err) {
+    return { ok: false, error: getActionErrorMessage(err) };
+  }
+}
+
+export async function exportDriveReportCsvAction(
+  rawInput: unknown
+): Promise<ActionResult<{ filename: string; csvContent: string; rowCount: number }>> {
+  try {
+    const admin = await requireAdmin();
+    const parsed = reportFilterSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      return { ok: false, error: 'Invalid report export parameters.' };
+    }
+
+    const report = await generateDriveReportData(parsed.data, 'default');
+    const csvContent = buildDriveReportCsv(report);
+    const slug = parsed.data.reportKind.toLowerCase().replaceAll('_', '-');
+    const dateSlug = new Date().toISOString().slice(0, 10);
+
+    await recordDriveActivityLog({
+      workspaceId: 'default',
+      actorId: admin.id,
+      action: 'ACTIVITY_LOGS_EXPORTED',
+      targetLabel: `Exported Report CSV: ${report.title} (${report.totalCount} rows)`,
+      metadata: {
+        reportKind: parsed.data.reportKind,
+        rowCount: report.totalCount,
+      },
+    });
+
+    return {
+      ok: true,
+      data: {
+        filename: `arthovista-drive-report-${slug}-${dateSlug}.csv`,
+        csvContent,
+        rowCount: report.totalCount,
+      },
+    };
+  } catch (err) {
+    return { ok: false, error: getActionErrorMessage(err) };
+  }
+}

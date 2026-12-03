@@ -181,14 +181,14 @@ export function OverviewClient() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {permissions.canCreateTask && (
+          {(permissions.canCreateTask || permissions.canCreateSelfTask) && (
             <button
               type="button"
               onClick={() => openCreateTaskModal()}
               className="inline-flex h-9 items-center gap-1.5 rounded-[10px] bg-[#635BDB] px-3.5 text-xs font-medium text-white hover:bg-[#5249C9] transition-colors"
             >
               <Plus className="h-3.5 w-3.5" />
-              New Task
+              {permissions.canCreateTask ? 'New Task' : 'Plan Self Task'}
             </button>
           )}
           {permissions.canCreateProject && (

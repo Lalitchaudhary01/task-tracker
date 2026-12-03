@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { triggerBrowserCsvDownload } from '@/lib/utils';
 import {
   assignFolderPermissionAction,
   exportPermissionMatrixAction,
@@ -49,18 +50,6 @@ const DEFAULT_FILTERS: MatrixFilterState = {
   page: 1,
   pageSize: 25,
 };
-
-function triggerCsvDownload(filename: string, csvContent: string) {
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
-}
 
 export function usePermissionMatrix(initialViewMode?: MatrixViewMode) {
   const [filters, setFilters] = useState<MatrixFilterState>({
@@ -241,7 +230,7 @@ export function usePermissionMatrix(initialViewMode?: MatrixViewMode) {
       setError(res.error);
       return;
     }
-    triggerCsvDownload(res.data.filename, res.data.csvContent);
+    triggerBrowserCsvDownload(res.data.csvContent, res.data.filename);
     setNotice(`Exported ${res.data.rowCount} filtered permission rows to CSV.`);
   }, [filters]);
 

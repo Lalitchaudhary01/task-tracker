@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import {
   Archive,
@@ -19,6 +20,7 @@ import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { EmptyState } from '@/components/common/EmptyState';
 import { FilterDropdown } from '@/components/common/FilterDropdown';
 import { Modal } from '@/components/common/Modal';
+import { PaginationBar } from '@/components/common/PaginationBar';
 import { SearchInput } from '@/components/common/SearchInput';
 import { cn, formatTimestamp } from '@/lib/utils';
 import { useWorkspace } from '@/features/providers';
@@ -27,12 +29,17 @@ import {
   listDriveClientsAction,
 } from '../actions/clients.actions';
 import { getDriveOverviewAction } from '../actions/overview.actions';
+import { OverlayLoadingFallback } from '@/components/common/LazyFallback';
 import type {
   DriveClientDTO,
   DriveClientListResultDTO,
   DriveIntegrationStatusDTO,
 } from '../types';
-import { ClientFormModal } from './ClientFormModal';
+
+const ClientFormModal = dynamic(
+  () => import('./ClientFormModal').then((m) => m.ClientFormModal),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
 import { DriveSectionHeader } from './DriveSectionHeader';
 
 const PAGE_SIZE = 10;
@@ -109,7 +116,6 @@ export function DriveClientsClient() {
     void loadClients();
   };
 
-  const totalPages = Math.max(1, Math.ceil((listData?.total ?? 0) / PAGE_SIZE));
   const summary = listData?.summary;
 
   return (
@@ -356,29 +362,14 @@ export function DriveClientsClient() {
         )}
 
         {listData && listData.total > PAGE_SIZE && (
-          <div className="flex items-center justify-between border-t border-slate-100 px-4 py-3 text-xs text-slate-600">
-            <span>
-              Page {page} of {totalPages} ({listData.total} total)
-            </span>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                disabled={page <= 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                className="h-8 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium disabled:opacity-50"
-              >
-                Previous
-              </button>
-              <button
-                type="button"
-                disabled={page >= totalPages}
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                className="h-8 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium disabled:opacity-50"
-              >
-                Next
-              </button>
-            </div>
-          </div>
+          <PaginationBar
+            page={page}
+            pageSize={PAGE_SIZE}
+            total={listData.total}
+            itemLabel="clients"
+            onPageChange={setPage}
+            className="bg-white"
+          />
         )}
       </div>
 

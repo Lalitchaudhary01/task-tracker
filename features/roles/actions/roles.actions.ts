@@ -3,6 +3,11 @@
 import { prisma } from '@/lib/prisma';
 import { ADMIN_ONLY_PERMISSION_KEYS } from '@/lib/permissions-catalog';
 import {
+  createRoleSchema,
+  roleIdSchema,
+  updateRolePermissionsSchema,
+} from '../schemas/roles.schemas';
+import {
   getActionErrorMessage,
   invalidateAuthCache,
   requireAdmin,
@@ -19,8 +24,16 @@ export async function createRoleAction(input: {
   try {
     const actor = await requireAdmin();
 
-    const cleanName = input.name.trim().toUpperCase().replace(/\s+/g, '_');
-    if (!cleanName || cleanName.length < 2) {
+    const parsed = createRoleSchema.safeParse(input);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error: parsed.error.issues[0]?.message ?? 'Role name must be at least 2 characters.',
+      };
+    }
+
+    const cleanName = parsed.data.name.toUpperCase().replace(/\s+/g, '_');
+    if (cleanName.length < 2) {
       return { ok: false, error: 'Role name must be at least 2 characters.' };
     }
 
@@ -119,6 +132,18 @@ export async function updateRolePermissionsAction(
   try {
     const actor = await requireAdmin();
 
+    const parsed = updateRolePermissionsSchema.safeParse({
+      roleId,
+      permissions,
+      description,
+    });
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error: parsed.error.issues[0]?.message ?? 'Invalid role permissions payload.',
+      };
+    }
+
     const role = await prisma.role.findUnique({
       where: { id: roleId },
       include: { rolePermissions: { include: { permission: true } } },
@@ -207,6 +232,11 @@ export async function updateRolePermissionsAction(
 export async function deleteRoleAction(roleId: string): Promise<ActionResult> {
   try {
     const actor = await requireAdmin();
+
+    const parsedId = roleIdSchema.safeParse(roleId);
+    if (!parsedId.success) {
+      return { ok: false, error: parsedId.error.issues[0]?.message ?? 'Invalid role ID.' };
+    }
 
     const role = await prisma.role.findUnique({
       where: { id: roleId },

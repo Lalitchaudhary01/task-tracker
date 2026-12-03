@@ -4,6 +4,8 @@ import { prisma } from '@/lib/prisma';
 import { AuthError, requireAuth } from '@/lib/rbac';
 import { PREVIEWABLE_DOCUMENT_MIMES } from '@/features/drive-management/constants';
 import { recordDriveActivityLog } from '@/features/drive-management/lib/audit';
+import { getValidWorkspaceGoogleToken } from '@/features/drive-management/lib/google-drive/auth';
+import { downloadGoogleDriveFile } from '@/features/drive-management/lib/google-drive/files';
 import { readPrivateDriveObject } from '@/features/drive-management/lib/storage';
 import {
   assertDriveFolderAccess,
@@ -18,6 +20,7 @@ export async function GET(
     const user = await requireAuth();
     const { id } = await context.params;
     const mode = request.nextUrl.searchParams.get('mode') === 'preview' ? 'preview' : 'download';
+    const versionId = request.nextUrl.searchParams.get('versionId')?.trim() || null;
 
     const doc = await prisma.driveDocument.findUnique({
       where: { id },
@@ -30,6 +33,7 @@ export async function GET(
         mimeType: true,
         storageKey: true,
         storageProvider: true,
+        googleFileId: true,
       },
     });
 
@@ -48,17 +52,39 @@ export async function GET(
       await touchFolderPermissionAccess(user.id, effectivePerm, 'default');
     }
 
-    if (doc.storageProvider !== 'LOCAL_PRIVATE' || !doc.storageKey) {
+    let resolvedStorageKey = doc.storageKey;
+    let resolvedMime = doc.mimeType;
+
+    if (versionId) {
+      const version = await prisma.driveDocumentVersion.findUnique({
+        where: { id: versionId },
+      });
+      if (!version || version.documentId !== doc.id || version.workspaceId !== 'default') {
+        return NextResponse.json({ error: 'Document version not found.' }, { status: 404 });
+      }
+      resolvedStorageKey = version.storageKey;
+      resolvedMime = version.mimeType;
+    }
+
+    let fileBytes: Buffer;
+    if (doc.storageProvider === 'GOOGLE_DRIVE' && doc.googleFileId && !versionId) {
+      const { accessToken } = await getValidWorkspaceGoogleToken('default');
+      fileBytes = await downloadGoogleDriveFile({
+        token: accessToken,
+        fileId: doc.googleFileId,
+      });
+    } else if (doc.storageProvider === 'LOCAL_PRIVATE' && resolvedStorageKey) {
+      fileBytes = await readPrivateDriveObject(resolvedStorageKey);
+    } else {
       return NextResponse.json(
-        { error: 'Document file binary is not stored in local private storage.' },
+        { error: 'Document file binary is not stored in an active private provider.' },
         { status: 422 }
       );
     }
 
-    const fileBytes = await readPrivateDriveObject(doc.storageKey);
     const safeName = doc.name.replace(/["\r\n]/g, '_');
     const disposition =
-      mode === 'preview' && PREVIEWABLE_DOCUMENT_MIMES.has(doc.mimeType)
+      mode === 'preview' && PREVIEWABLE_DOCUMENT_MIMES.has(resolvedMime)
         ? 'inline'
         : 'attachment';
 
@@ -69,13 +95,13 @@ export async function GET(
       clientId: doc.clientId,
       folderId: doc.folderId,
       documentId: doc.id,
-      targetLabel: doc.name,
+      targetLabel: versionId ? `${doc.name} (version)` : doc.name,
     });
 
     return new NextResponse(new Uint8Array(fileBytes), {
       status: 200,
       headers: {
-        'Content-Type': doc.mimeType,
+        'Content-Type': resolvedMime,
         'Content-Disposition': `${disposition}; filename="${safeName}"`,
         'X-Content-Type-Options': 'nosniff',
         'Cache-Control': 'private, no-store, max-age=0',

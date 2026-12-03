@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import {
   AlertTriangle,
@@ -35,12 +36,26 @@ import type {
   SharedDrivesDashboardDTO,
 } from '../types';
 import { formatFileSize } from '../utils';
-import { ConflictResolutionModal } from './ConflictResolutionModal';
+import { OverlayLoadingFallback } from '@/components/common/LazyFallback';
 import { DriveSectionHeader } from './DriveSectionHeader';
-import { FolderMappingModal } from './FolderMappingModal';
 import { GoogleConnectionCard } from './GoogleConnectionCard';
-import { SharedDriveExplorerModal } from './SharedDriveExplorerModal';
-import { SharedDriveMembersModal } from './SharedDriveMembersModal';
+
+const ConflictResolutionModal = dynamic(
+  () => import('./ConflictResolutionModal').then((m) => m.ConflictResolutionModal),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
+const FolderMappingModal = dynamic(
+  () => import('./FolderMappingModal').then((m) => m.FolderMappingModal),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
+const SharedDriveExplorerModal = dynamic(
+  () => import('./SharedDriveExplorerModal').then((m) => m.SharedDriveExplorerModal),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
+const SharedDriveMembersModal = dynamic(
+  () => import('./SharedDriveMembersModal').then((m) => m.SharedDriveMembersModal),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
 
 type DashboardTab = 'mappings' | 'documents' | 'history';
 

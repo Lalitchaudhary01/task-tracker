@@ -2,6 +2,13 @@
 
 import { prisma } from '@/lib/prisma';
 import {
+  addProjectMemberSchema,
+  createProjectSchema,
+  projectIdSchema,
+  removeProjectMemberSchema,
+  updateProjectSchema,
+} from '../schemas/projects.schemas';
+import {
   canAccessProject,
   getActionErrorMessage,
   invalidateAuthCache,
@@ -59,10 +66,15 @@ export async function createProjectAction(
   try {
     const user = await requirePermission('projects.create');
 
-    const name = input.name.trim();
-    if (!name) {
-      return { ok: false, error: 'Project name is required.' };
+    const parsed = createProjectSchema.safeParse(input);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error: parsed.error.issues[0]?.message ?? 'Project name is required.',
+      };
     }
+
+    const name = parsed.data.name;
 
     const baseCode = (
       input.code.trim() ||
@@ -193,6 +205,18 @@ export async function updateProjectAction(
       canManageMembersOnly ? ['projects.manage_members', 'projects.edit'] : 'projects.edit'
     );
 
+    const parsedId = projectIdSchema.safeParse(projectId);
+    const parsedUpdates = updateProjectSchema.safeParse(updates);
+    if (!parsedId.success || !parsedUpdates.success) {
+      return {
+        ok: false,
+        error:
+          parsedId.error?.issues[0]?.message ??
+          parsedUpdates.error?.issues[0]?.message ??
+          'Invalid project update payload.',
+      };
+    }
+
     const existing = await prisma.project.findUnique({
       where: { id: projectId },
       include: {
@@ -315,6 +339,11 @@ export async function deleteProjectAction(
   try {
     const user = await requirePermission('projects.delete');
 
+    const parsedId = projectIdSchema.safeParse(projectId);
+    if (!parsedId.success) {
+      return { ok: false, error: parsedId.error.issues[0]?.message ?? 'Invalid project ID.' };
+    }
+
     const existing = await prisma.project.findUnique({
       where: { id: projectId },
       include: { members: { select: { userId: true } } },
@@ -362,6 +391,14 @@ export async function addProjectMemberAction(
 ): Promise<ActionResult<Project>> {
   try {
     const user = await requirePermission(['projects.manage_members', 'projects.edit']);
+
+    const parsed = addProjectMemberSchema.safeParse({ projectId, userId, projectRole });
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error: parsed.error.issues[0]?.message ?? 'Invalid project member input.',
+      };
+    }
 
     const existing = await prisma.project.findUnique({
       where: { id: projectId },
@@ -459,6 +496,14 @@ export async function removeProjectMemberAction(
 ): Promise<ActionResult<Project>> {
   try {
     const user = await requirePermission(['projects.manage_members', 'projects.edit']);
+
+    const parsed = removeProjectMemberSchema.safeParse({ projectId, userId });
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error: parsed.error.issues[0]?.message ?? 'Invalid project member input.',
+      };
+    }
 
     const existing = await prisma.project.findUnique({
       where: { id: projectId },

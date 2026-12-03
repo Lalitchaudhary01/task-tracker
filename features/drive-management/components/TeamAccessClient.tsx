@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import {
   CheckCircle2,
@@ -20,11 +21,19 @@ import type {
   MatrixPermissionCapabilityKey,
   TeamMemberAccessStatus,
 } from '../types';
+import { OverlayLoadingFallback } from '@/components/common/LazyFallback';
 import { AccessAnalytics } from './AccessAnalytics';
-import { BulkPermissionManager } from './BulkPermissionManager';
 import { DriveSectionHeader } from './DriveSectionHeader';
-import { EmployeeAccessDrawer } from './EmployeeAccessDrawer';
 import { TeamMemberTable } from './TeamMemberTable';
+
+const BulkPermissionManager = dynamic(
+  () => import('./BulkPermissionManager').then((m) => m.BulkPermissionManager),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
+const EmployeeAccessDrawer = dynamic(
+  () => import('./EmployeeAccessDrawer').then((m) => m.EmployeeAccessDrawer),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
 
 export function TeamAccessClient() {
   const {

@@ -10,6 +10,7 @@ import {
   KeyRound,
   ShieldCheck,
 } from 'lucide-react';
+import { triggerBrowserFileDownload } from '@/lib/utils';
 import { initializeVaultAction, registerUserKeyPairAction } from '../actions/vault.actions';
 import {
   bytesToBase64,
@@ -81,15 +82,11 @@ export function VaultSetupCard({
       '- Workspace administrators cannot reset your Master Password or recover zero-knowledge items.',
     ].join('\n');
 
-    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `arthovista-emergency-kit-${userEmail.split('@')[0] || 'vault'}.txt`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
+    triggerBrowserFileDownload(
+      content,
+      `arthovista-emergency-kit-${userEmail.split('@')[0] || 'vault'}.txt`,
+      'text/plain;charset=utf-8'
+    );
   };
 
   const handleSetup = async (e: React.FormEvent) => {

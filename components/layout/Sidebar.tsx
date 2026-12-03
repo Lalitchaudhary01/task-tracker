@@ -11,6 +11,7 @@ import {
   Check,
   CheckSquare,
   ChevronDown,
+  ChevronRight,
   FileSpreadsheet,
   FolderKanban,
   FolderTree,
@@ -75,6 +76,8 @@ export function SidebarContent({
   } = useWorkspace();
 
   const [wsOpen, setWsOpen] = useState(false);
+  const isInDriveSection = pathname.startsWith('/admin/drive-management');
+  const [driveExpanded, setDriveExpanded] = useState(isInDriveSection);
   const wsRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -443,7 +446,66 @@ export function SidebarContent({
               Workspace
             </div>
           )}
-          <div className="space-y-0.5">{primaryItems.map(renderNavLink)}</div>
+          <div className="space-y-0.5">
+            {primaryItems.map(renderNavLink)}
+            {driveItems.length > 0 && (
+              collapsed ? (
+                <Link
+                  href="/admin/drive-management"
+                  onClick={onNavigate}
+                  title="Drive Management"
+                  className={cn(
+                    'group relative flex items-center justify-center rounded-[10px] px-2 py-2 text-[13px] font-medium transition-all duration-150 cursor-pointer',
+                    isInDriveSection
+                      ? 'bg-[#635BDB]/10 text-[#5249C9]'
+                      : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
+                  )}
+                >
+                  <HardDrive
+                    className={cn(
+                      'h-[17px] w-[17px] shrink-0 transition-colors',
+                      isInDriveSection ? 'text-[#635BDB]' : 'text-slate-400 group-hover:text-slate-600'
+                    )}
+                  />
+                </Link>
+              ) : (
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setDriveExpanded((prev) => !prev)}
+                    aria-expanded={driveExpanded}
+                    className={cn(
+                      'group relative flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left text-[13px] font-medium transition-all duration-150 cursor-pointer',
+                      isInDriveSection
+                        ? 'bg-[#635BDB]/10 text-[#5249C9]'
+                        : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
+                    )}
+                  >
+                    <HardDrive
+                      className={cn(
+                        'h-[17px] w-[17px] shrink-0 transition-colors',
+                        isInDriveSection
+                          ? 'text-[#635BDB]'
+                          : 'text-slate-400 group-hover:text-slate-600'
+                      )}
+                    />
+                    <span className="truncate flex-1">Drive Management</span>
+                    {driveExpanded ? (
+                      <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                    ) : (
+                      <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                    )}
+                  </button>
+
+                  {driveExpanded && (
+                    <div className="mt-1 ml-3.5 space-y-0.5 border-l border-slate-200 pl-2.5">
+                      {driveItems.map(renderNavLink)}
+                    </div>
+                  )}
+                </div>
+              )
+            )}
+          </div>
         </div>
 
         {myDriveItems.length > 0 && (
@@ -454,17 +516,6 @@ export function SidebarContent({
               </div>
             )}
             <div className="space-y-0.5">{myDriveItems.map(renderNavLink)}</div>
-          </div>
-        )}
-
-        {driveItems.length > 0 && (
-          <div>
-            {!collapsed && (
-              <div className="mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                Drive Management
-              </div>
-            )}
-            <div className="space-y-0.5">{driveItems.map(renderNavLink)}</div>
           </div>
         )}
 

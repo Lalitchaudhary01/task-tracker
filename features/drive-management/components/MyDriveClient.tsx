@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import {
   ChevronRight,
@@ -39,7 +40,13 @@ import {
   formatFileSize,
   getDocumentCategoryLabel,
 } from '../utils';
+import { OverlayLoadingFallback } from '@/components/common/LazyFallback';
 import { CapabilityBadges, PermissionSourceBadge } from './PermissionBadges';
+
+const DocumentPreviewModal = dynamic(
+  () => import('./DocumentPreviewModal').then((m) => m.DocumentPreviewModal),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
 
 export function MyDriveClient() {
   const { pushToast } = useWorkspace();
@@ -467,44 +474,11 @@ export function MyDriveClient() {
         </div>
       )}
 
-      {/* Preview Modal */}
-      <Modal
-        open={Boolean(previewDoc)}
+      <DocumentPreviewModal
+        document={previewDoc}
         onClose={() => setPreviewDoc(null)}
-        title={previewDoc?.name ?? 'Document Preview'}
-        maxWidth="760px"
-      >
-        {previewDoc && (
-          previewDoc.storageProvider !== 'LOCAL_PRIVATE' ? (
-            <EmptyState
-              title="Binary preview unavailable"
-              description="No local private file is attached to this metadata record."
-            />
-          ) : previewDoc.mimeType.startsWith('image/') ? (
-            /* eslint-disable-next-line @next/next/no-img-element */
-            <img
-              src={`${previewDoc.accessUrl}?mode=preview`}
-              alt={previewDoc.name}
-              className="mx-auto max-h-[65vh] rounded-lg object-contain"
-            />
-          ) : previewDoc.mimeType === 'application/pdf' ? (
-            <iframe
-              src={`${previewDoc.accessUrl}?mode=preview`}
-              title={previewDoc.name}
-              className="h-[68vh] w-full rounded-xl border border-slate-200"
-            />
-          ) : (
-            <EmptyState
-              title="Inline preview unsupported for this file type"
-              description={
-                eff?.canDownload
-                  ? 'Use the Download action to open this file.'
-                  : 'Your current permission does not include Download.'
-              }
-            />
-          )
-        )}
-      </Modal>
+        allowDownload={Boolean(eff?.canDownload)}
+      />
 
       <Modal
         open={Boolean(renamingDoc)}

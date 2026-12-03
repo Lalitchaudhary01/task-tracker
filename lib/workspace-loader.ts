@@ -1,5 +1,7 @@
 import { prisma } from '@/lib/prisma';
 import {
+  buildProjectScopeWhere,
+  buildTaskScopeWhere,
   canAccessProject,
   canAccessTask,
   hasPermission,
@@ -37,6 +39,7 @@ export async function loadWorkspaceBundleForUser(
     recentActivityLogs,
   ] = await Promise.all([
     prisma.project.findMany({
+      where: buildProjectScopeWhere(user),
       include: {
         department: true,
         members: { select: { userId: true, projectRole: true } },
@@ -44,6 +47,7 @@ export async function loadWorkspaceBundleForUser(
       orderBy: { createdAt: 'desc' },
     }),
     prisma.task.findMany({
+      where: buildTaskScopeWhere(user),
       include: {
         attachments: true,
         comments: {
@@ -107,13 +111,28 @@ export async function loadWorkspaceBundleForUser(
       },
       orderBy: { name: 'asc' },
     }),
-    prisma.department.findMany({ orderBy: { name: 'asc' } }),
+    prisma.department.findMany({
+      select: { id: true, name: true, description: true, createdAt: true },
+      orderBy: { name: 'asc' },
+    }),
     prisma.team.findMany({
-      include: { department: { select: { name: true } } },
+      select: {
+        id: true,
+        name: true,
+        departmentId: true,
+        leadId: true,
+        department: { select: { name: true } },
+      },
       orderBy: { name: 'asc' },
     }),
     prisma.role.findMany({
-      include: {
+      select: {
+        id: true,
+        name: true,
+        description: true,
+        isSystem: true,
+        isAdmin: true,
+        createdAt: true,
         _count: { select: { users: true } },
         rolePermissions: {
           select: { permission: { select: { key: true } } },
@@ -122,10 +141,30 @@ export async function loadWorkspaceBundleForUser(
       orderBy: [{ isSystem: 'desc' }, { name: 'asc' }],
     }),
     prisma.permission.findMany({
+      select: {
+        id: true,
+        key: true,
+        label: true,
+        description: true,
+        resource: true,
+        action: true,
+        isAdminOnly: true,
+      },
       orderBy: [{ resource: 'asc' }, { key: 'asc' }],
     }),
     prisma.notification.findMany({
       where: { userId: user.id },
+      select: {
+        id: true,
+        userId: true,
+        title: true,
+        message: true,
+        timestamp: true,
+        read: true,
+        link: true,
+        targetId: true,
+        targetType: true,
+      },
       orderBy: { createdAt: 'desc' },
       take: 40,
     }),
@@ -143,6 +182,7 @@ export async function loadWorkspaceBundleForUser(
         author: { select: { loginRole: true } },
       },
       orderBy: { updatedAt: 'desc' },
+      take: 150,
     }),
     prisma.workspaceSettings.findUnique({ where: { id: 'default' } }),
     user.isAdmin

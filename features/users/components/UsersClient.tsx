@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
+import dynamic from 'next/dynamic';
 import {
   Edit3,
   Eye,
@@ -19,9 +20,17 @@ import { RoleBadge } from '@/components/common/RoleBadge';
 import { EmptyState } from '@/components/common/EmptyState';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { AccessDenied } from '@/components/common/AccessDenied';
-import { UserFormModal } from './UserFormModal';
-import { UserDetailsDrawer } from './UserDetailsDrawer';
+import { OverlayLoadingFallback } from '@/components/common/LazyFallback';
 import { TeamMember } from '@/types';
+
+const UserFormModal = dynamic(
+  () => import('./UserFormModal').then((m) => m.UserFormModal),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
+const UserDetailsDrawer = dynamic(
+  () => import('./UserDetailsDrawer').then((m) => m.UserDetailsDrawer),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
 import { formatRoleLabel } from '@/lib/auth-client';
 import { cn } from '@/lib/utils';
 
@@ -350,27 +359,27 @@ export function UsersClient() {
         }
       />
 
-      <UserFormModal
-        open={formOpen}
-        onClose={() => {
-          setFormOpen(false);
-          setEditingUser(null);
-        }}
-        editingUser={editingUser}
-      />
+      {formOpen && (
+        <UserFormModal
+          open={formOpen}
+          onClose={() => {
+            setFormOpen(false);
+            setEditingUser(null);
+          }}
+          editingUser={editingUser}
+        />
+      )}
 
-      <UserDetailsDrawer
-        user={
-          drawerUser
-            ? teamMembers.find((m) => m.id === drawerUser.id) ?? drawerUser
-            : null
-        }
-        onClose={() => setDrawerUser(null)}
-        onEdit={(u) => {
-          setEditingUser(u);
-          setFormOpen(true);
-        }}
-      />
+      {drawerUser && (
+        <UserDetailsDrawer
+          user={teamMembers.find((m) => m.id === drawerUser.id) ?? drawerUser}
+          onClose={() => setDrawerUser(null)}
+          onEdit={(u) => {
+            setEditingUser(u);
+            setFormOpen(true);
+          }}
+        />
+      )}
 
       {userToDelete && (
         <ConfirmDialog

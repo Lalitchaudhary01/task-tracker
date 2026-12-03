@@ -2,6 +2,11 @@
 
 import { prisma } from '@/lib/prisma';
 import {
+  createNoteSchema,
+  entityIdSchema,
+  updateNoteSchema,
+} from '../schemas/tasks.schemas';
+import {
   canAccessProject,
   canAccessTask,
   getActionErrorMessage,
@@ -165,6 +170,14 @@ export async function createNoteAction(input: {
       return { ok: false, error: 'Forbidden: viewers have read-only access.' };
     }
 
+    const parsed = createNoteSchema.safeParse(input);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error: parsed.error.issues[0]?.message ?? 'Invalid workspace note payload.',
+      };
+    }
+
     const targets = await resolveNoteTargets(user, {
       projectId: input.projectId || null,
       taskId: input.taskId || null,
@@ -245,6 +258,14 @@ export async function updateNoteAction(
     const user = await requireAuth();
     if (user.roleName === 'VIEWER') {
       return { ok: false, error: 'Forbidden: viewers have read-only access.' };
+    }
+
+    const parsed = updateNoteSchema.safeParse(updates);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error: parsed.error.issues[0]?.message ?? 'Invalid workspace note payload.',
+      };
     }
 
     const existing = await prisma.workspaceNote.findUnique({
@@ -337,6 +358,11 @@ export async function updateNoteAction(
 export async function deleteNoteAction(noteId: string): Promise<ActionResult> {
   try {
     const user = await requireAuth();
+
+    const parsedId = entityIdSchema.safeParse(noteId);
+    if (!parsedId.success) {
+      return { ok: false, error: parsedId.error.issues[0]?.message ?? 'Invalid note ID.' };
+    }
 
     const existing = await prisma.workspaceNote.findUnique({
       where: { id: noteId },

@@ -1,13 +1,16 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
   Archive,
   ArchiveRestore,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
+  Copy,
   Download,
   Edit3,
   Eye,
@@ -17,8 +20,11 @@ import {
   FolderInput,
   FolderOpen,
   FolderPlus,
+  History,
   Image as ImageIcon,
   Info,
+  LayoutGrid,
+  List,
   Lock,
   Plus,
   ServerOff,
@@ -36,6 +42,8 @@ import { useWorkspace } from '@/features/providers';
 import { listDriveClientsAction } from '../actions/clients.actions';
 import {
   archiveDriveDocumentAction,
+  bulkDocumentOperationAction,
+  copyDriveDocumentAction,
   deleteDriveDocumentAction,
   listFolderDocumentsAction,
   moveDriveDocumentAction,
@@ -61,6 +69,20 @@ import type {
 } from '../types';
 import { formatFileSize, getDocumentCategoryLabel } from '../utils';
 import { DriveSectionHeader } from './DriveSectionHeader';
+import { OverlayLoadingFallback } from '@/components/common/LazyFallback';
+
+const DocumentPreviewModal = dynamic(
+  () => import('./DocumentPreviewModal').then((m) => m.DocumentPreviewModal),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
+const DocumentVersionsDrawer = dynamic(
+  () => import('./DocumentVersionsDrawer').then((m) => m.DocumentVersionsDrawer),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
+const DocumentMetadataDrawer = dynamic(
+  () => import('./DocumentMetadataDrawer').then((m) => m.DocumentMetadataDrawer),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
 
 function DocIcon({ mimeType }: { mimeType: string }) {
   const cat = getDocumentCategoryLabel(mimeType);
@@ -91,6 +113,20 @@ export function DriveFoldersDocumentsClient() {
   const [docSearch, setDocSearch] = useState('');
   const [fileTypeFilter, setFileTypeFilter] = useState<'all' | 'pdf' | 'word' | 'excel' | 'image'>('all');
   const [dateRangeFilter, setDateRangeFilter] = useState<'all' | '7d' | '30d' | '90d'>('all');
+  const [uploaderFilter, setUploaderFilter] = useState('ALL');
+  const [sortBy, setSortBy] = useState<'updatedAt' | 'name' | 'sizeBytes'>('updatedAt');
+  const [docViewMode, setDocViewMode] = useState<'list' | 'grid'>('list');
+  const [docPage, setDocPage] = useState(1);
+  const [selectedDocIds, setSelectedDocIds] = useState<string[]>([]);
+  const [versionDoc, setVersionDoc] = useState<DriveDocumentDTO | null>(null);
+  const [copyingDoc, setCopyingDoc] = useState<DriveDocumentDTO | null>(null);
+  const [copyTargetFolderId, setCopyTargetFolderId] = useState('');
+  const [copyNewName, setCopyNewName] = useState('');
+  const [bulkMoveOpen, setBulkMoveOpen] = useState(false);
+  const [bulkMoveTargetId, setBulkMoveTargetId] = useState('');
+  const [bulkMetaOpen, setBulkMetaOpen] = useState(false);
+  const [bulkDescValue, setBulkDescValue] = useState('');
+  const [confirmBulkDeleteOpen, setConfirmBulkDeleteOpen] = useState(false);
 
   const {
     selectedFolderId,
@@ -225,6 +261,79 @@ export function DriveFoldersDocumentsClient() {
     () => folders.find((f) => f.id === selectedFolderId) ?? null,
     [folders, selectedFolderId]
   );
+
+  const uniqueUploaders = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const d of documents) {
+      if (d.uploaderId && d.uploaderName) {
+        map.set(d.uploaderId, d.uploaderName);
+      }
+    }
+    return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
+  }, [documents]);
+
+  const sortedFilteredDocuments = useMemo(() => {
+    const list = documents.filter((d) =>
+      uploaderFilter === 'ALL' ? true : d.uploaderId === uploaderFilter
+    );
+    return [...list].sort((a, b) => {
+      if (sortBy === 'name') return a.name.localeCompare(b.name);
+      if (sortBy === 'sizeBytes') return b.sizeBytes - a.sizeBytes;
+      return b.updatedAt.localeCompare(a.updatedAt);
+    });
+  }, [documents, sortBy, uploaderFilter]);
+
+  const docPageSize = 12;
+  const docTotalPages = Math.max(1, Math.ceil(sortedFilteredDocuments.length / docPageSize));
+  const pagedDocuments = useMemo(() => {
+    const safePage = Math.min(docPage, docTotalPages);
+    const start = (safePage - 1) * docPageSize;
+    return sortedFilteredDocuments.slice(start, start + docPageSize);
+  }, [docPage, docTotalPages, sortedFilteredDocuments]);
+
+  const handleBulkDocOp = async (
+    operation: 'MOVE' | 'ARCHIVE' | 'RESTORE' | 'DELETE' | 'UPDATE_METADATA',
+    extra?: { targetFolderId?: string; description?: string }
+  ) => {
+    if (selectedDocIds.length === 0) return;
+    const res = await bulkDocumentOperationAction({
+      operation,
+      documentIds: selectedDocIds,
+      targetFolderId: extra?.targetFolderId,
+      description: extra?.description,
+    });
+    if (!res.ok) {
+      pushToast({ title: res.error, variant: 'danger' });
+      return;
+    }
+    pushToast({
+      title: `Bulk ${operation.toLowerCase()}: ${res.data.succeededCount} succeeded, ${res.data.deniedCount} denied`,
+      variant: res.data.deniedCount > 0 ? 'warning' : 'success',
+    });
+    setSelectedDocIds([]);
+    setBulkMoveOpen(false);
+    setBulkMetaOpen(false);
+    void loadFolderTree(selectedClientId);
+    void loadDocuments();
+  };
+
+  const handleCopyDoc = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!copyingDoc || !copyTargetFolderId) return;
+    const res = await copyDriveDocumentAction({
+      documentId: copyingDoc.id,
+      targetFolderId: copyTargetFolderId,
+      newName: copyNewName.trim() || undefined,
+    });
+    if (!res.ok) {
+      pushToast({ title: res.error, variant: 'danger' });
+      return;
+    }
+    setCopyingDoc(null);
+    pushToast({ title: 'Document copied cleanly', variant: 'success' });
+    void loadFolderTree(selectedClientId);
+    void loadDocuments();
+  };
 
   const childrenByParent = useMemo(() => {
     const map = new Map<string | null, DriveFolderDTO[]>();
@@ -698,51 +807,160 @@ export function DriveFoldersDocumentsClient() {
             </div>
 
             {/* Document Search & Filters */}
-            <div className="flex flex-wrap items-center gap-2.5 rounded-xl border border-slate-200 bg-white p-3.5">
-              <SearchInput
-                value={docSearch}
-                onChange={setDocSearch}
-                placeholder="Search document name..."
-                className="w-full sm:w-64"
-              />
-              <FilterDropdown
-                label="Type"
-                value={fileTypeFilter}
-                onChange={(v) =>
-                  setFileTypeFilter(v as 'all' | 'pdf' | 'word' | 'excel' | 'image')
-                }
-                options={[
-                  { label: 'All Types', value: 'all' },
-                  { label: 'PDF', value: 'pdf' },
-                  { label: 'Word (DOC/DOCX)', value: 'word' },
-                  { label: 'Excel (XLS/XLSX)', value: 'excel' },
-                  { label: 'Images', value: 'image' },
-                ]}
-              />
-              <FilterDropdown
-                label="Uploaded"
-                value={dateRangeFilter}
-                onChange={(v) => setDateRangeFilter(v as 'all' | '7d' | '30d' | '90d')}
-                options={[
-                  { label: 'All Time', value: 'all' },
-                  { label: 'Last 7 Days', value: '7d' },
-                  { label: 'Last 30 Days', value: '30d' },
-                  { label: 'Last 90 Days', value: '90d' },
-                ]}
-              />
+            <div className="space-y-2.5 rounded-xl border border-slate-200 bg-white p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <SearchInput
+                    value={docSearch}
+                    onChange={(v) => {
+                      setDocSearch(v);
+                      setDocPage(1);
+                    }}
+                    placeholder="Search document name..."
+                    className="w-full sm:w-56"
+                  />
+                  <FilterDropdown
+                    label="Type"
+                    value={fileTypeFilter}
+                    onChange={(v) => {
+                      setFileTypeFilter(v as 'all' | 'pdf' | 'word' | 'excel' | 'image');
+                      setDocPage(1);
+                    }}
+                    options={[
+                      { label: 'All Types', value: 'all' },
+                      { label: 'PDF', value: 'pdf' },
+                      { label: 'Word (DOC/DOCX)', value: 'word' },
+                      { label: 'Excel (XLS/XLSX)', value: 'excel' },
+                      { label: 'Images', value: 'image' },
+                    ]}
+                  />
+                  <FilterDropdown
+                    label="Uploader"
+                    value={uploaderFilter}
+                    onChange={(v) => {
+                      setUploaderFilter(v);
+                      setDocPage(1);
+                    }}
+                    options={[
+                      { label: 'All Uploaders', value: 'ALL' },
+                      ...uniqueUploaders.map((u) => ({ label: u.name, value: u.id })),
+                    ]}
+                  />
+                  <FilterDropdown
+                    label="Uploaded"
+                    value={dateRangeFilter}
+                    onChange={(v) => {
+                      setDateRangeFilter(v as 'all' | '7d' | '30d' | '90d');
+                      setDocPage(1);
+                    }}
+                    options={[
+                      { label: 'All Time', value: 'all' },
+                      { label: 'Last 7 Days', value: '7d' },
+                      { label: 'Last 30 Days', value: '30d' },
+                      { label: 'Last 90 Days', value: '90d' },
+                    ]}
+                  />
+                  <FilterDropdown
+                    label="Sort"
+                    value={sortBy}
+                    onChange={(v) => setSortBy(v as 'updatedAt' | 'name' | 'sizeBytes')}
+                    options={[
+                      { label: 'Newest Modified', value: 'updatedAt' },
+                      { label: 'Name (A-Z)', value: 'name' },
+                      { label: 'Size (Largest)', value: 'sizeBytes' },
+                    ]}
+                  />
+                </div>
+
+                <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setDocViewMode('list')}
+                    aria-label="List view"
+                    className={cn(
+                      'rounded-md p-1.5 cursor-pointer',
+                      docViewMode === 'list' ? 'bg-white text-[#635BDB] shadow-xs' : 'text-slate-500'
+                    )}
+                  >
+                    <List className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDocViewMode('grid')}
+                    aria-label="Grid view"
+                    className={cn(
+                      'rounded-md p-1.5 cursor-pointer',
+                      docViewMode === 'grid' ? 'bg-white text-[#635BDB] shadow-xs' : 'text-slate-500'
+                    )}
+                  >
+                    <LayoutGrid className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {selectedDocIds.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-indigo-50/70 px-3 py-2 text-xs">
+                  <span className="font-semibold text-[#5249C9]">
+                    {selectedDocIds.length} document(s) selected
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBulkMoveTargetId(folders.find((f) => !f.isArchived)?.id ?? '');
+                        setBulkMoveOpen(true);
+                      }}
+                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      Bulk Move
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleBulkDocOp('ARCHIVE')}
+                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      Archive
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleBulkDocOp('RESTORE')}
+                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      Restore
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBulkDescValue('');
+                        setBulkMetaOpen(true);
+                      }}
+                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 cursor-pointer"
+                    >
+                      Edit Metadata
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmBulkDeleteOpen(true)}
+                      className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                    >
+                      Delete Selected
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
 
-            {/* Document Table */}
+            {/* Document Listing (Grid or List + Pagination) */}
             <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
               {loadingDocs ? (
                 <div className="p-6 space-y-2.5">
                   <div className="h-10 animate-pulse rounded-lg bg-slate-100" />
                   <div className="h-10 animate-pulse rounded-lg bg-slate-100" />
                 </div>
-              ) : documents.length === 0 ? (
+              ) : pagedDocuments.length === 0 ? (
                 <div className="p-8">
                   <EmptyState
-                    title="No documents in this folder"
+                    title="No documents match filter"
                     description={
                       storageStatus?.configured
                         ? 'Upload PDF, Word, Excel, or image documents to store them privately inside this folder.'
@@ -750,12 +968,89 @@ export function DriveFoldersDocumentsClient() {
                     }
                   />
                 </div>
+              ) : docViewMode === 'grid' ? (
+                <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3">
+                  {pagedDocuments.map((doc) => {
+                    const checked = selectedDocIds.includes(doc.id);
+                    return (
+                      <div
+                        key={doc.id}
+                        className={cn(
+                          'flex flex-col justify-between rounded-xl border border-slate-200 p-3.5 text-xs transition-colors',
+                          checked && 'border-[#635BDB] bg-indigo-50/20',
+                          doc.isArchived && 'opacity-65'
+                        )}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setSelectedDocIds((prev) =>
+                                  prev.includes(doc.id)
+                                    ? prev.filter((id) => id !== doc.id)
+                                    : [...prev, doc.id]
+                                )
+                              }
+                              className="h-3.5 w-3.5 rounded border-slate-300 text-[#635BDB] cursor-pointer"
+                            />
+                            <DocIcon mimeType={doc.mimeType} />
+                            <span className="truncate font-semibold text-slate-900">{doc.name}</span>
+                          </div>
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                            v{doc.currentVersion ?? 1}
+                          </span>
+                        </div>
+                        <div className="mt-2 text-[11px] text-slate-500">
+                          {getDocumentCategoryLabel(doc.mimeType)} · {formatFileSize(doc.sizeBytes)} ·{' '}
+                          {doc.uploaderName ?? 'System'}
+                        </div>
+                        <div className="mt-3 flex items-center justify-end gap-1 border-t border-slate-100 pt-2">
+                          <button
+                            type="button"
+                            onClick={() => setPreviewDoc(doc)}
+                            title="Preview"
+                            className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 px-2 text-[11px] text-slate-700 hover:bg-slate-50 cursor-pointer"
+                          >
+                            <Eye className="h-3 w-3" />
+                            Preview
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setVersionDoc(doc)}
+                            title="Versions"
+                            className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 px-2 text-[11px] text-slate-700 hover:bg-slate-50 cursor-pointer"
+                          >
+                            <History className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               ) : (
                 <div className="table-scroll-region">
                   <table className="w-full text-left text-xs">
                     <thead>
                       <tr className="border-b border-slate-100 bg-slate-50/70 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                        <th className="px-4 py-3">Document</th>
+                        <th className="w-9 px-3 py-3">
+                          <input
+                            type="checkbox"
+                            aria-label="Select all documents on page"
+                            checked={
+                              pagedDocuments.length > 0 &&
+                              pagedDocuments.every((d) => selectedDocIds.includes(d.id))
+                            }
+                            onChange={(e) =>
+                              setSelectedDocIds(
+                                e.target.checked ? pagedDocuments.map((d) => d.id) : []
+                              )
+                            }
+                            className="h-3.5 w-3.5 rounded border-slate-300 text-[#635BDB] cursor-pointer"
+                          />
+                        </th>
+                        <th className="px-3 py-3">Document</th>
                         <th className="px-3 py-3">Type / Size</th>
                         <th className="px-3 py-3">Uploader</th>
                         <th className="px-3 py-3">Uploaded</th>
@@ -763,7 +1058,7 @@ export function DriveFoldersDocumentsClient() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
-                      {documents.map((doc) => (
+                      {pagedDocuments.map((doc) => (
                         <tr
                           key={doc.id}
                           className={cn(
@@ -771,15 +1066,36 @@ export function DriveFoldersDocumentsClient() {
                             doc.isArchived && 'opacity-60'
                           )}
                         >
-                          <td className="px-4 py-3">
+                          <td className="px-3 py-3">
+                            <input
+                              type="checkbox"
+                              aria-label={`Select ${doc.name}`}
+                              checked={selectedDocIds.includes(doc.id)}
+                              onChange={() =>
+                                setSelectedDocIds((prev) =>
+                                  prev.includes(doc.id)
+                                    ? prev.filter((id) => id !== doc.id)
+                                    : [...prev, doc.id]
+                                )
+                              }
+                              className="h-3.5 w-3.5 rounded border-slate-300 text-[#635BDB] cursor-pointer"
+                            />
+                          </td>
+                          <td className="px-3 py-3">
                             <div className="flex items-center gap-2.5">
                               <DocIcon mimeType={doc.mimeType} />
                               <div className="min-w-0">
-                                <div className="truncate font-semibold text-slate-900 max-w-xs">
-                                  {doc.name}
+                                <div className="flex items-center gap-1.5">
+                                  <span className="truncate font-semibold text-slate-900 max-w-xs">
+                                    {doc.name}
+                                  </span>
+                                  <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600">
+                                    v{doc.currentVersion ?? 1}
+                                  </span>
                                 </div>
                                 <div className="text-[11px] text-slate-400">
                                   Owner: {doc.ownerName ?? '—'}
+                                  {doc.syncStatus ? ` · ${doc.syncStatus}` : ''}
                                 </div>
                               </div>
                             </div>
@@ -804,22 +1120,30 @@ export function DriveFoldersDocumentsClient() {
                                 type="button"
                                 onClick={() => setPreviewDoc(doc)}
                                 title="Preview document"
-                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100"
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 cursor-pointer"
                               >
                                 <Eye className="h-3.5 w-3.5" />
                               </button>
                               <a
                                 href={`${doc.accessUrl}?mode=download`}
                                 title="Download document"
-                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100"
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 cursor-pointer"
                               >
                                 <Download className="h-3.5 w-3.5" />
                               </a>
                               <button
                                 type="button"
+                                onClick={() => setVersionDoc(doc)}
+                                title="Version History"
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 cursor-pointer"
+                              >
+                                <History className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => setMetadataDoc(doc)}
                                 title="Metadata"
-                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100"
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 cursor-pointer"
                               >
                                 <Info className="h-3.5 w-3.5" />
                               </button>
@@ -830,9 +1154,21 @@ export function DriveFoldersDocumentsClient() {
                                   setRenameDocValue(doc.name);
                                 }}
                                 title="Rename"
-                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100"
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 cursor-pointer"
                               >
                                 <Edit3 className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCopyingDoc(doc);
+                                  setCopyTargetFolderId(doc.folderId);
+                                  setCopyNewName(`Copy of ${doc.name}`);
+                                }}
+                                title="Copy document"
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 cursor-pointer"
+                              >
+                                <Copy className="h-3.5 w-3.5" />
                               </button>
                               <button
                                 type="button"
@@ -844,7 +1180,7 @@ export function DriveFoldersDocumentsClient() {
                                   );
                                 }}
                                 title="Move document"
-                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100"
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 cursor-pointer"
                               >
                                 <FolderInput className="h-3.5 w-3.5" />
                               </button>
@@ -869,7 +1205,7 @@ export function DriveFoldersDocumentsClient() {
                                   void loadDocuments();
                                 }}
                                 title={doc.isArchived ? 'Restore document' : 'Archive document'}
-                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100"
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 cursor-pointer"
                               >
                                 {doc.isArchived ? (
                                   <ArchiveRestore className="h-3.5 w-3.5 text-emerald-600" />
@@ -881,7 +1217,7 @@ export function DriveFoldersDocumentsClient() {
                                 type="button"
                                 onClick={() => setDeletingDoc(doc)}
                                 title="Delete document"
-                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-rose-500 hover:bg-rose-50"
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 text-rose-500 hover:bg-rose-50 cursor-pointer"
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
                               </button>
@@ -891,6 +1227,32 @@ export function DriveFoldersDocumentsClient() {
                       ))}
                     </tbody>
                   </table>
+                </div>
+              )}
+
+              {sortedFilteredDocuments.length > docPageSize && (
+                <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50/70 px-4 py-2 text-xs text-slate-600">
+                  <span>
+                    Page {Math.min(docPage, docTotalPages)} of {docTotalPages} ({sortedFilteredDocuments.length} docs)
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={docPage <= 1}
+                      onClick={() => setDocPage((p) => Math.max(1, p - 1))}
+                      className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 disabled:opacity-45 cursor-pointer"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" /> Prev
+                    </button>
+                    <button
+                      type="button"
+                      disabled={docPage >= docTotalPages}
+                      onClick={() => setDocPage((p) => Math.min(docTotalPages, p + 1))}
+                      className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 disabled:opacity-45 cursor-pointer"
+                    >
+                      Next <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
@@ -1107,123 +1469,167 @@ export function DriveFoldersDocumentsClient() {
         </form>
       </Modal>
 
-      {/* Preview Modal */}
+      {/* Enhanced Document Preview Modal (PDF, Images, DOCX, XLSX + Fallback) */}
+      <DocumentPreviewModal document={previewDoc} onClose={() => setPreviewDoc(null)} />
+
+      {/* Document Version History Drawer */}
+      <DocumentVersionsDrawer
+        document={versionDoc}
+        onClose={() => setVersionDoc(null)}
+        onUpdated={async () => {
+          void loadFolderTree(selectedClientId);
+          void loadDocuments();
+        }}
+      />
+
+      {/* Copy Document Modal */}
       <Modal
-        open={Boolean(previewDoc)}
-        onClose={() => setPreviewDoc(null)}
-        title={previewDoc?.name ?? 'Document Preview'}
-        subtitle={
-          previewDoc
-            ? `${getDocumentCategoryLabel(previewDoc.mimeType)} · ${formatFileSize(previewDoc.sizeBytes)}`
-            : undefined
-        }
-        maxWidth="780px"
+        open={Boolean(copyingDoc)}
+        onClose={() => setCopyingDoc(null)}
+        title={copyingDoc ? `Copy "${copyingDoc.name}"` : 'Copy Document'}
+        maxWidth="440px"
         footer={
-          previewDoc && (
-            <div className="flex w-full items-center justify-between">
-              <span className="text-[11px] text-slate-500">
-                Streamed via permission-checked server endpoint
-              </span>
-              <a
-                href={`${previewDoc.accessUrl}?mode=download`}
-                className="inline-flex h-9 items-center gap-1.5 rounded-[10px] bg-[#635BDB] px-4 text-xs font-medium text-white hover:bg-[#5249C9]"
-              >
-                <Download className="h-3.5 w-3.5" />
-                Download
-              </a>
-            </div>
-          )
+          <>
+            <button
+              type="button"
+              onClick={() => setCopyingDoc(null)}
+              className="h-9 rounded-[10px] border border-slate-200 bg-white px-4 text-xs font-medium text-slate-700 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="copy-doc-form"
+              className="h-9 rounded-[10px] bg-[#635BDB] px-4 text-xs font-medium text-white cursor-pointer"
+            >
+              Copy Document
+            </button>
+          </>
         }
       >
-        {previewDoc && (
-          previewDoc.storageProvider !== 'LOCAL_PRIVATE' ? (
-            <EmptyState
-              title="Binary preview unavailable"
-              description="This record does not have a local private vault file attached."
+        <form id="copy-doc-form" onSubmit={(e) => void handleCopyDoc(e)} className="space-y-3 text-xs">
+          <div>
+            <label className="mb-1 block font-medium text-slate-700">New Name</label>
+            <input
+              type="text"
+              required
+              value={copyNewName}
+              onChange={(e) => setCopyNewName(e.target.value)}
+              className="h-9 w-full rounded-[10px] border border-slate-200 px-3 text-xs"
             />
-          ) : previewDoc.mimeType.startsWith('image/') ? (
-            <div className="flex justify-center rounded-xl border border-slate-200 bg-slate-50 p-3">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={`${previewDoc.accessUrl}?mode=preview`}
-                alt={previewDoc.name}
-                className="max-h-[65vh] rounded-lg object-contain"
-              />
-            </div>
-          ) : previewDoc.mimeType === 'application/pdf' ? (
-            <iframe
-              src={`${previewDoc.accessUrl}?mode=preview`}
-              title={previewDoc.name}
-              className="h-[68vh] w-full rounded-xl border border-slate-200"
-            />
-          ) : (
-            <EmptyState
-              title={`Inline preview is not supported for ${getDocumentCategoryLabel(previewDoc.mimeType)} files`}
-              description="Use the Download button below to inspect this file securely on your workstation."
-            />
-          )
-        )}
+          </div>
+          <div>
+            <label className="mb-1 block font-medium text-slate-700">Destination Folder</label>
+            <select
+              value={copyTargetFolderId}
+              onChange={(e) => setCopyTargetFolderId(e.target.value)}
+              className="h-9 w-full rounded-[10px] border border-slate-200 bg-white px-3 text-xs"
+            >
+              {folders
+                .filter((f) => !f.isArchived)
+                .map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.path}
+                  </option>
+                ))}
+            </select>
+          </div>
+        </form>
       </Modal>
 
-      {/* Metadata Drawer */}
+      {/* Bulk Move Modal */}
       <Modal
-        open={Boolean(metadataDoc)}
-        onClose={() => setMetadataDoc(null)}
-        title={metadataDoc?.name ?? 'Document Metadata'}
-        variant="drawer"
+        open={bulkMoveOpen}
+        onClose={() => setBulkMoveOpen(false)}
+        title={`Bulk Move (${selectedDocIds.length} documents)`}
         maxWidth="420px"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setBulkMoveOpen(false)}
+              className="h-9 rounded-[10px] border border-slate-200 bg-white px-4 text-xs font-medium text-slate-700 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleBulkDocOp('MOVE', { targetFolderId: bulkMoveTargetId })}
+              className="h-9 rounded-[10px] bg-[#635BDB] px-4 text-xs font-medium text-white cursor-pointer"
+            >
+              Move Selected
+            </button>
+          </>
+        }
       >
-        {metadataDoc && (
-          <div className="space-y-3 text-xs">
-            <div className="space-y-2 rounded-xl border border-slate-200 p-3.5">
-              <div className="flex justify-between">
-                <span className="text-slate-500">Client</span>
-                <span className="font-medium text-slate-900">{metadataDoc.clientName}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Folder Path</span>
-                <span className="font-mono text-[11px] text-slate-800">{metadataDoc.folderPath}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Format</span>
-                <span className="font-medium text-slate-900">{metadataDoc.mimeType}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Size</span>
-                <span className="font-medium text-slate-900">
-                  {formatFileSize(metadataDoc.sizeBytes)}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Owner</span>
-                <span className="font-medium text-slate-900">
-                  {metadataDoc.ownerName ?? '—'}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Uploaded By</span>
-                <span className="font-medium text-slate-900">
-                  {metadataDoc.uploaderName ?? '—'}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Storage Backend</span>
-                <span className="font-mono text-[11px] text-slate-800">
-                  {metadataDoc.storageProvider}
-                </span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Created</span>
-                <span className="text-slate-700">{formatTimestamp(metadataDoc.createdAt)}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-500">Updated</span>
-                <span className="text-slate-700">{formatTimestamp(metadataDoc.updatedAt)}</span>
-              </div>
-            </div>
-          </div>
-        )}
+        <select
+          value={bulkMoveTargetId}
+          onChange={(e) => setBulkMoveTargetId(e.target.value)}
+          className="h-9 w-full rounded-[10px] border border-slate-200 bg-white px-3 text-xs"
+        >
+          {folders
+            .filter((f) => !f.isArchived)
+            .map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.path}
+              </option>
+            ))}
+        </select>
       </Modal>
+
+      {/* Bulk Metadata Update Modal */}
+      <Modal
+        open={bulkMetaOpen}
+        onClose={() => setBulkMetaOpen(false)}
+        title={`Bulk Metadata Update (${selectedDocIds.length} documents)`}
+        maxWidth="420px"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setBulkMetaOpen(false)}
+              className="h-9 rounded-[10px] border border-slate-200 bg-white px-4 text-xs font-medium text-slate-700 cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                void handleBulkDocOp('UPDATE_METADATA', { description: bulkDescValue })
+              }
+              className="h-9 rounded-[10px] bg-[#635BDB] px-4 text-xs font-medium text-white cursor-pointer"
+            >
+              Apply Description
+            </button>
+          </>
+        }
+      >
+        <textarea
+          rows={3}
+          value={bulkDescValue}
+          onChange={(e) => setBulkDescValue(e.target.value)}
+          placeholder="Enter classification note or metadata description..."
+          className="w-full rounded-[10px] border border-slate-200 p-2.5 text-xs"
+        />
+      </Modal>
+
+      <ConfirmDialog
+        open={confirmBulkDeleteOpen}
+        onClose={() => setConfirmBulkDeleteOpen(false)}
+        onConfirm={() => void handleBulkDocOp('DELETE')}
+        title={`Delete ${selectedDocIds.length} selected document(s)?`}
+        description="Checks DELETE authorization per document and permanently removes permitted files."
+        confirmLabel="Delete Permitted"
+        variant="danger"
+      />
+
+      {/* Metadata Drawer */}
+      {metadataDoc && (
+        <DocumentMetadataDrawer
+          document={metadataDoc}
+          onClose={() => setMetadataDoc(null)}
+        />
+      )}
 
       <ConfirmDialog
         open={Boolean(deletingFolder)}

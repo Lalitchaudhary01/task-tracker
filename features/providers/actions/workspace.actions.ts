@@ -2,6 +2,14 @@
 
 import { prisma } from '@/lib/prisma';
 import {
+  auditLogFilterSchema,
+  notificationIdSchema,
+  updateMyProfileSchema,
+  updateWorkspaceSettingsSchema,
+} from '../schemas/workspace.schemas';
+import {
+  buildProjectScopeWhere,
+  buildTaskScopeWhere,
   canAccessProject,
   canAccessTask,
   getActionErrorMessage,
@@ -43,42 +51,53 @@ export async function updateWorkspaceSettingsAction(
   try {
     const user = await requirePermission('settings.manage');
 
+    const parsed = updateWorkspaceSettingsSchema.safeParse(updates);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error: parsed.error.issues[0]?.message ?? 'Invalid workspace settings.',
+      };
+    }
+
+    const safeUpdates = parsed.data;
     const row = await prisma.workspaceSettings.upsert({
       where: { id: 'default' },
       update: {
-        ...(updates.workspaceName !== undefined && {
-          workspaceName: updates.workspaceName.trim(),
+        ...(safeUpdates.workspaceName !== undefined && {
+          workspaceName: safeUpdates.workspaceName,
         }),
-        ...(updates.workspaceSlug !== undefined && {
-          workspaceSlug: updates.workspaceSlug.trim(),
+        ...(safeUpdates.workspaceSlug !== undefined && {
+          workspaceSlug: safeUpdates.workspaceSlug,
         }),
-        ...(updates.workspacePlan !== undefined && {
-          workspacePlan: updates.workspacePlan.trim(),
+        ...(safeUpdates.workspacePlan !== undefined && {
+          workspacePlan: safeUpdates.workspacePlan,
         }),
-        ...(updates.timezone !== undefined && { timezone: updates.timezone }),
-        ...(updates.dateFormat !== undefined && { dateFormat: updates.dateFormat }),
-        ...(updates.workingDays !== undefined && {
-          workingDays: updates.workingDays,
+        ...(safeUpdates.timezone !== undefined && { timezone: safeUpdates.timezone }),
+        ...(safeUpdates.dateFormat !== undefined && {
+          dateFormat: safeUpdates.dateFormat,
         }),
-        ...(updates.defaultTaskView !== undefined && {
-          defaultTaskView: updates.defaultTaskView,
+        ...(safeUpdates.workingDays !== undefined && {
+          workingDays: safeUpdates.workingDays,
         }),
-        ...(updates.density !== undefined && { density: updates.density }),
-        ...(updates.emailNotifications !== undefined && {
-          emailNotifications: updates.emailNotifications,
+        ...(safeUpdates.defaultTaskView !== undefined && {
+          defaultTaskView: safeUpdates.defaultTaskView,
         }),
-        ...(updates.deadlineReminders !== undefined && {
-          deadlineReminders: updates.deadlineReminders,
+        ...(safeUpdates.density !== undefined && { density: safeUpdates.density }),
+        ...(safeUpdates.emailNotifications !== undefined && {
+          emailNotifications: safeUpdates.emailNotifications,
         }),
-        ...(updates.commentMentions !== undefined && {
-          commentMentions: updates.commentMentions,
+        ...(safeUpdates.deadlineReminders !== undefined && {
+          deadlineReminders: safeUpdates.deadlineReminders,
+        }),
+        ...(safeUpdates.commentMentions !== undefined && {
+          commentMentions: safeUpdates.commentMentions,
         }),
       },
       create: {
         id: 'default',
-        workspaceName: updates.workspaceName?.trim() || 'ArthoVista Workspace',
-        workspaceSlug: updates.workspaceSlug?.trim() || 'arthovista-hq',
-        workspacePlan: updates.workspacePlan?.trim() || 'Enterprise',
+        workspaceName: safeUpdates.workspaceName || 'ArthoVista Workspace',
+        workspaceSlug: safeUpdates.workspaceSlug || 'arthovista-hq',
+        workspacePlan: safeUpdates.workspacePlan || 'Enterprise',
       },
     });
 
@@ -88,7 +107,7 @@ export async function updateWorkspaceSettingsAction(
       targetType: 'SETTINGS',
       targetId: row.id,
       targetLabel: row.workspaceName,
-      metadata: updates,
+      metadata: safeUpdates,
     });
 
     return {
@@ -120,8 +139,12 @@ export async function markNotificationReadAction(
 ): Promise<ActionResult> {
   try {
     const user = await requireAuth();
+    const parsedId = notificationIdSchema.safeParse(notificationId);
+    if (!parsedId.success) {
+      return { ok: false, error: parsedId.error.issues[0]?.message ?? 'Invalid notification ID.' };
+    }
     await prisma.notification.updateMany({
-      where: { id: notificationId, userId: user.id },
+      where: { id: parsedId.data, userId: user.id },
       data: { read: true },
     });
     return { ok: true, data: undefined };
@@ -159,29 +182,31 @@ export async function updateMyProfileAction(input: {
 }): Promise<ActionResult<TeamMember>> {
   try {
     const user = await requireAuth();
+    const parsedProfile = updateMyProfileSchema.safeParse(input);
+    if (!parsedProfile.success) {
+      return {
+        ok: false,
+        error: parsedProfile.error.issues[0]?.message ?? 'Invalid profile update.',
+      };
+    }
 
+    const safeInput = parsedProfile.data;
     let nextPasswordHash: string | undefined;
-    if (input.newPassword) {
-      if (!input.currentPassword) {
+    if (safeInput.newPassword) {
+      if (!safeInput.currentPassword) {
         return {
           ok: false,
           error: 'Current password is required to set a new password.',
         };
       }
-      if (input.newPassword.length < 6) {
-        return {
-          ok: false,
-          error: 'New password must be at least 6 characters.',
-        };
-      }
       const existing = await prisma.user.findUnique({ where: { id: user.id } });
-      if (!existing || !verifyPassword(input.currentPassword, existing.passwordHash)) {
+      if (!existing || !verifyPassword(safeInput.currentPassword, existing.passwordHash)) {
         return { ok: false, error: 'Current password is incorrect.' };
       }
-      nextPasswordHash = hashPassword(input.newPassword);
+      nextPasswordHash = hashPassword(safeInput.newPassword);
     }
 
-    const nextName = input.name?.trim();
+    const nextName = safeInput.name;
     const updated = await prisma.user.update({
       where: { id: user.id },
       data: {
@@ -189,9 +214,9 @@ export async function updateMyProfileAction(input: {
           name: nextName,
           initials: computeInitials(nextName),
         }),
-        ...(input.availability !== undefined && { availability: input.availability }),
-        ...(input.location !== undefined && { location: input.location.trim() }),
-        ...(input.bio !== undefined && { bio: input.bio.trim() }),
+        ...(safeInput.availability !== undefined && { availability: safeInput.availability }),
+        ...(safeInput.location !== undefined && { location: safeInput.location }),
+        ...(safeInput.bio !== undefined && { bio: safeInput.bio }),
         ...(nextPasswordHash && { passwordHash: nextPasswordHash }),
       },
       include: {
@@ -235,8 +260,9 @@ export async function getAuditLogsAction(filters?: {
   try {
     await requireAdmin();
 
-    const search = filters?.search?.trim();
-    const targetType = filters?.targetType;
+    const parsedFilter = auditLogFilterSchema.safeParse(filters ?? {});
+    const search = parsedFilter.success ? parsedFilter.data.search : undefined;
+    const targetType = parsedFilter.success ? parsedFilter.data.targetType : undefined;
 
     const logs = await prisma.auditLog.findMany({
       where: {
@@ -333,14 +359,36 @@ export async function getAnalyticsAction(): Promise<
 
     const [allProjects, allTasks, allUsers] = await Promise.all([
       prisma.project.findMany({
-        include: {
-          department: true,
+        where: buildProjectScopeWhere(user),
+        select: {
+          id: true,
+          code: true,
+          name: true,
+          ownerId: true,
+          departmentId: true,
+          status: true,
+          deadline: true,
+          department: { select: { name: true } },
           members: { select: { userId: true } },
         },
       }),
-      prisma.task.findMany(),
+      prisma.task.findMany({
+        where: buildTaskScopeWhere(user),
+        select: {
+          id: true,
+          projectId: true,
+          assigneeId: true,
+          assignedById: true,
+          status: true,
+          priority: true,
+          dueDate: true,
+        },
+      }),
       prisma.user.findMany({
-        include: {
+        select: {
+          id: true,
+          name: true,
+          status: true,
           role: { select: { name: true } },
           department: { select: { name: true } },
         },

@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { triggerBrowserCsvDownload } from '@/lib/utils';
 import {
   exportTeamAccessAction,
   getDriveOverviewAction,
@@ -33,18 +34,6 @@ const DEFAULT_TEAM_FILTERS: TeamAccessFilterState = {
   clientId: 'ALL',
   permissionType: 'ALL',
 };
-
-function triggerCsvDownload(filename: string, csvContent: string) {
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
-}
 
 export function useTeamAccess() {
   const [filters, setFilters] = useState<TeamAccessFilterState>(DEFAULT_TEAM_FILTERS);
@@ -151,7 +140,7 @@ export function useTeamAccess() {
       setError(res.error);
       return;
     }
-    triggerCsvDownload(res.data.filename, res.data.csvContent);
+    triggerBrowserCsvDownload(res.data.csvContent, res.data.filename);
     setNotice(`Exported ${res.data.rowCount} team access records to CSV.`);
   }, [filters]);
 

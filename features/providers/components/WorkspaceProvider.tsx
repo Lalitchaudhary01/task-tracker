@@ -165,6 +165,7 @@ export interface DerivedPermissions {
   canDeleteProject: boolean;
   canManageProjectMembers: boolean;
   canCreateTask: boolean;
+  canCreateSelfTask: boolean;
   canEditTask: boolean;
   canDeleteTask: boolean;
   canAssignTask: boolean;
@@ -595,6 +596,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       canDeleteProject: hasPermission('projects.delete'),
       canManageProjectMembers: hasPermission('projects.manage_members'),
       canCreateTask: hasPermission('tasks.create'),
+      canCreateSelfTask: Boolean(
+        !isViewer &&
+          (hasPermission('tasks.create') ||
+            (currentMember?.systemRole === 'EMPLOYEE' &&
+              hasPermission('tasks.view')))
+      ),
       canEditTask: hasPermission('tasks.edit'),
       canDeleteTask: hasPermission('tasks.delete'),
       canAssignTask: hasPermission('tasks.assign'),
@@ -710,11 +717,14 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         }
         setTasks((prev) => prev.map((t) => (t.id === tempId ? res.data : t)));
         setSelectedTaskId((cur) => (cur === tempId ? res.data.id : cur));
+        if (!proj && res.data.projectId) {
+          void refreshWorkspace();
+        }
       });
 
       return optimisticTask;
     },
-    [pushToast]
+    [pushToast, refreshWorkspace]
   );
 
   const updateTask = useCallback(

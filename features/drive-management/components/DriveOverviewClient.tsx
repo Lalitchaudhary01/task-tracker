@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import {
   AlertTriangle,
@@ -22,7 +23,13 @@ import { useWorkspace } from '@/features/providers';
 import { getDriveOverviewAction } from '../actions/overview.actions';
 import { DRIVE_MANAGEMENT_ROUTES } from '../constants';
 import type { DriveOverviewDataDTO } from '../types';
+import { PanelLoadingFallback } from '@/components/common/LazyFallback';
 import { DriveSectionHeader } from './DriveSectionHeader';
+
+const DriveReportsPanel = dynamic(
+  () => import('./DriveReportsPanel').then((m) => m.DriveReportsPanel),
+  { ssr: false, loading: () => <PanelLoadingFallback /> }
+);
 
 const SEVERITY_BADGE: Record<string, string> = {
   CRITICAL: 'border-rose-200 bg-rose-50 text-rose-700',
@@ -36,6 +43,7 @@ export function DriveOverviewClient() {
   const [data, setData] = useState<DriveOverviewDataDTO | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [viewTab, setViewTab] = useState<'overview' | 'reports'>('overview');
 
   const loadOverview = useCallback(
     async (isManual = false) => {
@@ -124,7 +132,40 @@ export function DriveOverviewClient() {
         integration={data?.integration}
         onRefresh={() => void loadOverview(true)}
         refreshing={refreshing}
+        actions={
+          <div className="inline-flex rounded-[10px] border border-slate-200 bg-slate-50 p-0.5 print:hidden">
+            <button
+              type="button"
+              onClick={() => setViewTab('overview')}
+              className={cn(
+                'rounded-[8px] px-3 py-1.5 text-xs font-semibold cursor-pointer',
+                viewTab === 'overview'
+                  ? 'bg-white text-slate-900 shadow-xs ring-1 ring-slate-200/80'
+                  : 'text-slate-600 hover:text-slate-900'
+              )}
+            >
+              Overview
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewTab('reports')}
+              className={cn(
+                'rounded-[8px] px-3 py-1.5 text-xs font-semibold cursor-pointer',
+                viewTab === 'reports'
+                  ? 'bg-white text-slate-900 shadow-xs ring-1 ring-slate-200/80'
+                  : 'text-slate-600 hover:text-slate-900'
+              )}
+            >
+              Analytics & Reports
+            </button>
+          </div>
+        }
       />
+
+      {viewTab === 'reports' ? (
+        <DriveReportsPanel />
+      ) : (
+        <>
 
       {/* Integration & Policy Boundary Banner */}
       {data && (
@@ -465,15 +506,8 @@ export function DriveOverviewClient() {
                 <span className="text-xs font-semibold text-slate-900 truncate">
                   {route.label}
                 </span>
-                <span
-                  className={cn(
-                    'shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold',
-                    route.implementedInPhase1
-                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                      : 'bg-slate-100 text-slate-600 border border-slate-200'
-                  )}
-                >
-                  {route.implementedInPhase1 ? 'Active' : `Phase ${route.phase}`}
+                <span className="shrink-0 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                  Active
                 </span>
               </div>
               <p className="mt-1.5 text-[11px] text-slate-500 line-clamp-2">{route.summary}</p>
@@ -481,6 +515,8 @@ export function DriveOverviewClient() {
           ))}
         </div>
       </section>
+        </>
+      )}
     </div>
   );
 }

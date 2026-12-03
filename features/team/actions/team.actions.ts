@@ -1,6 +1,12 @@
 'use server';
 
+import { randomBytes } from 'node:crypto';
 import { prisma } from '@/lib/prisma';
+import {
+  createTeamMemberSchema,
+  teamUserIdSchema,
+  updateTeamMemberSchema,
+} from '../schemas/team.schemas';
 import { hashPassword } from '@/lib/password';
 import {
   getActionErrorMessage,
@@ -65,13 +71,17 @@ export async function createTeamMemberAction(
   try {
     const actor = await requirePermission('users.create');
 
-    const name = input.name.trim();
-    const email = input.email.trim().toLowerCase();
-    const roleTitle = input.roleTitle.trim();
-
-    if (!name || !email || !roleTitle) {
-      return { ok: false, error: 'Name, email, and role title are required.' };
+    const parsed = createTeamMemberSchema.safeParse(input);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error: parsed.error.issues[0]?.message ?? 'Name, email, and role title are required.',
+      };
     }
+
+    const name = parsed.data.name;
+    const email = parsed.data.email.toLowerCase();
+    const roleTitle = parsed.data.roleTitle;
 
     const existingEmail = await prisma.user.findUnique({
       where: { email },
@@ -122,9 +132,9 @@ export async function createTeamMemberAction(
     );
 
     const initialPassword =
-      input.password && input.password.length >= 6
-        ? input.password
-        : 'Welcome@123';
+      parsed.data.password && parsed.data.password.length >= 6
+        ? parsed.data.password
+        : randomBytes(12).toString('base64url');
 
     const created = await prisma.user.create({
       data: {
@@ -195,6 +205,18 @@ export async function updateTeamMemberAction(
 ): Promise<ActionResult<TeamMember>> {
   try {
     const actor = await requirePermission('users.edit');
+
+    const parsedId = teamUserIdSchema.safeParse(userId);
+    const parsedUpdates = updateTeamMemberSchema.safeParse(updates);
+    if (!parsedId.success || !parsedUpdates.success) {
+      return {
+        ok: false,
+        error:
+          parsedId.error?.issues[0]?.message ??
+          parsedUpdates.error?.issues[0]?.message ??
+          'Invalid team member update.',
+      };
+    }
 
     const existing = await prisma.user.findUnique({
       where: { id: userId },
@@ -364,6 +386,10 @@ export async function getUserByIdAction(
 ): Promise<ActionResult<TeamMember>> {
   try {
     const actor = await requirePermission('users.view');
+    const parsedId = teamUserIdSchema.safeParse(userId);
+    if (!parsedId.success) {
+      return { ok: false, error: parsedId.error.issues[0]?.message ?? 'Invalid user ID.' };
+    }
     const target = await prisma.user.findUnique({
       where: { id: userId },
       include: USER_INCLUDE,
@@ -385,6 +411,11 @@ export async function deleteTeamMemberAction(
 ): Promise<ActionResult> {
   try {
     const actor = await requireAdmin();
+
+    const parsedId = teamUserIdSchema.safeParse(userId);
+    if (!parsedId.success) {
+      return { ok: false, error: parsedId.error.issues[0]?.message ?? 'Invalid user ID.' };
+    }
 
     if (userId === actor.id) {
       return { ok: false, error: 'You cannot delete your own Admin account.' };

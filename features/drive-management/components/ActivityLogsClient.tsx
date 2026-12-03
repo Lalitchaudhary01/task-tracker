@@ -5,8 +5,6 @@ import {
   Activity,
   CheckCircle2,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   ChevronUp,
   Download,
   Eye,
@@ -18,8 +16,9 @@ import {
 import { EmptyState } from '@/components/common/EmptyState';
 import { FilterDropdown } from '@/components/common/FilterDropdown';
 import { Modal } from '@/components/common/Modal';
+import { PaginationBar } from '@/components/common/PaginationBar';
 import { SearchInput } from '@/components/common/SearchInput';
-import { cn, formatTimestamp } from '@/lib/utils';
+import { cn, formatTimestamp, triggerBrowserCsvDownload } from '@/lib/utils';
 import {
   exportActivityLogsAction,
   getDriveOverviewAction,
@@ -32,18 +31,6 @@ import type {
   DriveIntegrationStatusDTO,
 } from '../types';
 import { DriveSectionHeader } from './DriveSectionHeader';
-
-function downloadCsvFile(filename: string, csvContent: string) {
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
-}
 
 const CATEGORY_STYLE: Record<Exclude<DriveActivityCategory, 'ALL'>, string> = {
   FILE_OPERATIONS: 'border-sky-200 bg-sky-50 text-sky-700',
@@ -180,13 +167,12 @@ export function ActivityLogsClient() {
       setError(res.error);
       return;
     }
-    downloadCsvFile(res.data.filename, res.data.csvContent);
+    triggerBrowserCsvDownload(res.data.csvContent, res.data.filename);
     setNotice(`Exported ${res.data.rowCount} filtered audit events to CSV.`);
   };
 
   const stats = data?.stats;
   const total = data?.total ?? 0;
-  const totalPages = Math.max(1, Math.ceil(total / pageSize));
 
   return (
     <div className="space-y-5">
@@ -513,53 +499,18 @@ export function ActivityLogsClient() {
           </div>
 
           {/* Pagination */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50/70 px-4 py-2.5 text-xs text-slate-600">
-            <div className="flex items-center gap-2">
-              <span>
-                Showing{' '}
-                <span className="font-semibold text-slate-900">
-                  {Math.min((page - 1) * pageSize + 1, total)}–{Math.min(page * pageSize, total)}
-                </span>{' '}
-                of <span className="font-semibold text-slate-900">{total}</span> events
-              </span>
-              <select
-                aria-label="Events per page"
-                value={String(pageSize)}
-                onChange={(e) => {
-                  setPageSize(Number(e.target.value));
-                  setPage(1);
-                }}
-                className="h-7 rounded-lg border border-slate-200 bg-white px-2 text-xs cursor-pointer"
-              >
-                <option value="25">25 / page</option>
-                <option value="50">50 / page</option>
-                <option value="100">100 / page</option>
-              </select>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                disabled={page <= 1}
-                onClick={() => setPage((p) => p - 1)}
-                className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 font-medium hover:bg-slate-50 disabled:opacity-45 cursor-pointer"
-              >
-                <ChevronLeft className="h-3.5 w-3.5" />
-                Prev
-              </button>
-              <span className="px-2 font-medium">
-                Page {page} / {totalPages}
-              </span>
-              <button
-                type="button"
-                disabled={page >= totalPages}
-                onClick={() => setPage((p) => p + 1)}
-                className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 font-medium hover:bg-slate-50 disabled:opacity-45 cursor-pointer"
-              >
-                Next
-                <ChevronRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
+          <PaginationBar
+            page={page}
+            pageSize={pageSize}
+            total={total}
+            itemLabel="events"
+            pageSizeOptions={[25, 50, 100]}
+            onPageChange={setPage}
+            onPageSizeChange={(nextSize) => {
+              setPageSize(nextSize);
+              setPage(1);
+            }}
+          />
         </div>
       )}
 

@@ -1,5 +1,6 @@
 'use server';
 
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { prisma } from '@/lib/prisma';
 import { getActionErrorMessage, requireAdmin, requireAuth } from '@/lib/rbac';
@@ -7,20 +8,39 @@ import type { ActionResult } from '@/types';
 import { PREVIEWABLE_DOCUMENT_MIMES } from '../constants';
 import { recordDriveActivityLog } from '../lib/audit';
 import {
+  buildSafeOfficePreview,
+  type StructuredPreviewPayload,
+} from '../lib/document-preview';
+import { getValidWorkspaceGoogleToken } from '../lib/google-drive/auth';
+import { googleDriveFetchJson } from '../lib/google-drive/client';
+import {
+  deleteGoogleDriveFile,
+  downloadGoogleDriveFile,
+  uploadGoogleDriveFile,
+} from '../lib/google-drive/files';
+import {
   deletePrivateDriveObject,
   getDriveStorageStatus,
+  readPrivateDriveObject,
   validateUploadFileMetadata,
   writePrivateDriveObject,
 } from '../lib/storage';
 import {
   archiveDocumentSchema,
+  bulkDocumentActionSchema,
+  copyDocumentSchema,
   deleteDocumentSchema,
+  documentExplorerQuerySchema,
   listFolderDocumentsSchema,
   moveDocumentSchema,
   renameDocumentSchema,
 } from '../schemas';
 import { assertDriveFolderAccess } from '../services/authorization.service';
-import type { DriveDocumentDTO } from '../types';
+import type {
+  BulkDocumentOperationResultDTO,
+  DriveDocumentDTO,
+  DriveDocumentVersionDTO,
+} from '../types';
 
 const WORKSPACE_ID = 'default';
 
@@ -36,6 +56,10 @@ function mapDocumentRow(row: {
   sizeBytes: number;
   storageProvider: string;
   isArchived: boolean;
+  currentVersion: number;
+  description: string;
+  syncStatus: string;
+  googleFileId: string | null;
   ownerId: string | null;
   owner: { name: string } | null;
   uploaderId: string | null;
@@ -56,6 +80,10 @@ function mapDocumentRow(row: {
     storageProvider: row.storageProvider,
     isArchived: row.isArchived,
     previewable: PREVIEWABLE_DOCUMENT_MIMES.has(row.mimeType),
+    currentVersion: row.currentVersion,
+    description: row.description,
+    syncStatus: row.syncStatus,
+    googleFileId: row.googleFileId,
     ownerId: row.ownerId,
     ownerName: row.owner?.name ?? null,
     uploaderId: row.uploaderId,
@@ -141,6 +169,119 @@ export async function listFolderDocumentsAction(
   }
 }
 
+export async function searchWorkspaceDocumentsAction(rawInput?: unknown): Promise<
+  ActionResult<{
+    documents: DriveDocumentDTO[];
+    total: number;
+    page: number;
+    pageSize: number;
+    uploaders: Array<{ id: string; name: string }>;
+  }>
+> {
+  try {
+    await requireAdmin();
+    const parsed = documentExplorerQuerySchema.safeParse(rawInput ?? {});
+    if (!parsed.success) {
+      return { ok: false, error: 'Invalid document explorer filter parameters.' };
+    }
+
+    const {
+      clientId,
+      folderId,
+      search,
+      fileType,
+      uploaderId,
+      dateFrom,
+      dateTo,
+      includeArchived,
+      sortBy,
+      sortDir,
+      page,
+      pageSize,
+    } = parsed.data;
+
+    const where: Record<string, unknown> = {
+      workspaceId: WORKSPACE_ID,
+      ...(clientId !== 'ALL' ? { clientId } : {}),
+      ...(folderId !== 'ALL' ? { folderId } : {}),
+      ...(uploaderId !== 'ALL' ? { uploaderId } : {}),
+      ...(includeArchived ? {} : { isArchived: false }),
+    };
+
+    if (search) {
+      where.name = { contains: search, mode: 'insensitive' };
+    }
+    if (fileType === 'pdf') {
+      where.mimeType = 'application/pdf';
+    } else if (fileType === 'word') {
+      where.mimeType = {
+        in: [
+          'application/msword',
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        ],
+      };
+    } else if (fileType === 'excel') {
+      where.mimeType = {
+        in: [
+          'application/vnd.ms-excel',
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ],
+      };
+    } else if (fileType === 'image') {
+      where.mimeType = { startsWith: 'image/' };
+    }
+
+    const createdAtFilter: { gte?: Date; lte?: Date } = {};
+    if (dateFrom) {
+      const fromD = new Date(`${dateFrom}T00:00:00.000Z`);
+      if (!Number.isNaN(fromD.getTime())) createdAtFilter.gte = fromD;
+    }
+    if (dateTo) {
+      const toD = new Date(`${dateTo}T23:59:59.999Z`);
+      if (!Number.isNaN(toD.getTime())) createdAtFilter.lte = toD;
+    }
+    if (createdAtFilter.gte || createdAtFilter.lte) {
+      where.createdAt = createdAtFilter;
+    }
+
+    const [total, rows, users] = await Promise.all([
+      prisma.driveDocument.count({ where }),
+      prisma.driveDocument.findMany({
+        where,
+        include: {
+          client: { select: { name: true } },
+          folder: { select: { path: true } },
+          owner: { select: { name: true } },
+          uploader: { select: { name: true } },
+        },
+        orderBy: { [sortBy]: sortDir },
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+      }),
+      prisma.user.findMany({
+        select: { id: true, name: true },
+        orderBy: { name: 'asc' },
+      }),
+    ]);
+
+    return {
+      ok: true,
+      data: {
+        documents: rows.map(mapDocumentRow),
+        total,
+        page,
+        pageSize,
+        uploaders: users,
+      },
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: getActionErrorMessage(err, 'Failed to search workspace documents.'),
+    };
+  }
+}
+
 export async function uploadDriveDocumentAction(
   formData: FormData
 ): Promise<ActionResult<{ document: DriveDocumentDTO }>> {
@@ -162,7 +303,15 @@ export async function uploadDriveDocumentAction(
 
     const folder = await prisma.driveFolder.findUnique({
       where: { id: folderId },
-      select: { id: true, clientId: true, workspaceId: true, path: true, isArchived: true },
+      select: {
+        id: true,
+        clientId: true,
+        workspaceId: true,
+        path: true,
+        isArchived: true,
+        googleFolderId: true,
+        googleDriveId: true,
+      },
     });
     if (!folder || folder.workspaceId !== WORKSPACE_ID || folder.clientId !== clientId) {
       return { ok: false, error: 'Target folder does not belong to the selected client.' };
@@ -175,11 +324,189 @@ export async function uploadDriveDocumentAction(
     if (!storageStatus.configured) {
       return { ok: false, error: storageStatus.notice };
     }
-    if (storageStatus.provider !== 'LOCAL_PRIVATE') {
+
+    const validated = validateUploadFileMetadata({
+      fileName: fileEntry.name,
+      declaredMimeType: fileEntry.type,
+      sizeBytes: fileEntry.size,
+    });
+    if (!validated.ok) {
+      return { ok: false, error: validated.error };
+    }
+
+    const buffer = Buffer.from(await fileEntry.arrayBuffer());
+    const now = new Date();
+
+    if (storageStatus.provider === 'GOOGLE_DRIVE') {
+      if (!folder.googleFolderId) {
+        return {
+          ok: false,
+          error:
+            'Google Drive storage is selected, but this folder is not yet mapped to a Google Drive folder.',
+        };
+      }
+      const { accessToken } = await getValidWorkspaceGoogleToken(WORKSPACE_ID);
+      const uploadedRemote = await uploadGoogleDriveFile({
+        token: accessToken,
+        name: validated.cleanFileName,
+        mimeType: validated.canonicalMime,
+        bytes: buffer,
+        parentId: folder.googleFolderId,
+      });
+
+      const checksumSha256 = createHash('sha256').update(buffer).digest('hex');
+      const created = await prisma.driveDocument.create({
+        data: {
+          workspaceId: WORKSPACE_ID,
+          clientId,
+          folderId,
+          name: validated.cleanFileName,
+          mimeType: validated.canonicalMime,
+          sizeBytes: buffer.byteLength,
+          storageKey: '',
+          storageProvider: 'GOOGLE_DRIVE',
+          checksumSha256,
+          googleFileId: uploadedRemote.id,
+          googleDriveId: uploadedRemote.driveId ?? folder.googleDriveId,
+          googleParentFolderId: folder.googleFolderId,
+          remoteMd5Checksum: uploadedRemote.md5Checksum ?? '',
+          remoteModifiedAt: uploadedRemote.modifiedTime
+            ? new Date(uploadedRemote.modifiedTime)
+            : now,
+          localModifiedAt: now,
+          lastSyncedAt: now,
+          syncStatus: 'SYNCED',
+          ownerId: user.id,
+          uploaderId: user.id,
+          currentVersion: 1,
+        },
+        include: {
+          client: { select: { name: true } },
+          folder: { select: { path: true } },
+          owner: { select: { name: true } },
+          uploader: { select: { name: true } },
+        },
+      });
+
+      await recordDriveActivityLog({
+        workspaceId: WORKSPACE_ID,
+        actorId: user.id,
+        action: 'DOCUMENT_UPLOADED',
+        clientId,
+        folderId,
+        documentId: created.id,
+        targetLabel: `${folder.path}/${created.name}`,
+        metadata: {
+          sizeBytes: created.sizeBytes,
+          mimeType: created.mimeType,
+          storageProvider: 'GOOGLE_DRIVE',
+        },
+      });
+
+      return { ok: true, data: { document: mapDocumentRow(created) } };
+    }
+
+    // LOCAL_PRIVATE vault with immutable v1 snapshot
+    const stored = await writePrivateDriveObject({
+      workspaceId: WORKSPACE_ID,
+      clientId,
+      buffer: new Uint8Array(buffer),
+    });
+    writtenStorageKey = stored.storageKey;
+
+    const created = await prisma.$transaction(async (tx) => {
+      const doc = await tx.driveDocument.create({
+        data: {
+          workspaceId: WORKSPACE_ID,
+          clientId,
+          folderId,
+          name: validated.cleanFileName,
+          mimeType: validated.canonicalMime,
+          sizeBytes: buffer.byteLength,
+          storageKey: stored.storageKey,
+          storageProvider: stored.provider,
+          checksumSha256: stored.checksumSha256,
+          localModifiedAt: now,
+          ownerId: user.id,
+          uploaderId: user.id,
+          currentVersion: 1,
+        },
+        include: {
+          client: { select: { name: true } },
+          folder: { select: { path: true } },
+          owner: { select: { name: true } },
+          uploader: { select: { name: true } },
+        },
+      });
+
+      await tx.driveDocumentVersion.create({
+        data: {
+          workspaceId: WORKSPACE_ID,
+          documentId: doc.id,
+          versionNumber: 1,
+          storageKey: stored.storageKey,
+          sizeBytes: buffer.byteLength,
+          mimeType: validated.canonicalMime,
+          checksumSha256: stored.checksumSha256,
+          modifiedById: user.id,
+          modifiedByName: user.name,
+        },
+      });
+
+      return doc;
+    });
+
+    await recordDriveActivityLog({
+      workspaceId: WORKSPACE_ID,
+      actorId: user.id,
+      action: 'DOCUMENT_UPLOADED',
+      clientId,
+      folderId,
+      documentId: created.id,
+      targetLabel: `${folder.path}/${created.name}`,
+      metadata: {
+        sizeBytes: created.sizeBytes,
+        mimeType: created.mimeType,
+        storageProvider: created.storageProvider,
+        version: 1,
+      },
+    });
+
+    return { ok: true, data: { document: mapDocumentRow(created) } };
+  } catch (err) {
+    if (writtenStorageKey) {
+      await deletePrivateDriveObject(writtenStorageKey);
+    }
+    return {
+      ok: false,
+      error: getActionErrorMessage(err, 'Failed to upload document.'),
+    };
+  }
+}
+
+export async function uploadNewDocumentVersionAction(
+  formData: FormData
+): Promise<ActionResult<{ document: DriveDocumentDTO; versionNumber: number }>> {
+  let writtenStorageKey = '';
+  try {
+    const user = await requireAuth();
+    const documentId = String(formData.get('documentId') ?? '').trim();
+    const fileEntry = formData.get('file');
+    if (!documentId || !(fileEntry instanceof File)) {
+      return { ok: false, error: 'Document ID and replacement file are required.' };
+    }
+
+    const doc = await prisma.driveDocument.findUnique({ where: { id: documentId } });
+    if (!doc || doc.workspaceId !== WORKSPACE_ID) {
+      return { ok: false, error: 'Document not found.' };
+    }
+
+    await assertDriveFolderAccess(user, doc.folderId, 'EDIT', WORKSPACE_ID);
+
+    if (doc.storageProvider !== 'LOCAL_PRIVATE') {
       return {
         ok: false,
-        error:
-          'Google Drive remote upload adapter completes in Phase 5. Configure DRIVE_PRIVATE_STORAGE_DIR for local private vault uploads.',
+        error: 'New local versions are supported only for private-vault hosted documents.',
       };
     }
 
@@ -195,57 +522,277 @@ export async function uploadDriveDocumentAction(
     const buffer = new Uint8Array(await fileEntry.arrayBuffer());
     const stored = await writePrivateDriveObject({
       workspaceId: WORKSPACE_ID,
-      clientId,
+      clientId: doc.clientId,
       buffer,
     });
     writtenStorageKey = stored.storageKey;
 
-    const created = await prisma.driveDocument.create({
-      data: {
-        workspaceId: WORKSPACE_ID,
-        clientId,
-        folderId,
-        name: validated.cleanFileName,
-        mimeType: validated.canonicalMime,
-        sizeBytes: buffer.byteLength,
-        storageKey: stored.storageKey,
-        storageProvider: stored.provider,
-        checksumSha256: stored.checksumSha256,
-        ownerId: user.id,
-        uploaderId: user.id,
-      },
-      include: {
-        client: { select: { name: true } },
-        folder: { select: { path: true } },
-        owner: { select: { name: true } },
-        uploader: { select: { name: true } },
-      },
+    const nextVersionNumber = doc.currentVersion + 1;
+    const now = new Date();
+
+    const updated = await prisma.$transaction(async (tx) => {
+      await tx.driveDocumentVersion.create({
+        data: {
+          workspaceId: WORKSPACE_ID,
+          documentId: doc.id,
+          versionNumber: nextVersionNumber,
+          storageKey: stored.storageKey,
+          sizeBytes: buffer.byteLength,
+          mimeType: validated.canonicalMime,
+          checksumSha256: stored.checksumSha256,
+          modifiedById: user.id,
+          modifiedByName: user.name,
+        },
+      });
+
+      return tx.driveDocument.update({
+        where: { id: doc.id },
+        data: {
+          mimeType: validated.canonicalMime,
+          sizeBytes: buffer.byteLength,
+          storageKey: stored.storageKey,
+          checksumSha256: stored.checksumSha256,
+          currentVersion: nextVersionNumber,
+          localModifiedAt: now,
+        },
+        include: {
+          client: { select: { name: true } },
+          folder: { select: { path: true } },
+          owner: { select: { name: true } },
+          uploader: { select: { name: true } },
+        },
+      });
     });
 
     await recordDriveActivityLog({
       workspaceId: WORKSPACE_ID,
       actorId: user.id,
       action: 'DOCUMENT_UPLOADED',
-      clientId,
-      folderId,
-      documentId: created.id,
-      targetLabel: `${folder.path}/${created.name}`,
-      metadata: {
-        sizeBytes: created.sizeBytes,
-        mimeType: created.mimeType,
-        storageProvider: created.storageProvider,
-      },
+      clientId: doc.clientId,
+      folderId: doc.folderId,
+      documentId: doc.id,
+      targetLabel: `${doc.name} (Uploaded v${nextVersionNumber})`,
+      metadata: { versionNumber: nextVersionNumber, sizeBytes: buffer.byteLength },
     });
 
-    return { ok: true, data: { document: mapDocumentRow(created) } };
+    return {
+      ok: true,
+      data: { document: mapDocumentRow(updated), versionNumber: nextVersionNumber },
+    };
   } catch (err) {
     if (writtenStorageKey) {
       await deletePrivateDriveObject(writtenStorageKey);
     }
-    return {
-      ok: false,
-      error: getActionErrorMessage(err, 'Failed to upload document.'),
-    };
+    return { ok: false, error: getActionErrorMessage(err) };
+  }
+}
+
+export async function listDocumentVersionsAction(
+  documentId: string
+): Promise<ActionResult<{ versions: DriveDocumentVersionDTO[]; provider: string }>> {
+  try {
+    const user = await requireAuth();
+    const doc = await prisma.driveDocument.findUnique({ where: { id: documentId } });
+    if (!doc || doc.workspaceId !== WORKSPACE_ID) {
+      return { ok: false, error: 'Document not found.' };
+    }
+
+    await assertDriveFolderAccess(user, doc.folderId, 'VIEW', WORKSPACE_ID);
+
+    if (doc.storageProvider === 'GOOGLE_DRIVE' && doc.googleFileId) {
+      const { accessToken } = await getValidWorkspaceGoogleToken(WORKSPACE_ID);
+      const url = new URL(
+        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(
+          doc.googleFileId
+        )}/revisions`
+      );
+      url.searchParams.set('supportsAllDrives', 'true');
+      url.searchParams.set(
+        'fields',
+        'revisions(id,modifiedTime,size,mimeType,lastModifyingUser(displayName))'
+      );
+
+      const res = await googleDriveFetchJson<{
+        revisions?: Array<{
+          id: string;
+          modifiedTime?: string;
+          size?: string;
+          mimeType?: string;
+          lastModifyingUser?: { displayName?: string };
+        }>;
+      }>({ token: accessToken, url: url.toString() });
+
+      const revisions = (res.revisions ?? []).map((rev, idx) => ({
+        id: rev.id,
+        versionNumber: idx + 1,
+        sizeBytes: Number(rev.size ?? doc.sizeBytes),
+        mimeType: rev.mimeType ?? doc.mimeType,
+        checksumSha256: '',
+        modifiedByName: rev.lastModifyingUser?.displayName ?? 'Google Workspace User',
+        createdAt: rev.modifiedTime ?? doc.updatedAt.toISOString(),
+        source: 'GOOGLE_DRIVE' as const,
+        downloadUrl: `/api/drive/documents/${doc.id}`,
+      }));
+
+      return { ok: true, data: { versions: revisions.reverse(), provider: 'GOOGLE_DRIVE' } };
+    }
+
+    const versionRows = await prisma.driveDocumentVersion.findMany({
+      where: { documentId: doc.id, workspaceId: WORKSPACE_ID },
+      orderBy: { versionNumber: 'desc' },
+    });
+
+    const versions: DriveDocumentVersionDTO[] = versionRows.map((v) => ({
+      id: v.id,
+      versionNumber: v.versionNumber,
+      sizeBytes: v.sizeBytes,
+      mimeType: v.mimeType,
+      checksumSha256: v.checksumSha256,
+      modifiedByName: v.modifiedByName,
+      createdAt: v.createdAt.toISOString(),
+      source: 'LOCAL_PRIVATE',
+      downloadUrl: `/api/drive/documents/${doc.id}?versionId=${encodeURIComponent(v.id)}`,
+    }));
+
+    return { ok: true, data: { versions, provider: doc.storageProvider } };
+  } catch (err) {
+    return { ok: false, error: getActionErrorMessage(err) };
+  }
+}
+
+export async function restoreDocumentVersionAction(input: {
+  documentId: string;
+  versionId: string;
+}): Promise<ActionResult<{ document: DriveDocumentDTO; restoredVersion: number }>> {
+  try {
+    const user = await requireAuth();
+    const doc = await prisma.driveDocument.findUnique({ where: { id: input.documentId } });
+    if (!doc || doc.workspaceId !== WORKSPACE_ID) {
+      return { ok: false, error: 'Document not found.' };
+    }
+
+    await assertDriveFolderAccess(user, doc.folderId, 'EDIT', WORKSPACE_ID);
+
+    if (doc.storageProvider !== 'LOCAL_PRIVATE') {
+      return {
+        ok: false,
+        error: 'Version rollback via ArthoVista is supported only for private-vault documents.',
+      };
+    }
+
+    const targetVersion = await prisma.driveDocumentVersion.findUnique({
+      where: { id: input.versionId },
+    });
+    if (
+      !targetVersion ||
+      targetVersion.documentId !== doc.id ||
+      targetVersion.workspaceId !== WORKSPACE_ID
+    ) {
+      return { ok: false, error: 'Target version snapshot not found.' };
+    }
+
+    const bytes = await readPrivateDriveObject(targetVersion.storageKey);
+    const cloned = await writePrivateDriveObject({
+      workspaceId: WORKSPACE_ID,
+      clientId: doc.clientId,
+      buffer: new Uint8Array(bytes),
+    });
+
+    const newVerNum = doc.currentVersion + 1;
+    const now = new Date();
+
+    const updated = await prisma.$transaction(async (tx) => {
+      await tx.driveDocumentVersion.create({
+        data: {
+          workspaceId: WORKSPACE_ID,
+          documentId: doc.id,
+          versionNumber: newVerNum,
+          storageKey: cloned.storageKey,
+          sizeBytes: bytes.byteLength,
+          mimeType: targetVersion.mimeType,
+          checksumSha256: cloned.checksumSha256,
+          modifiedById: user.id,
+          modifiedByName: `${user.name} (restored v${targetVersion.versionNumber})`,
+        },
+      });
+
+      return tx.driveDocument.update({
+        where: { id: doc.id },
+        data: {
+          storageKey: cloned.storageKey,
+          sizeBytes: bytes.byteLength,
+          mimeType: targetVersion.mimeType,
+          checksumSha256: cloned.checksumSha256,
+          currentVersion: newVerNum,
+          localModifiedAt: now,
+        },
+        include: {
+          client: { select: { name: true } },
+          folder: { select: { path: true } },
+          owner: { select: { name: true } },
+          uploader: { select: { name: true } },
+        },
+      });
+    });
+
+    await recordDriveActivityLog({
+      workspaceId: WORKSPACE_ID,
+      actorId: user.id,
+      action: 'DOCUMENT_UPLOADED',
+      clientId: doc.clientId,
+      folderId: doc.folderId,
+      documentId: doc.id,
+      targetLabel: `${doc.name} (Restored v${targetVersion.versionNumber} -> v${newVerNum})`,
+    });
+
+    return { ok: true, data: { document: mapDocumentRow(updated), restoredVersion: newVerNum } };
+  } catch (err) {
+    return { ok: false, error: getActionErrorMessage(err) };
+  }
+}
+
+export async function getDocumentPreviewContentAction(
+  documentId: string
+): Promise<ActionResult<StructuredPreviewPayload>> {
+  try {
+    const user = await requireAuth();
+    const doc = await prisma.driveDocument.findUnique({ where: { id: documentId } });
+    if (!doc || doc.workspaceId !== WORKSPACE_ID) {
+      return { ok: false, error: 'Document not found.' };
+    }
+
+    await assertDriveFolderAccess(user, doc.folderId, 'VIEW', WORKSPACE_ID);
+
+    let fileBytes: Buffer;
+    if (doc.storageProvider === 'GOOGLE_DRIVE' && doc.googleFileId) {
+      const { accessToken } = await getValidWorkspaceGoogleToken(WORKSPACE_ID);
+      fileBytes = await downloadGoogleDriveFile({ token: accessToken, fileId: doc.googleFileId });
+    } else if (doc.storageProvider === 'LOCAL_PRIVATE' && doc.storageKey) {
+      fileBytes = await readPrivateDriveObject(doc.storageKey);
+    } else {
+      return {
+        ok: true,
+        data: {
+          kind: 'UNSUPPORTED',
+          message: 'Binary file not available for preview.',
+        },
+      };
+    }
+
+    const payload = buildSafeOfficePreview(doc.mimeType, fileBytes);
+    await recordDriveActivityLog({
+      workspaceId: WORKSPACE_ID,
+      actorId: user.id,
+      action: 'DOCUMENT_PREVIEWED',
+      clientId: doc.clientId,
+      folderId: doc.folderId,
+      documentId: doc.id,
+      targetLabel: doc.name,
+    });
+
+    return { ok: true, data: payload };
+  } catch (err) {
+    return { ok: false, error: getActionErrorMessage(err) };
   }
 }
 
@@ -268,7 +815,6 @@ export async function renameDriveDocumentAction(
 
     await assertDriveFolderAccess(user, doc.folderId, 'EDIT', WORKSPACE_ID);
 
-    // Keep original file extension if user omits it during rename
     const origExt = path.extname(doc.name);
     const nextExt = path.extname(parsed.data.name);
     const finalName =
@@ -276,7 +822,7 @@ export async function renameDriveDocumentAction(
 
     const updated = await prisma.driveDocument.update({
       where: { id: doc.id },
-      data: { name: finalName },
+      data: { name: finalName, localModifiedAt: new Date() },
       include: {
         client: { select: { name: true } },
         folder: { select: { path: true } },
@@ -288,7 +834,7 @@ export async function renameDriveDocumentAction(
     await recordDriveActivityLog({
       workspaceId: WORKSPACE_ID,
       actorId: user.id,
-      action: 'FOLDER_RENAMED',
+      action: 'DOCUMENT_RENAMED',
       clientId: doc.clientId,
       folderId: doc.folderId,
       documentId: doc.id,
@@ -333,7 +879,7 @@ export async function moveDriveDocumentAction(
 
     const updated = await prisma.driveDocument.update({
       where: { id: doc.id },
-      data: { folderId: targetFolder.id },
+      data: { folderId: targetFolder.id, localModifiedAt: new Date() },
       include: {
         client: { select: { name: true } },
         folder: { select: { path: true } },
@@ -345,7 +891,7 @@ export async function moveDriveDocumentAction(
     await recordDriveActivityLog({
       workspaceId: WORKSPACE_ID,
       actorId: user.id,
-      action: 'FOLDER_MOVED',
+      action: 'DOCUMENT_MOVED',
       clientId: doc.clientId,
       folderId: targetFolder.id,
       documentId: doc.id,
@@ -358,6 +904,110 @@ export async function moveDriveDocumentAction(
       ok: false,
       error: getActionErrorMessage(err, 'Failed to move document.'),
     };
+  }
+}
+
+export async function copyDriveDocumentAction(
+  rawInput: unknown
+): Promise<ActionResult<{ document: DriveDocumentDTO }>> {
+  let writtenStorageKey = '';
+  try {
+    const user = await requireAuth();
+    const parsed = copyDocumentSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      return { ok: false, error: 'Invalid document copy request.' };
+    }
+
+    const [doc, targetFolder] = await Promise.all([
+      prisma.driveDocument.findUnique({ where: { id: parsed.data.documentId } }),
+      prisma.driveFolder.findUnique({ where: { id: parsed.data.targetFolderId } }),
+    ]);
+
+    if (!doc || doc.workspaceId !== WORKSPACE_ID || !targetFolder || targetFolder.workspaceId !== WORKSPACE_ID) {
+      return { ok: false, error: 'Source document or destination folder not found.' };
+    }
+    if (targetFolder.isArchived) {
+      return { ok: false, error: 'Cannot copy into an archived folder.' };
+    }
+
+    await assertDriveFolderAccess(user, doc.folderId, 'DOWNLOAD', WORKSPACE_ID);
+    await assertDriveFolderAccess(user, targetFolder.id, 'UPLOAD', WORKSPACE_ID);
+
+    if (doc.storageProvider !== 'LOCAL_PRIVATE' || !doc.storageKey) {
+      return {
+        ok: false,
+        error: 'Document copy is supported only for private-vault stored objects.',
+      };
+    }
+
+    const sourceBytes = await readPrivateDriveObject(doc.storageKey);
+    const cloned = await writePrivateDriveObject({
+      workspaceId: WORKSPACE_ID,
+      clientId: targetFolder.clientId,
+      buffer: new Uint8Array(sourceBytes),
+    });
+    writtenStorageKey = cloned.storageKey;
+
+    const copyName = parsed.data.newName ?? `Copy of ${doc.name}`;
+    const created = await prisma.$transaction(async (tx) => {
+      const nextDoc = await tx.driveDocument.create({
+        data: {
+          workspaceId: WORKSPACE_ID,
+          clientId: targetFolder.clientId,
+          folderId: targetFolder.id,
+          name: copyName,
+          mimeType: doc.mimeType,
+          sizeBytes: doc.sizeBytes,
+          storageKey: cloned.storageKey,
+          storageProvider: 'LOCAL_PRIVATE',
+          checksumSha256: cloned.checksumSha256,
+          ownerId: user.id,
+          uploaderId: user.id,
+          description: doc.description,
+          currentVersion: 1,
+          localModifiedAt: new Date(),
+        },
+        include: {
+          client: { select: { name: true } },
+          folder: { select: { path: true } },
+          owner: { select: { name: true } },
+          uploader: { select: { name: true } },
+        },
+      });
+
+      await tx.driveDocumentVersion.create({
+        data: {
+          workspaceId: WORKSPACE_ID,
+          documentId: nextDoc.id,
+          versionNumber: 1,
+          storageKey: cloned.storageKey,
+          sizeBytes: doc.sizeBytes,
+          mimeType: doc.mimeType,
+          checksumSha256: cloned.checksumSha256,
+          modifiedById: user.id,
+          modifiedByName: user.name,
+        },
+      });
+
+      return nextDoc;
+    });
+
+    await recordDriveActivityLog({
+      workspaceId: WORKSPACE_ID,
+      actorId: user.id,
+      action: 'DOCUMENT_UPLOADED',
+      clientId: targetFolder.clientId,
+      folderId: targetFolder.id,
+      documentId: created.id,
+      targetLabel: `Copied ${doc.name} -> ${targetFolder.path}/${copyName}`,
+    });
+
+    return { ok: true, data: { document: mapDocumentRow(created) } };
+  } catch (err) {
+    if (writtenStorageKey) {
+      await deletePrivateDriveObject(writtenStorageKey);
+    }
+    return { ok: false, error: getActionErrorMessage(err) };
   }
 }
 
@@ -382,13 +1032,13 @@ export async function archiveDriveDocumentAction(
 
     await prisma.driveDocument.update({
       where: { id: doc.id },
-      data: { isArchived: parsed.data.archived },
+      data: { isArchived: parsed.data.archived, localModifiedAt: new Date() },
     });
 
     await recordDriveActivityLog({
       workspaceId: WORKSPACE_ID,
       actorId: user.id,
-      action: 'DOCUMENT_UPLOADED',
+      action: 'DOCUMENT_ARCHIVED',
       clientId: doc.clientId,
       folderId: doc.folderId,
       documentId: doc.id,
@@ -404,6 +1054,10 @@ export async function archiveDriveDocumentAction(
   }
 }
 
+export async function restoreDriveDocumentAction(documentId: string) {
+  return archiveDriveDocumentAction({ documentId, archived: false });
+}
+
 export async function deleteDriveDocumentAction(
   rawInput: unknown
 ): Promise<ActionResult<{ deletedDocumentId: string }>> {
@@ -416,6 +1070,7 @@ export async function deleteDriveDocumentAction(
 
     const doc = await prisma.driveDocument.findUnique({
       where: { id: parsed.data.documentId },
+      include: { versions: { select: { storageKey: true } } },
     });
     if (!doc || doc.workspaceId !== WORKSPACE_ID) {
       return { ok: false, error: 'Document not found.' };
@@ -423,9 +1078,20 @@ export async function deleteDriveDocumentAction(
 
     await assertDriveFolderAccess(user, doc.folderId, 'DELETE', WORKSPACE_ID);
 
+    if (doc.storageProvider === 'GOOGLE_DRIVE' && doc.googleFileId) {
+      const { accessToken } = await getValidWorkspaceGoogleToken(WORKSPACE_ID);
+      await deleteGoogleDriveFile({ token: accessToken, fileId: doc.googleFileId });
+    }
+
     await prisma.driveDocument.delete({ where: { id: doc.id } });
-    if (doc.storageProvider === 'LOCAL_PRIVATE' && doc.storageKey) {
-      await deletePrivateDriveObject(doc.storageKey);
+    if (doc.storageProvider === 'LOCAL_PRIVATE') {
+      const keys = new Set<string>([
+        doc.storageKey,
+        ...doc.versions.map((v) => v.storageKey),
+      ]);
+      for (const k of keys) {
+        if (k) await deletePrivateDriveObject(k);
+      }
     }
 
     await recordDriveActivityLog({
@@ -443,5 +1109,173 @@ export async function deleteDriveDocumentAction(
       ok: false,
       error: getActionErrorMessage(err, 'Failed to delete document.'),
     };
+  }
+}
+
+/**
+ * Bulk document operations enforcing authorization strictly PER individual document.
+ * One unauthorized document is denied cleanly without allowing privilege bypass.
+ */
+export async function bulkDocumentOperationAction(
+  rawInput: unknown
+): Promise<ActionResult<BulkDocumentOperationResultDTO>> {
+  try {
+    const user = await requireAuth();
+    const parsed = bulkDocumentActionSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error: parsed.error.issues[0]?.message ?? 'Invalid bulk document payload.',
+      };
+    }
+
+    const { operation, documentIds, targetFolderId, description } = parsed.data;
+    const uniqueDocIds = Array.from(new Set(documentIds));
+
+    if (operation === 'MOVE') {
+      if (!targetFolderId) {
+        return { ok: false, error: 'Target destination folder is required for bulk move.' };
+      }
+      await assertDriveFolderAccess(user, targetFolderId, 'UPLOAD', WORKSPACE_ID);
+    }
+
+    const targetFolder = targetFolderId
+      ? await prisma.driveFolder.findUnique({ where: { id: targetFolderId } })
+      : null;
+
+    if (operation === 'MOVE' && (!targetFolder || targetFolder.workspaceId !== WORKSPACE_ID || targetFolder.isArchived)) {
+      return { ok: false, error: 'Target folder is unavailable or archived.' };
+    }
+
+    const docs = await prisma.driveDocument.findMany({
+      where: { id: { in: uniqueDocIds }, workspaceId: WORKSPACE_ID },
+      include: { versions: { select: { storageKey: true } } },
+    });
+
+    const results: BulkDocumentOperationResultDTO['results'] = [];
+    let succeededCount = 0;
+    let deniedCount = 0;
+    let failedCount = 0;
+
+    for (const doc of docs) {
+      const requiredCap = operation === 'DELETE' ? 'DELETE' : 'EDIT';
+      try {
+        await assertDriveFolderAccess(user, doc.folderId, requiredCap, WORKSPACE_ID);
+      } catch {
+        deniedCount += 1;
+        results.push({
+          documentId: doc.id,
+          name: doc.name,
+          status: 'DENIED',
+          message: `Missing ${requiredCap} capability on source folder.`,
+        });
+        continue;
+      }
+
+      try {
+        if (operation === 'MOVE' && targetFolder) {
+          if (doc.clientId !== targetFolder.clientId) {
+            failedCount += 1;
+            results.push({
+              documentId: doc.id,
+              name: doc.name,
+              status: 'FAILED',
+              message: 'Cannot move across different clients.',
+            });
+            continue;
+          }
+          await prisma.driveDocument.update({
+            where: { id: doc.id },
+            data: { folderId: targetFolder.id, localModifiedAt: new Date() },
+          });
+          await recordDriveActivityLog({
+            workspaceId: WORKSPACE_ID,
+            actorId: user.id,
+            action: 'DOCUMENT_MOVED',
+            clientId: doc.clientId,
+            folderId: targetFolder.id,
+            documentId: doc.id,
+            targetLabel: `Bulk move: ${doc.name} -> ${targetFolder.path}`,
+          });
+        } else if (operation === 'ARCHIVE' || operation === 'RESTORE') {
+          const isArchived = operation === 'ARCHIVE';
+          await prisma.driveDocument.update({
+            where: { id: doc.id },
+            data: { isArchived, localModifiedAt: new Date() },
+          });
+          await recordDriveActivityLog({
+            workspaceId: WORKSPACE_ID,
+            actorId: user.id,
+            action: 'DOCUMENT_ARCHIVED',
+            clientId: doc.clientId,
+            folderId: doc.folderId,
+            documentId: doc.id,
+            targetLabel: `Bulk ${operation.toLowerCase()}: ${doc.name}`,
+          });
+        } else if (operation === 'UPDATE_METADATA') {
+          await prisma.driveDocument.update({
+            where: { id: doc.id },
+            data: { description: description ?? doc.description, localModifiedAt: new Date() },
+          });
+          await recordDriveActivityLog({
+            workspaceId: WORKSPACE_ID,
+            actorId: user.id,
+            action: 'DOCUMENT_RENAMED',
+            clientId: doc.clientId,
+            folderId: doc.folderId,
+            documentId: doc.id,
+            targetLabel: `Bulk metadata update: ${doc.name}`,
+          });
+        } else if (operation === 'DELETE') {
+          await prisma.driveDocument.delete({ where: { id: doc.id } });
+          if (doc.storageProvider === 'LOCAL_PRIVATE') {
+            const keys = new Set<string>([
+              doc.storageKey,
+              ...doc.versions.map((v) => v.storageKey),
+            ]);
+            for (const k of keys) {
+              if (k) await deletePrivateDriveObject(k);
+            }
+          }
+          await recordDriveActivityLog({
+            workspaceId: WORKSPACE_ID,
+            actorId: user.id,
+            action: 'DOCUMENT_DELETED',
+            clientId: doc.clientId,
+            folderId: doc.folderId,
+            targetLabel: `Bulk delete: ${doc.name}`,
+          });
+        }
+
+        succeededCount += 1;
+        results.push({
+          documentId: doc.id,
+          name: doc.name,
+          status: 'OK',
+          message: `${operation} completed`,
+        });
+      } catch (err) {
+        failedCount += 1;
+        results.push({
+          documentId: doc.id,
+          name: doc.name,
+          status: 'FAILED',
+          message: err instanceof Error ? err.message : 'Operation failed',
+        });
+      }
+    }
+
+    return {
+      ok: true,
+      data: {
+        operation,
+        succeededCount,
+        deniedCount,
+        failedCount,
+        results,
+      },
+    };
+  } catch (err) {
+    return { ok: false, error: getActionErrorMessage(err) };
   }
 }

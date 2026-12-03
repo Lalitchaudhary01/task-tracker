@@ -12,6 +12,10 @@ import {
   buildBulkPreviewSummary,
   computeNextCapabilitiesForMode,
 } from '../services/bulk-permissions.service';
+import {
+  getWorkspaceSecurityPolicy,
+  validatePermissionAgainstSecurityPolicy,
+} from '../services/security-center.service';
 import type {
   BulkOperationExecutionResultDTO,
   BulkOperationPairResultDTO,
@@ -37,7 +41,7 @@ async function loadBulkTargets(userIds: string[], folderIds: string[]) {
         workspaceId: WORKSPACE_ID,
         isArchived: false,
       },
-      select: { id: true, clientId: true, path: true },
+      select: { id: true, clientId: true, path: true, isSensitive: true },
     }),
     prisma.driveFolderPermission.findMany({
       where: {
@@ -139,6 +143,33 @@ export async function bulkUpdatePermissionsAction(
     );
     if (nonAdminUsers.length === 0 || folders.length === 0) {
       return { ok: false, error: 'Select at least one non-admin employee and active folder.' };
+    }
+
+    const securityPolicy = await getWorkspaceSecurityPolicy(WORKSPACE_ID);
+    if (mode !== 'REVOKE' && mode !== 'REMOVE') {
+      const checkCaps = capabilities ?? {
+        canView: true,
+        canUpload: false,
+        canEdit: false,
+        canDownload: false,
+        canDelete: false,
+        canShare: false,
+      };
+      for (const f of folders) {
+        const policyCheck = validatePermissionAgainstSecurityPolicy({
+          policy: securityPolicy,
+          folderIsSensitive: f.isSensitive,
+          capabilities: checkCaps,
+          expiresAt: expiryDate,
+          now,
+        });
+        if (!policyCheck.allowed) {
+          return {
+            ok: false,
+            error: `Blocked by Security Policy (${f.path}): ${policyCheck.violations[0]}`,
+          };
+        }
+      }
     }
 
     const results: BulkOperationPairResultDTO[] = [];

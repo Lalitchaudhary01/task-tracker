@@ -86,6 +86,64 @@ export function statusWeight(status: TaskStatus): number {
   }
 }
 
+const CSV_FORMULA_PREFIX = /^[\s]*[=+\-@\t\r]/;
+
+/**
+ * Escapes a single CSV value per RFC 4180 and prevents spreadsheet formula injection
+ * (`=`, `+`, `-`, `@`, tab, carriage return — including leading whitespace).
+ */
+export function escapeCsvCell(
+  value: string | number | boolean | null | undefined
+): string {
+  if (value === null || value === undefined) return '""';
+  let str = String(value);
+  if (CSV_FORMULA_PREFIX.test(str)) {
+    str = `'${str}`;
+  }
+  return `"${str.replaceAll('"', '""')}"`;
+}
+
+/**
+ * Encodes tabular headers and rows into a formula-safe CRLF-delimited CSV string.
+ */
+export function buildCsvDocument(
+  headers: string[],
+  rows: Array<Array<string | number | boolean | null | undefined>>
+): string {
+  const headerLine = headers.map(escapeCsvCell).join(',');
+  const dataLines = rows.map((row) => row.map(escapeCsvCell).join(','));
+  return [headerLine, ...dataLines].join('\r\n');
+}
+
+export const buildSafeCsv = buildCsvDocument;
+
+/**
+ * Triggers a browser file download from string/blob content and revokes the object URL.
+ */
+export function triggerBrowserFileDownload(
+  content: BlobPart,
+  filename: string,
+  mimeType: string
+): void {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+/**
+ * Downloads UTF-8 CSV content via browser anchor download.
+ */
+export function triggerBrowserCsvDownload(
+  csvContent: string,
+  filename: string
+): void {
+  triggerBrowserFileDownload(csvContent, filename, 'text/csv;charset=utf-8;');
+}
+
 export function exportTasksToCsv(
   rows: Array<{
     code: string;
@@ -109,30 +167,19 @@ export function exportTasksToCsv(
     'Status',
     'Due Date',
   ];
-  const escape = (val: string) => `"${String(val).replace(/"/g, '""')}"`;
-  const csvLines = [
-    headers.map(escape).join(','),
-    ...rows.map((r) =>
-      [
-        r.code,
-        r.title,
-        r.project,
-        r.assignedBy,
-        r.assignee,
-        r.priority,
-        r.status,
-        r.dueDate,
-      ]
-        .map(escape)
-        .join(',')
-    ),
-  ];
-  const blob = new Blob([csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
+  const csvContent = buildCsvDocument(
+    headers,
+    rows.map((r) => [
+      r.code,
+      r.title,
+      r.project,
+      r.assignedBy,
+      r.assignee,
+      r.priority,
+      r.status,
+      r.dueDate,
+    ])
+  );
+  triggerBrowserCsvDownload(csvContent, filename);
 }
 

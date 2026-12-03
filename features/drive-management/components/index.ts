@@ -23,4 +23,7 @@ export { SecurityAuditClient } from './SecurityAuditClient';
 export { MyDriveRequestsClient } from './MyDriveRequestsClient';
 export { AccessRequestsClient } from './AccessRequestsClient';
 export { ActivityLogsClient } from './ActivityLogsClient';
+export { DocumentPreviewModal } from './DocumentPreviewModal';
+export { DocumentVersionsDrawer } from './DocumentVersionsDrawer';
+export { DriveReportsPanel } from './DriveReportsPanel';
 export * from './PermissionBadges';

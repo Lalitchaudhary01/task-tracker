@@ -1,13 +1,13 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import {
   AlertTriangle,
   Archive,
   Check,
   Clock,
   Copy,
-  Download,
   History,
   KeyRound,
   LayoutGrid,
@@ -32,6 +32,10 @@ import { EmptyState } from '@/components/common/EmptyState';
 import { Modal } from '@/components/common/Modal';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { cn, formatTimestamp } from '@/lib/utils';
+import {
+  OverlayLoadingFallback,
+  PanelLoadingFallback,
+} from '@/components/common/LazyFallback';
 import {
   deleteVaultItemAction,
   listVaultItemsAction,
@@ -62,19 +66,60 @@ import type {
 } from '../types';
 import { VaultSetupCard } from './VaultSetupCard';
 import { VaultUnlockCard } from './VaultUnlockCard';
-import { LegacyMigrationModal } from './LegacyMigrationModal';
-import { VaultManageModal } from './VaultManageModal';
-import { VaultItemFormModal } from './VaultItemFormModal';
-import { VaultItemDetailsDrawer } from './VaultItemDetailsDrawer';
-import { PasswordGeneratorPanel } from './PasswordGeneratorPanel';
-import { WatchtowerPanel } from './WatchtowerPanel';
-import { AuthenticatorPanel } from './AuthenticatorPanel';
-import { SharedVaultModal } from './SharedVaultModal';
-import { ShareItemModal } from './ShareItemModal';
-import { SharingCenterPanel } from './SharingCenterPanel';
-import { TrashPanel } from './TrashPanel';
-import { BackupRecoveryPanel } from './BackupRecoveryPanel';
 import { ItemTypeIcon, VaultIcon } from './VaultIcon';
+
+const LegacyMigrationModal = dynamic(
+  () => import('./LegacyMigrationModal').then((m) => m.LegacyMigrationModal),
+  { ssr: false }
+);
+const VaultManageModal = dynamic(
+  () => import('./VaultManageModal').then((m) => m.VaultManageModal),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
+const VaultItemFormModal = dynamic(
+  () => import('./VaultItemFormModal').then((m) => m.VaultItemFormModal),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
+const VaultItemDetailsDrawer = dynamic(
+  () => import('./VaultItemDetailsDrawer').then((m) => m.VaultItemDetailsDrawer),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
+const PasswordGeneratorPanel = dynamic(
+  () => import('./PasswordGeneratorPanel').then((m) => m.PasswordGeneratorPanel),
+  { ssr: false, loading: () => <PanelLoadingFallback /> }
+);
+const WatchtowerPanel = dynamic(
+  () => import('./WatchtowerPanel').then((m) => m.WatchtowerPanel),
+  { ssr: false, loading: () => <PanelLoadingFallback /> }
+);
+const AuthenticatorPanel = dynamic(
+  () => import('./AuthenticatorPanel').then((m) => m.AuthenticatorPanel),
+  { ssr: false, loading: () => <PanelLoadingFallback /> }
+);
+const SharedVaultModal = dynamic(
+  () => import('./SharedVaultModal').then((m) => m.SharedVaultModal),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
+const ShareItemModal = dynamic(
+  () => import('./ShareItemModal').then((m) => m.ShareItemModal),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
+const SharingCenterPanel = dynamic(
+  () => import('./SharingCenterPanel').then((m) => m.SharingCenterPanel),
+  { ssr: false, loading: () => <PanelLoadingFallback /> }
+);
+const TrashPanel = dynamic(
+  () => import('./TrashPanel').then((m) => m.TrashPanel),
+  { ssr: false, loading: () => <PanelLoadingFallback /> }
+);
+const BackupRecoveryPanel = dynamic(
+  () => import('./BackupRecoveryPanel').then((m) => m.BackupRecoveryPanel),
+  { ssr: false, loading: () => <PanelLoadingFallback /> }
+);
+const VaultActivityModal = dynamic(
+  () => import('./VaultActivityModal').then((m) => m.VaultActivityModal),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
 
 type NavigationScope =
   | { kind: 'all' }
@@ -160,8 +205,6 @@ export function PasswordVaultWorkspace() {
   const [migrationOpen, setMigrationOpen] = useState(false);
   const [activityOpen, setActivityOpen] = useState(false);
   const [auditEvents, setAuditEvents] = useState<VaultAuditEventDTO[]>([]);
-  const [auditVaultFilter, setAuditVaultFilter] = useState('all');
-  const [auditEventFilter, setAuditEventFilter] = useState('all');
 
   const clearMemoryKeysAndLock = useCallback(
     async (notify = false) => {
@@ -1584,128 +1627,14 @@ export function PasswordVaultWorkspace() {
       />
 
       {/* Activity Modal */}
-      <Modal
-        open={activityOpen}
-        onClose={() => setActivityOpen(false)}
-        title="Vault Activity History"
-        subtitle="Zero-secret security audit events for your personal and managed shared vaults."
-        maxWidth="640px"
-        footer={
-          <div className="flex w-full items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                const blob = new Blob([JSON.stringify(auditEvents, null, 2)], {
-                  type: 'application/json',
-                });
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = url;
-                a.download = `arthovista-vault-audit-${new Date().toISOString().slice(0, 10)}.json`;
-                a.click();
-                URL.revokeObjectURL(url);
-              }}
-              disabled={auditEvents.length === 0}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-            >
-              <Download className="h-3.5 w-3.5" />
-              Export Activity JSON
-            </button>
-            <button
-              type="button"
-              onClick={() => setActivityOpen(false)}
-              className="h-8 rounded-lg bg-[#635BDB] px-3.5 text-xs font-medium text-white hover:bg-[#5249C9]"
-            >
-              Close
-            </button>
-          </div>
-        }
-      >
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={auditVaultFilter}
-              onChange={(e) => setAuditVaultFilter(e.target.value)}
-              className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700"
-            >
-              <option value="all">All Vaults</option>
-              {vaults.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.name}
-                </option>
-              ))}
-            </select>
-            <select
-              value={auditEventFilter}
-              onChange={(e) => setAuditEventFilter(e.target.value)}
-              className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700"
-            >
-              <option value="all">All Event Types</option>
-              {Array.from(new Set(auditEvents.map((e) => e.eventType))).map((type) => (
-                <option key={type} value={type}>
-                  {type}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="max-h-[360px] space-y-2 overflow-y-auto pr-1">
-            {auditEvents.filter(
-              (ev) =>
-                (auditVaultFilter === 'all' || ev.vaultId === auditVaultFilter) &&
-                (auditEventFilter === 'all' || ev.eventType === auditEventFilter)
-            ).length === 0 ? (
-              <p className="py-6 text-center text-xs text-slate-400">
-                No matching vault activity events recorded yet.
-              </p>
-            ) : (
-              auditEvents
-                .filter(
-                  (ev) =>
-                    (auditVaultFilter === 'all' || ev.vaultId === auditVaultFilter) &&
-                    (auditEventFilter === 'all' || ev.eventType === auditEventFilter)
-                )
-                .map((ev) => (
-                  <div
-                    key={ev.id}
-                    className="rounded-lg border border-slate-100 bg-slate-50/70 px-3 py-2.5 text-xs space-y-1"
-                  >
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="rounded bg-indigo-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#5249C9]">
-                          {ev.eventType}
-                        </span>
-                        {ev.vaultName && (
-                          <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-600 border border-slate-200">
-                            {ev.vaultName}
-                          </span>
-                        )}
-                        {ev.actorName && (
-                          <span className="text-[11px] text-slate-500">by {ev.actorName}</span>
-                        )}
-                      </div>
-                      <span className="shrink-0 text-[10px] text-slate-400">
-                        {formatTimestamp(ev.createdAt)}
-                      </span>
-                    </div>
-                    {Object.keys(ev.metadata).length > 0 && (
-                      <div className="flex flex-wrap gap-1.5 pt-0.5">
-                        {Object.entries(ev.metadata).map(([mk, mv]) => (
-                          <span
-                            key={mk}
-                            className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-500 border border-slate-100"
-                          >
-                            {mk}: {String(mv)}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ))
-            )}
-          </div>
-        </div>
-      </Modal>
+      {activityOpen && (
+        <VaultActivityModal
+          open={activityOpen}
+          onClose={() => setActivityOpen(false)}
+          vaults={vaults}
+          auditEvents={auditEvents}
+        />
+      )}
     </div>
   );
 }

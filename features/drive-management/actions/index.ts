@@ -12,3 +12,4 @@ export * from './shared-drives.actions';
 export * from './security.actions';
 export * from './requests.actions';
 export * from './activity.actions';
+export * from './reports.actions';

@@ -217,6 +217,7 @@ model Task {
   @@index([assigneeId])
   @@index([assignedById])
   @@index([status])
+  @@index([projectId, status])
 }
 
 model TaskAttachment {
@@ -310,6 +311,7 @@ model Notification {
   createdAt  DateTime @default(now())
 
   @@index([userId, read])
+  @@index([userId, createdAt])
 }
 
 model WorkspaceSettings {
@@ -346,6 +348,7 @@ model AuditLog {
   @@index([action])
   @@index([targetType])
   @@index([createdAt])
+  @@index([actorId, createdAt])
 }
 
 // ==========================================
@@ -718,11 +721,14 @@ model DriveDocument {
   owner        User?       @relation("DriveDocumentOwner", fields: [ownerId], references: [id], onDelete: SetNull)
   uploaderId   String?
   uploader     User?       @relation("DriveDocumentUploader", fields: [uploaderId], references: [id], onDelete: SetNull)
-  isArchived   Boolean     @default(false)
-  createdAt    DateTime    @default(now())
-  updatedAt    DateTime    @updatedAt
+  isArchived     Boolean                @default(false)
+  currentVersion Int                    @default(1)
+  description    String                 @default("")
+  createdAt      DateTime               @default(now())
+  updatedAt      DateTime               @updatedAt
 
   activities DriveActivityLog[]
+  versions   DriveDocumentVersion[]
 
   @@index([workspaceId, clientId, isArchived])
   @@index([folderId])
@@ -848,23 +854,64 @@ model DriveActivityLog {
 }
 
 model DriveSecurityFinding {
-  id                String    @id @default(cuid())
-  workspaceId       String    @default("default")
-  findingType       String
-  severity          String    @default("MEDIUM") // LOW | MEDIUM | HIGH | CRITICAL
-  resourceType      String
-  resourceId        String?
-  resourceLabel     String
-  description       String
-  recommendedAction String
-  status            String    @default("OPEN") // OPEN | RESOLVED | DISMISSED
-  detectedAt        DateTime  @default(now())
-  resolvedAt        DateTime?
-  resolvedById      String?
-  resolvedBy        User?     @relation("DriveFindingResolver", fields: [resolvedById], references: [id], onDelete: SetNull)
+  id                 String    @id @default(cuid())
+  workspaceId        String    @default("default")
+  findingType        String
+  severity           String    @default("MEDIUM") // LOW | MEDIUM | HIGH | CRITICAL
+  resourceType       String
+  resourceId         String?
+  resourceLabel      String
+  clientId           String?
+  folderId           String?
+  affectedUserId     String?
+  googleResourceId   String?
+  assignedToId       String?
+  description        String
+  recommendedAction  String
+  investigationNotes String    @default("")
+  dismissReason      String    @default("")
+  status             String    @default("OPEN") // OPEN | RESOLVED | DISMISSED
+  detectedAt         DateTime  @default(now())
+  resolvedAt         DateTime?
+  resolvedById       String?
+  resolvedBy         User?     @relation("DriveFindingResolver", fields: [resolvedById], references: [id], onDelete: SetNull)
 
   @@index([workspaceId, status, severity])
   @@index([detectedAt])
+  @@index([clientId])
+  @@index([folderId])
+}
+
+model DriveSecurityPolicy {
+  id                        String   @id @default(cuid())
+  workspaceId               String   @unique @default("default")
+  allowExternalSharing      Boolean  @default(false)
+  maxPermissionDurationDays Int?
+  requireExpiryForSensitive Boolean  @default(true)
+  restrictDeleteCapability  Boolean  @default(false)
+  restrictShareCapability   Boolean  @default(true)
+  alertUnusualAccess        Boolean  @default(true)
+  repeatedDeniedThreshold   Int      @default(5)
+  updatedById               String?
+  updatedAt                 DateTime @updatedAt
+}
+
+model DriveDocumentVersion {
+  id             String        @id @default(cuid())
+  workspaceId    String        @default("default")
+  documentId     String
+  document       DriveDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  versionNumber  Int
+  storageKey     String        @default("")
+  sizeBytes      Int           @default(0)
+  mimeType       String        @default("application/octet-stream")
+  checksumSha256 String        @default("")
+  modifiedById   String?
+  modifiedByName String        @default("System")
+  createdAt      DateTime      @default(now())
+
+  @@unique([documentId, versionNumber])
+  @@index([documentId, createdAt])
 }
 
 model DriveGoogleIntegration {
