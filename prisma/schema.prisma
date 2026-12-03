@@ -133,6 +133,17 @@ model User {
   itemVersions       VaultItemVersion[]
   recoveryKeys       VaultRecoveryKey[]
   vaultDevices       VaultDevice[]
+  ownedDriveClients  DriveClient[]           @relation("DriveClientOwner")
+  ownedDriveFolders  DriveFolder[]           @relation("DriveFolderOwner")
+  ownedDriveDocs     DriveDocument[]         @relation("DriveDocumentOwner")
+  uploadedDriveDocs  DriveDocument[]         @relation("DriveDocumentUploader")
+  ownedSharedDrives  DriveSharedDrive[]      @relation("DriveSharedOwner")
+  drivePermissions   DriveFolderPermission[] @relation("DrivePermUser")
+  assignedDrivePerms DriveFolderPermission[] @relation("DrivePermAssigner")
+  driveRequests      DriveAccessRequest[]    @relation("DriveRequestRequester")
+  reviewedDriveReqs  DriveAccessRequest[]    @relation("DriveRequestReviewer")
+  driveActivityLogs  DriveActivityLog[]      @relation("DriveActivityActor")
+  resolvedFindings   DriveSecurityFinding[]  @relation("DriveFindingResolver")
 
   @@index([roleId])
   @@index([departmentId])
@@ -606,4 +617,301 @@ model VaultDevice {
   createdAt    DateTime  @default(now())
 
   @@index([userId, revokedAt])
+}
+
+// ==========================================
+// DRIVE MANAGEMENT MODELS
+// ==========================================
+
+model DriveClient {
+  id            String   @id @default(cuid())
+  workspaceId   String   @default("default")
+  name          String
+  code          String   @unique
+  contactPerson String   @default("")
+  contactEmail  String   @default("")
+  phone         String   @default("")
+  industry      String   @default("")
+  notes         String   @default("")
+  status              String   @default("ACTIVE") // ACTIVE | ARCHIVED
+  rootFolderId        String?
+  googleSharedDriveId String?
+  googleRootFolderId  String?
+  syncStatus          String   @default("LOCAL_ONLY") // LOCAL_ONLY | SYNCED | PENDING | SYNCING | CONFLICT | FAILED
+  lastSyncedAt        DateTime?
+  ownerId             String?
+  owner        User?    @relation("DriveClientOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  folders     DriveFolder[]
+  documents   DriveDocument[]
+  permissions DriveFolderPermission[]
+  requests    DriveAccessRequest[]
+  activities  DriveActivityLog[]
+
+  @@index([workspaceId, status])
+  @@index([ownerId])
+}
+
+model DriveFolder {
+  id             String   @id @default(cuid())
+  workspaceId    String   @default("default")
+  clientId       String
+  client         DriveClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  parentId       String?
+  parent         DriveFolder?  @relation("DriveFolderHierarchy", fields: [parentId], references: [id], onDelete: Cascade)
+  children       DriveFolder[] @relation("DriveFolderHierarchy")
+  name           String
+  serviceName    String   @default("")
+  path             String
+  googleFolderId   String?   @unique
+  googleDriveId    String?
+  mappingStatus    String    @default("UNMAPPED") // UNMAPPED | MAPPED | CONFLICT | REMOTE_DELETED
+  syncStatus       String    @default("LOCAL_ONLY") // LOCAL_ONLY | SYNCED | PENDING | SYNCING | CONFLICT | FAILED | REMOTE_DELETED
+  syncError        String    @default("")
+  remoteModifiedAt DateTime?
+  lastSyncedAt     DateTime?
+  isSensitive      Boolean   @default(false)
+  isArchived     Boolean  @default(false)
+  ownerId        String?
+  owner          User?    @relation("DriveFolderOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  documents   DriveDocument[]
+  permissions DriveFolderPermission[]
+  requests    DriveAccessRequest[]
+  activities  DriveActivityLog[]
+
+  @@unique([clientId, path])
+  @@index([workspaceId, clientId])
+  @@index([parentId])
+  @@index([ownerId])
+  @@index([googleDriveId])
+  @@index([syncStatus])
+}
+
+model DriveDocument {
+  id           String      @id @default(cuid())
+  workspaceId  String      @default("default")
+  clientId     String
+  client       DriveClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  folderId     String
+  folder       DriveFolder @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  name         String
+  mimeType        String      @default("application/octet-stream")
+  sizeBytes       Int         @default(0)
+  storageKey      String      @default("")
+  storageProvider String      @default("NOT_CONFIGURED") // NOT_CONFIGURED | LOCAL_PRIVATE | GOOGLE_DRIVE
+  checksumSha256       String    @default("")
+  googleFileId         String?   @unique
+  googleDriveId        String?
+  googleParentFolderId String?
+  syncStatus           String    @default("LOCAL_ONLY") // LOCAL_ONLY | SYNCED | PENDING | SYNCING | CONFLICT | FAILED | REMOTE_DELETED
+  syncError            String    @default("")
+  remoteMd5Checksum    String    @default("")
+  remoteModifiedAt     DateTime?
+  localModifiedAt      DateTime?
+  lastSyncedAt         DateTime?
+  ownerId              String?
+  owner        User?       @relation("DriveDocumentOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  uploaderId   String?
+  uploader     User?       @relation("DriveDocumentUploader", fields: [uploaderId], references: [id], onDelete: SetNull)
+  isArchived   Boolean     @default(false)
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  activities DriveActivityLog[]
+
+  @@index([workspaceId, clientId, isArchived])
+  @@index([folderId])
+  @@index([ownerId])
+  @@index([uploaderId])
+  @@index([googleDriveId])
+  @@index([syncStatus])
+}
+
+model DriveSharedDrive {
+  id                  String   @id @default(cuid())
+  workspaceId         String   @default("default")
+  name                String
+  googleDriveId       String?  @unique
+  ownerId             String?
+  owner               User?    @relation("DriveSharedOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  storageUsedMb       Int      @default(0)
+  memberCount         Int      @default(0)
+  externalMemberCount Int       @default(0)
+  folderCount         Int       @default(0)
+  fileCount           Int       @default(0)
+  syncStatus          String    @default("NOT_CONNECTED") // NOT_CONNECTED | CONNECTED | SYNCING | SYNC_FAILED
+  syncError           String    @default("")
+  remoteCreatedAt     DateTime?
+  lastSyncedAt        DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@index([workspaceId, syncStatus])
+  @@index([ownerId])
+}
+
+model DriveFolderPermission {
+  id              String      @id @default(cuid())
+  workspaceId     String      @default("default")
+  clientId        String
+  client          DriveClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  folderId        String
+  folder          DriveFolder @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  userId          String
+  user            User        @relation("DrivePermUser", fields: [userId], references: [id], onDelete: Cascade)
+  assignedById    String?
+  assignedBy      User?       @relation("DrivePermAssigner", fields: [assignedById], references: [id], onDelete: SetNull)
+  canView         Boolean     @default(true)
+  canUpload       Boolean     @default(false)
+  canEdit         Boolean     @default(false)
+  canDownload     Boolean     @default(false)
+  canDelete       Boolean     @default(false)
+  canShare        Boolean     @default(false)
+  inheritChildren Boolean     @default(true)
+  isOverride      Boolean     @default(false)
+  expiresAt          DateTime?
+  revokedAt          DateTime?
+  lastAccessedAt     DateTime?
+  googlePermissionId String?
+  googleRole         String    @default("")
+  googleSyncStatus   String    @default("NOT_SYNCED") // NOT_SYNCED | SYNCED | FAILED | PENDING
+  googleSyncError    String    @default("")
+  lastGoogleSyncedAt DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  @@unique([folderId, userId])
+  @@index([workspaceId, userId, revokedAt])
+  @@index([clientId, revokedAt])
+  @@index([expiresAt])
+  @@index([googlePermissionId])
+  @@index([googleSyncStatus])
+}
+
+model DriveAccessRequest {
+  id                    String      @id @default(cuid())
+  workspaceId           String      @default("default")
+  requesterId           String
+  requester             User        @relation("DriveRequestRequester", fields: [requesterId], references: [id], onDelete: Cascade)
+  clientId              String
+  client                DriveClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  folderId              String
+  folder                DriveFolder @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  requestedPermissions  String      @default("VIEW")
+  approvedPermissions   String      @default("")
+  requestedDurationDays Int?
+  reason                String
+  status                String      @default("PENDING") // PENDING | APPROVED | REJECTED | CANCELLED | EXPIRED
+  reviewedById          String?
+  reviewedBy            User?       @relation("DriveRequestReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  internalNote          String      @default("")
+  googleSyncStatus      String      @default("NOT_APPLICABLE") // NOT_APPLICABLE | SYNCED | FAILED
+  googleSyncError       String      @default("")
+  expiresAt             DateTime?
+  reviewedAt            DateTime?
+  createdAt             DateTime    @default(now())
+  updatedAt             DateTime    @updatedAt
+
+  @@index([workspaceId, status, createdAt])
+  @@index([requesterId, status])
+  @@index([folderId])
+}
+
+model DriveActivityLog {
+  id          String         @id @default(cuid())
+  workspaceId String         @default("default")
+  actorId     String?
+  actor       User?          @relation("DriveActivityActor", fields: [actorId], references: [id], onDelete: SetNull)
+  action      String
+  clientId    String?
+  client      DriveClient?   @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  folderId    String?
+  folder      DriveFolder?   @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  documentId  String?
+  document    DriveDocument? @relation(fields: [documentId], references: [id], onDelete: SetNull)
+  targetLabel String
+  ipAddress   String         @default("")
+  userAgent   String         @default("")
+  success     Boolean        @default(true)
+  metadata    String         @default("{}")
+  createdAt   DateTime       @default(now())
+
+  @@index([workspaceId, createdAt])
+  @@index([actorId, createdAt])
+  @@index([action])
+  @@index([clientId])
+}
+
+model DriveSecurityFinding {
+  id                String    @id @default(cuid())
+  workspaceId       String    @default("default")
+  findingType       String
+  severity          String    @default("MEDIUM") // LOW | MEDIUM | HIGH | CRITICAL
+  resourceType      String
+  resourceId        String?
+  resourceLabel     String
+  description       String
+  recommendedAction String
+  status            String    @default("OPEN") // OPEN | RESOLVED | DISMISSED
+  detectedAt        DateTime  @default(now())
+  resolvedAt        DateTime?
+  resolvedById      String?
+  resolvedBy        User?     @relation("DriveFindingResolver", fields: [resolvedById], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, status, severity])
+  @@index([detectedAt])
+}
+
+model DriveGoogleIntegration {
+  id                     String    @id @default(cuid())
+  workspaceId            String    @unique @default("default")
+  authMethod             String    @default("NONE") // NONE | OAUTH | SERVICE_ACCOUNT
+  status                 String    @default("NOT_CONNECTED") // NOT_CONNECTED | CONNECTED | SYNCING | SYNC_FAILED | TOKEN_EXPIRED | CONFIGURATION_REQUIRED
+  connectedEmail         String    @default("")
+  connectedDisplayName   String    @default("")
+  connectedById          String?
+  connectedAt            DateTime?
+  encryptedAccessToken   String    @default("")
+  accessTokenIv          String    @default("")
+  accessTokenTag         String    @default("")
+  encryptedRefreshToken  String    @default("")
+  refreshTokenIv         String    @default("")
+  refreshTokenTag        String    @default("")
+  tokenExpiresAt         DateTime?
+  oauthStateHash         String    @default("")
+  oauthStateExpiresAt    DateTime?
+  changesPageToken       String    @default("")
+  lastSyncedAt           DateTime?
+  lastHealthCheckAt      DateTime?
+  lastError              String    @default("")
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+}
+
+model DriveSyncJobLog {
+  id            String    @id @default(cuid())
+  workspaceId   String    @default("default")
+  sharedDriveId String?
+  clientId      String?
+  folderId      String?
+  documentId    String?
+  resourceType  String    // SHARED_DRIVE | CLIENT | FOLDER | DOCUMENT | PERMISSION
+  resourceLabel String
+  operation     String    // FULL_SYNC | INCREMENTAL_SYNC | FOLDER_MAP | DOCUMENT_SYNC | PERMISSION_SYNC | DRIFT_RECONCILE
+  direction     String    @default("BIDIRECTIONAL") // PULL | PUSH | BIDIRECTIONAL
+  status        String    // SYNCED | PENDING | SYNCING | CONFLICT | FAILED | REMOTE_DELETED
+  errorDetails  String    @default("")
+  actorId       String?
+  startedAt     DateTime  @default(now())
+  finishedAt    DateTime?
+
+  @@index([workspaceId, startedAt])
+  @@index([status])
+  @@index([sharedDriveId])
+  @@index([clientId])
 }

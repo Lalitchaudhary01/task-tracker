@@ -13,7 +13,15 @@ const hasCurrentModels = Boolean(
     'vaultShare' in existingPrisma &&
     'vaultItemVersion' in existingPrisma &&
     'vaultRecoveryKey' in existingPrisma &&
-    'vaultDevice' in existingPrisma
+    'vaultDevice' in existingPrisma &&
+    'driveClient' in existingPrisma &&
+    'driveFolder' in existingPrisma &&
+    'driveDocument' in existingPrisma &&
+    'driveSharedDrive' in existingPrisma &&
+    'driveFolderPermission' in existingPrisma &&
+    'driveAccessRequest' in existingPrisma &&
+    'driveActivityLog' in existingPrisma &&
+    'driveSecurityFinding' in existingPrisma
 );
 
 if (existingPrisma && !hasCurrentModels) {

@@ -21,7 +21,9 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (authReady && !isAuthenticated) {
       const target =
-        pathname && pathname.startsWith('/dashboard') && pathname !== '/dashboard'
+        pathname &&
+        (pathname.startsWith('/dashboard') || pathname.startsWith('/admin')) &&
+        pathname !== '/dashboard'
           ? `/login?next=${encodeURIComponent(pathname)}`
           : '/login';
       router.replace(target);

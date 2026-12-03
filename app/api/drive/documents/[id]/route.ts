@@ -1,0 +1,90 @@
+import { NextResponse } from 'next/server';
+import type { NextRequest } from 'next/server';
+import { prisma } from '@/lib/prisma';
+import { AuthError, requireAuth } from '@/lib/rbac';
+import { PREVIEWABLE_DOCUMENT_MIMES } from '@/features/drive-management/constants';
+import { recordDriveActivityLog } from '@/features/drive-management/lib/audit';
+import { readPrivateDriveObject } from '@/features/drive-management/lib/storage';
+import {
+  assertDriveFolderAccess,
+  touchFolderPermissionAccess,
+} from '@/features/drive-management/services/authorization.service';
+
+export async function GET(
+  request: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const user = await requireAuth();
+    const { id } = await context.params;
+    const mode = request.nextUrl.searchParams.get('mode') === 'preview' ? 'preview' : 'download';
+
+    const doc = await prisma.driveDocument.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        workspaceId: true,
+        clientId: true,
+        folderId: true,
+        name: true,
+        mimeType: true,
+        storageKey: true,
+        storageProvider: true,
+      },
+    });
+
+    if (!doc || doc.workspaceId !== 'default') {
+      return NextResponse.json({ error: 'Document not found.' }, { status: 404 });
+    }
+
+    const effectivePerm = await assertDriveFolderAccess(
+      user,
+      doc.folderId,
+      mode === 'download' ? 'DOWNLOAD' : 'VIEW',
+      'default'
+    );
+
+    if (!user.isAdmin && user.roleName !== 'ADMIN') {
+      await touchFolderPermissionAccess(user.id, effectivePerm, 'default');
+    }
+
+    if (doc.storageProvider !== 'LOCAL_PRIVATE' || !doc.storageKey) {
+      return NextResponse.json(
+        { error: 'Document file binary is not stored in local private storage.' },
+        { status: 422 }
+      );
+    }
+
+    const fileBytes = await readPrivateDriveObject(doc.storageKey);
+    const safeName = doc.name.replace(/["\r\n]/g, '_');
+    const disposition =
+      mode === 'preview' && PREVIEWABLE_DOCUMENT_MIMES.has(doc.mimeType)
+        ? 'inline'
+        : 'attachment';
+
+    await recordDriveActivityLog({
+      workspaceId: 'default',
+      actorId: user.id,
+      action: mode === 'download' ? 'DOCUMENT_DOWNLOADED' : 'DOCUMENT_PREVIEWED',
+      clientId: doc.clientId,
+      folderId: doc.folderId,
+      documentId: doc.id,
+      targetLabel: doc.name,
+    });
+
+    return new NextResponse(new Uint8Array(fileBytes), {
+      status: 200,
+      headers: {
+        'Content-Type': doc.mimeType,
+        'Content-Disposition': `${disposition}; filename="${safeName}"`,
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'private, no-store, max-age=0',
+      },
+    });
+  } catch (err) {
+    if (err instanceof AuthError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
+    return NextResponse.json({ error: 'Unable to retrieve document.' }, { status: 500 });
+  }
+}

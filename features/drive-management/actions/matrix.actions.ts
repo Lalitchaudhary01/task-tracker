@@ -1,0 +1,69 @@
+'use server';
+
+import { getActionErrorMessage, requireAdmin } from '@/lib/rbac';
+import type { ActionResult } from '@/types';
+import {
+  matrixDetailQuerySchema,
+  matrixFilterSchema,
+} from '../schemas';
+import {
+  loadPermissionDetails,
+  loadPermissionMatrixData,
+} from '../services/matrix.service';
+import type {
+  PermissionDetailsDTO,
+  PermissionMatrixResultDTO,
+  PermissionMatrixStatsDTO,
+} from '../types';
+
+export async function getPermissionMatrixAction(
+  rawFilters?: unknown
+): Promise<ActionResult<PermissionMatrixResultDTO>> {
+  try {
+    await requireAdmin();
+    const parsed = matrixFilterSchema.safeParse(rawFilters ?? {});
+    if (!parsed.success) {
+      return { ok: false, error: 'Invalid Permission Matrix filter parameters.' };
+    }
+    const data = await loadPermissionMatrixData(parsed.data);
+    return { ok: true, data };
+  } catch (err) {
+    return { ok: false, error: getActionErrorMessage(err) };
+  }
+}
+
+export async function getPermissionMatrixStatsAction(): Promise<
+  ActionResult<PermissionMatrixStatsDTO>
+> {
+  try {
+    await requireAdmin();
+    const data = await loadPermissionMatrixData({ workspaceId: 'default', page: 1, pageSize: 5 });
+    return { ok: true, data: data.stats };
+  } catch (err) {
+    return { ok: false, error: getActionErrorMessage(err) };
+  }
+}
+
+export async function getPermissionDetailsAction(
+  rawQuery: unknown
+): Promise<ActionResult<PermissionDetailsDTO>> {
+  try {
+    await requireAdmin();
+    const parsed = matrixDetailQuerySchema.safeParse(rawQuery);
+    if (!parsed.success) {
+      return { ok: false, error: 'Invalid permission detail query.' };
+    }
+    const details = await loadPermissionDetails({
+      userId: parsed.data.userId,
+      folderId: parsed.data.folderId,
+      capability: parsed.data.capability ?? null,
+      workspaceId: 'default',
+    });
+    if (!details) {
+      return { ok: false, error: 'Employee or folder assignment record not found.' };
+    }
+    return { ok: true, data: details };
+  } catch (err) {
+    return { ok: false, error: getActionErrorMessage(err) };
+  }
+}

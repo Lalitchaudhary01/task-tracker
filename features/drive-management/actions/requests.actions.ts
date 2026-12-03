@@ -1,0 +1,518 @@
+'use server';
+
+import { prisma } from '@/lib/prisma';
+import { getActionErrorMessage, requireAdmin, requireAuth } from '@/lib/rbac';
+import type { ActionResult } from '@/types';
+import { recordDriveActivityLog } from '../lib/audit';
+import { syncSinglePermissionWithGoogle } from '../lib/google-drive/sync';
+import {
+  notifyEmployeeOfRequestDecision,
+  notifyWorkspaceAdminsOfAccessRequest,
+} from '../lib/notifications';
+import {
+  adminRequestsFilterSchema,
+  approveAccessRequestSchema,
+  cancelAccessRequestSchema,
+  rejectAccessRequestSchema,
+  submitAccessRequestSchema,
+} from '../schemas';
+import {
+  loadAdminRequestsData,
+  loadEmployeeRequestsData,
+  serializeRequestedCapabilities,
+} from '../services/requests.service';
+import type {
+  AdminAccessRequestsDataDTO,
+  EmployeeRequestsPageDataDTO,
+} from '../types';
+
+const WORKSPACE_ID = 'default';
+
+export async function listEmployeeAccessRequestsAction(): Promise<
+  ActionResult<EmployeeRequestsPageDataDTO>
+> {
+  try {
+    const user = await requireAuth();
+    const data = await loadEmployeeRequestsData(user.id, WORKSPACE_ID);
+    return { ok: true, data };
+  } catch (err) {
+    return { ok: false, error: getActionErrorMessage(err) };
+  }
+}
+
+export async function submitAccessRequestAction(
+  rawInput: unknown
+): Promise<ActionResult<{ requestId: string }>> {
+  try {
+    const user = await requireAuth();
+    const parsed = submitAccessRequestSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error: parsed.error.issues[0]?.message ?? 'Invalid access request details.',
+      };
+    }
+
+    const { clientId, folderId, capabilities, requestedDurationDays, reason } =
+      parsed.data;
+
+    const [client, folder, existingPending] = await Promise.all([
+      prisma.driveClient.findUnique({
+        where: { id: clientId },
+        select: { id: true, workspaceId: true, name: true, status: true },
+      }),
+      prisma.driveFolder.findUnique({
+        where: { id: folderId },
+        select: { id: true, workspaceId: true, clientId: true, path: true, isArchived: true },
+      }),
+      prisma.driveAccessRequest.findFirst({
+        where: {
+          workspaceId: WORKSPACE_ID,
+          requesterId: user.id,
+          folderId,
+          status: 'PENDING',
+        },
+        select: { id: true },
+      }),
+    ]);
+
+    if (!client || client.workspaceId !== WORKSPACE_ID || client.status !== 'ACTIVE') {
+      return { ok: false, error: 'Selected client is unavailable in this workspace.' };
+    }
+    if (
+      !folder ||
+      folder.workspaceId !== WORKSPACE_ID ||
+      folder.clientId !== client.id ||
+      folder.isArchived
+    ) {
+      return { ok: false, error: 'Selected folder does not belong to the chosen client.' };
+    }
+    if (existingPending) {
+      return {
+        ok: false,
+        error: 'You already have an open pending access request for this folder.',
+      };
+    }
+
+    const normalizedCapabilities = { ...capabilities, canView: true };
+    const serialized = serializeRequestedCapabilities(normalizedCapabilities);
+    const requestExpiry = requestedDurationDays
+      ? new Date(Date.now() + requestedDurationDays * 24 * 60 * 60 * 1000)
+      : null;
+
+    const created = await prisma.driveAccessRequest.create({
+      data: {
+        workspaceId: WORKSPACE_ID,
+        requesterId: user.id,
+        clientId: client.id,
+        folderId: folder.id,
+        requestedPermissions: serialized,
+        requestedDurationDays,
+        reason,
+        status: 'PENDING',
+        expiresAt: requestExpiry,
+      },
+    });
+
+    await Promise.all([
+      recordDriveActivityLog({
+        workspaceId: WORKSPACE_ID,
+        actorId: user.id,
+        action: 'ACCESS_REQUEST_SUBMITTED',
+        clientId: client.id,
+        folderId: folder.id,
+        targetLabel: `${user.name} requested [${serialized}] on ${folder.path}`,
+        metadata: {
+          requestId: created.id,
+          requestedPermissions: serialized,
+          requestedDurationDays,
+        },
+      }),
+      notifyWorkspaceAdminsOfAccessRequest({
+        requestId: created.id,
+        requesterName: user.name,
+        clientName: client.name,
+        folderPath: folder.path,
+      }),
+    ]);
+
+    return { ok: true, data: { requestId: created.id } };
+  } catch (err) {
+    return { ok: false, error: getActionErrorMessage(err) };
+  }
+}
+
+export async function cancelAccessRequestAction(
+  rawInput: unknown
+): Promise<ActionResult<{ requestId: string }>> {
+  try {
+    const user = await requireAuth();
+    const parsed = cancelAccessRequestSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      return { ok: false, error: 'Invalid request cancellation payload.' };
+    }
+
+    const req = await prisma.driveAccessRequest.findUnique({
+      where: { id: parsed.data.requestId },
+      include: { folder: { select: { path: true } } },
+    });
+
+    if (!req || req.workspaceId !== WORKSPACE_ID) {
+      return { ok: false, error: 'Access request not found.' };
+    }
+    if (req.requesterId !== user.id) {
+      return {
+        ok: false,
+        error: 'Only the requesting employee can cancel a pending request.',
+      };
+    }
+    if (req.status !== 'PENDING') {
+      return {
+        ok: false,
+        error: `Cannot cancel a request whose status is already ${req.status}.`,
+      };
+    }
+
+    await prisma.driveAccessRequest.update({
+      where: { id: req.id },
+      data: { status: 'CANCELLED', reviewedAt: new Date() },
+    });
+
+    await Promise.all([
+      recordDriveActivityLog({
+        workspaceId: WORKSPACE_ID,
+        actorId: user.id,
+        action: 'ACCESS_REQUEST_CANCELLED',
+        clientId: req.clientId,
+        folderId: req.folderId,
+        targetLabel: `${user.name} cancelled request for ${req.folder.path}`,
+        metadata: { requestId: req.id },
+      }),
+      notifyEmployeeOfRequestDecision({
+        requesterId: user.id,
+        requestId: req.id,
+        decision: 'CANCELLED',
+        folderPath: req.folder.path,
+      }),
+    ]);
+
+    return { ok: true, data: { requestId: req.id } };
+  } catch (err) {
+    return { ok: false, error: getActionErrorMessage(err) };
+  }
+}
+
+export async function listAdminAccessRequestsAction(
+  rawFilters?: unknown
+): Promise<ActionResult<AdminAccessRequestsDataDTO>> {
+  try {
+    await requireAdmin();
+    const parsed = adminRequestsFilterSchema.safeParse(rawFilters ?? {});
+    if (!parsed.success) {
+      return { ok: false, error: 'Invalid request filter parameters.' };
+    }
+    const data = await loadAdminRequestsData(parsed.data);
+    return { ok: true, data };
+  } catch (err) {
+    return { ok: false, error: getActionErrorMessage(err) };
+  }
+}
+
+export async function approveAccessRequestAction(rawInput: unknown): Promise<
+  ActionResult<{
+    requestId: string;
+    permissionId: string;
+    googleSyncStatus: 'NOT_APPLICABLE' | 'SYNCED' | 'FAILED';
+    googleSyncError: string;
+  }>
+> {
+  try {
+    const admin = await requireAdmin();
+    const parsed = approveAccessRequestSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error: parsed.error.issues[0]?.message ?? 'Invalid approval payload.',
+      };
+    }
+
+    const {
+      requestId,
+      approvedCapabilities,
+      inheritChildren,
+      isOverride,
+      expiresAt,
+      internalNote,
+    } = parsed.data;
+
+    const expiryDate = expiresAt ? new Date(expiresAt) : null;
+    if (expiryDate && expiryDate <= new Date()) {
+      return { ok: false, error: 'Approved expiration timestamp must be in the future.' };
+    }
+
+    const req = await prisma.driveAccessRequest.findUnique({
+      where: { id: requestId },
+      include: {
+        requester: { select: { id: true, name: true, status: true } },
+        client: { select: { id: true, workspaceId: true, name: true } },
+        folder: {
+          select: {
+            id: true,
+            workspaceId: true,
+            clientId: true,
+            path: true,
+            isArchived: true,
+            googleFolderId: true,
+          },
+        },
+      },
+    });
+
+    if (!req || req.workspaceId !== WORKSPACE_ID) {
+      return { ok: false, error: 'Access request not found in this workspace.' };
+    }
+    if (req.status !== 'PENDING') {
+      return { ok: false, error: `Request is already ${req.status}.` };
+    }
+    if (req.requester.status !== 'ACTIVE') {
+      return { ok: false, error: 'Requesting employee account is inactive.' };
+    }
+    if (
+      req.client.workspaceId !== WORKSPACE_ID ||
+      req.folder.workspaceId !== WORKSPACE_ID ||
+      req.folder.clientId !== req.clientId ||
+      req.folder.isArchived
+    ) {
+      return { ok: false, error: 'Target folder or client is no longer active.' };
+    }
+
+    const normalizedCaps = { ...approvedCapabilities, canView: true };
+    const serializedApproved = serializeRequestedCapabilities(normalizedCaps);
+    const now = new Date();
+
+    const { permissionId } = await prisma.$transaction(async (tx) => {
+      const updatedReq = await tx.driveAccessRequest.updateMany({
+        where: { id: req.id, status: 'PENDING' },
+        data: {
+          status: 'APPROVED',
+          approvedPermissions: serializedApproved,
+          reviewedById: admin.id,
+          reviewedAt: now,
+          internalNote,
+          expiresAt: expiryDate,
+        },
+      });
+      if (updatedReq.count !== 1) {
+        throw new Error('Request was already reviewed concurrently.');
+      }
+
+      const perm = await tx.driveFolderPermission.upsert({
+        where: {
+          folderId_userId: { folderId: req.folderId, userId: req.requesterId },
+        },
+        create: {
+          workspaceId: WORKSPACE_ID,
+          clientId: req.clientId,
+          folderId: req.folderId,
+          userId: req.requesterId,
+          assignedById: admin.id,
+          canView: normalizedCaps.canView,
+          canUpload: normalizedCaps.canUpload,
+          canEdit: normalizedCaps.canEdit,
+          canDownload: normalizedCaps.canDownload,
+          canDelete: normalizedCaps.canDelete,
+          canShare: normalizedCaps.canShare,
+          inheritChildren,
+          isOverride,
+          expiresAt: expiryDate,
+          revokedAt: null,
+        },
+        update: {
+          assignedById: admin.id,
+          canView: normalizedCaps.canView,
+          canUpload: normalizedCaps.canUpload,
+          canEdit: normalizedCaps.canEdit,
+          canDownload: normalizedCaps.canDownload,
+          canDelete: normalizedCaps.canDelete,
+          canShare: normalizedCaps.canShare,
+          inheritChildren,
+          isOverride,
+          expiresAt: expiryDate,
+          revokedAt: null,
+        },
+      });
+
+      return { permissionId: perm.id };
+    });
+
+    // Trigger remote Google Drive permission sync when mapped & connected
+    const syncRes = await syncSinglePermissionWithGoogle({
+      permissionId,
+      actorId: admin.id,
+      workspaceId: WORKSPACE_ID,
+    });
+
+    const googleSyncStatus: 'NOT_APPLICABLE' | 'SYNCED' | 'FAILED' = syncRes.skipped
+      ? 'NOT_APPLICABLE'
+      : syncRes.synced
+        ? 'SYNCED'
+        : 'FAILED';
+    const googleSyncError = syncRes.error ?? '';
+
+    await prisma.driveAccessRequest.update({
+      where: { id: req.id },
+      data: {
+        googleSyncStatus,
+        googleSyncError: googleSyncError.slice(0, 400),
+      },
+    });
+
+    await Promise.all([
+      recordDriveActivityLog({
+        workspaceId: WORKSPACE_ID,
+        actorId: admin.id,
+        action: 'ACCESS_REQUEST_APPROVED',
+        clientId: req.clientId,
+        folderId: req.folderId,
+        targetLabel: `${req.requester.name} -> ${req.folder.path} [${serializedApproved}]`,
+        metadata: {
+          requestId: req.id,
+          affectedUserId: req.requesterId,
+          affectedUserName: req.requester.name,
+          approvedPermissions: serializedApproved,
+          googleSyncStatus,
+          expiresAt: expiryDate?.toISOString() ?? null,
+        },
+      }),
+      notifyEmployeeOfRequestDecision({
+        requesterId: req.requesterId,
+        requestId: req.id,
+        decision: 'APPROVED',
+        folderPath: req.folder.path,
+        internalNote,
+      }),
+    ]);
+
+    return {
+      ok: true,
+      data: {
+        requestId: req.id,
+        permissionId,
+        googleSyncStatus,
+        googleSyncError,
+      },
+    };
+  } catch (err) {
+    return { ok: false, error: getActionErrorMessage(err) };
+  }
+}
+
+export async function rejectAccessRequestAction(
+  rawInput: unknown
+): Promise<ActionResult<{ requestId: string }>> {
+  try {
+    const admin = await requireAdmin();
+    const parsed = rejectAccessRequestSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error: parsed.error.issues[0]?.message ?? 'Invalid rejection payload.',
+      };
+    }
+
+    const req = await prisma.driveAccessRequest.findUnique({
+      where: { id: parsed.data.requestId },
+      include: {
+        requester: { select: { id: true, name: true } },
+        folder: { select: { path: true } },
+      },
+    });
+
+    if (!req || req.workspaceId !== WORKSPACE_ID) {
+      return { ok: false, error: 'Access request not found.' };
+    }
+    if (req.status !== 'PENDING') {
+      return { ok: false, error: `Request is already ${req.status}.` };
+    }
+
+    await prisma.driveAccessRequest.update({
+      where: { id: req.id },
+      data: {
+        status: 'REJECTED',
+        reviewedById: admin.id,
+        reviewedAt: new Date(),
+        internalNote: parsed.data.internalNote,
+      },
+    });
+
+    await Promise.all([
+      recordDriveActivityLog({
+        workspaceId: WORKSPACE_ID,
+        actorId: admin.id,
+        action: 'ACCESS_REQUEST_REJECTED',
+        clientId: req.clientId,
+        folderId: req.folderId,
+        targetLabel: `${req.requester.name} -> ${req.folder.path}`,
+        metadata: {
+          requestId: req.id,
+          affectedUserId: req.requesterId,
+          affectedUserName: req.requester.name,
+        },
+      }),
+      notifyEmployeeOfRequestDecision({
+        requesterId: req.requesterId,
+        requestId: req.id,
+        decision: 'REJECTED',
+        folderPath: req.folder.path,
+        internalNote: parsed.data.internalNote,
+      }),
+    ]);
+
+    return { ok: true, data: { requestId: req.id } };
+  } catch (err) {
+    return { ok: false, error: getActionErrorMessage(err) };
+  }
+}
+
+export async function retryRequestGoogleSyncAction(requestId: string): Promise<
+  ActionResult<{ googleSyncStatus: 'NOT_APPLICABLE' | 'SYNCED' | 'FAILED'; error: string }>
+> {
+  try {
+    const admin = await requireAdmin();
+    const req = await prisma.driveAccessRequest.findUnique({
+      where: { id: requestId },
+    });
+    if (!req || req.workspaceId !== WORKSPACE_ID || req.status !== 'APPROVED') {
+      return { ok: false, error: 'Approved request not found.' };
+    }
+
+    const perm = await prisma.driveFolderPermission.findUnique({
+      where: { folderId_userId: { folderId: req.folderId, userId: req.requesterId } },
+    });
+    if (!perm) {
+      return { ok: false, error: 'Corresponding application permission record missing.' };
+    }
+
+    const res = await syncSinglePermissionWithGoogle({
+      permissionId: perm.id,
+      actorId: admin.id,
+      workspaceId: WORKSPACE_ID,
+    });
+
+    const status: 'NOT_APPLICABLE' | 'SYNCED' | 'FAILED' = res.skipped
+      ? 'NOT_APPLICABLE'
+      : res.synced
+        ? 'SYNCED'
+        : 'FAILED';
+    const error = res.error ?? '';
+
+    await prisma.driveAccessRequest.update({
+      where: { id: req.id },
+      data: { googleSyncStatus: status, googleSyncError: error.slice(0, 400) },
+    });
+
+    return { ok: true, data: { googleSyncStatus: status, error } };
+  } catch (err) {
+    return { ok: false, error: getActionErrorMessage(err) };
+  }
+}

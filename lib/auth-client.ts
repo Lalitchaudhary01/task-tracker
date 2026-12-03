@@ -61,7 +61,8 @@ export function isRouteAllowedForUser(
   if (
     pathname.startsWith('/dashboard/notifications') ||
     pathname.startsWith('/dashboard/profile') ||
-    pathname.startsWith('/dashboard/passwords')
+    pathname.startsWith('/dashboard/passwords') ||
+    pathname.startsWith('/dashboard/my-drive')
   ) {
     return true;
   }
@@ -73,6 +74,9 @@ export function isRouteAllowedForUser(
   }
   if (pathname.startsWith('/dashboard/audit-logs')) {
     return false; // ADMIN only
+  }
+  if (pathname.startsWith('/admin')) {
+    return false; // Admin Panel & Drive Management routes require ADMIN authority by default
   }
   if (pathname.startsWith('/dashboard/settings')) {
     return hasClientPermission(user, 'settings.view') || hasClientPermission(user, 'settings.manage');

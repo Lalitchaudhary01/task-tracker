@@ -7,20 +7,29 @@ import { usePathname, useRouter } from 'next/navigation';
 import {
   BarChart3,
   Bell,
+  Building2,
   Check,
   CheckSquare,
   ChevronDown,
   FileSpreadsheet,
   FolderKanban,
+  FolderTree,
+  HardDrive,
+  History,
+  Inbox,
   KeyRound,
   LayoutDashboard,
   ListTodo,
+  Lock,
   LogOut,
   PanelLeftClose,
   PanelLeftOpen,
   ScrollText,
   Settings,
+  Share2,
+  ShieldAlert,
   ShieldCheck,
+  Table2,
   UserCircle,
   UserCog,
   Users,
@@ -80,7 +89,7 @@ export function SidebarContent({
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 
-  const { primaryItems, adminItems } = useMemo(() => {
+  const { primaryItems, adminItems, driveItems, myDriveItems } = useMemo(() => {
     const role = activeRole ?? 'EMPLOYEE';
 
     if (role === 'ADMIN' || currentMember?.isAdminRole) {
@@ -93,6 +102,19 @@ export function SidebarContent({
           { label: 'Reports', href: '/dashboard/reports', icon: FileSpreadsheet },
           { label: 'Password Manager', href: '/dashboard/passwords', icon: KeyRound },
         ] as NavItem[],
+        driveItems: [
+          { label: 'Drive Overview', href: '/admin/drive-management', icon: HardDrive },
+          { label: 'Clients', href: '/admin/drive-management/clients', icon: Building2 },
+          { label: 'Folders & Documents', href: '/admin/drive-management/folders', icon: FolderTree },
+          { label: 'Access Management', href: '/admin/drive-management/access', icon: Lock },
+          { label: 'Permission Matrix', href: '/admin/drive-management/permissions', icon: Table2 },
+          { label: 'Team Access', href: '/admin/drive-management/team', icon: Users },
+          { label: 'Shared Drives', href: '/admin/drive-management/shared-drives', icon: Share2 },
+          { label: 'Access Requests', href: '/admin/drive-management/requests', icon: Inbox },
+          { label: 'Activity Logs', href: '/admin/drive-management/activity', icon: History },
+          { label: 'Security & Audit', href: '/admin/drive-management/security', icon: ShieldAlert },
+        ] as NavItem[],
+        myDriveItems: [] as NavItem[],
         adminItems: [
           { label: 'User Management', href: '/dashboard/users', icon: UserCog },
           {
@@ -119,6 +141,11 @@ export function SidebarContent({
           { label: 'Analytics', href: '/dashboard/analytics', icon: BarChart3 },
           { label: 'Reports', href: '/dashboard/reports', icon: FileSpreadsheet },
         ] as NavItem[],
+        driveItems: [] as NavItem[],
+        myDriveItems: [
+          { label: 'My Drive', href: '/dashboard/my-drive', icon: HardDrive },
+          { label: 'Access Requests', href: '/dashboard/my-drive/requests', icon: Inbox },
+        ] as NavItem[],
       };
     }
 
@@ -132,6 +159,11 @@ export function SidebarContent({
           { label: 'Password Manager', href: '/dashboard/passwords', icon: KeyRound },
         ] as NavItem[],
         adminItems: [] as NavItem[],
+        driveItems: [] as NavItem[],
+        myDriveItems: [
+          { label: 'My Drive', href: '/dashboard/my-drive', icon: HardDrive },
+          { label: 'Access Requests', href: '/dashboard/my-drive/requests', icon: Inbox },
+        ] as NavItem[],
       };
     }
 
@@ -151,6 +183,11 @@ export function SidebarContent({
             badge: unreadCount > 0 ? unreadCount : undefined,
           },
           { label: 'Profile', href: '/dashboard/profile', icon: UserCircle },
+        ] as NavItem[],
+        driveItems: [] as NavItem[],
+        myDriveItems: [
+          { label: 'My Drive', href: '/dashboard/my-drive', icon: HardDrive },
+          { label: 'Access Requests', href: '/dashboard/my-drive/requests', icon: Inbox },
         ] as NavItem[],
       };
     }
@@ -177,6 +214,11 @@ export function SidebarContent({
           { label: 'Password Manager', href: '/dashboard/passwords', icon: KeyRound },
         ] as NavItem[],
         adminItems: [] as NavItem[],
+        driveItems: [] as NavItem[],
+        myDriveItems: [
+          { label: 'My Drive', href: '/dashboard/my-drive', icon: HardDrive },
+          { label: 'Access Requests', href: '/dashboard/my-drive/requests', icon: Inbox },
+        ] as NavItem[],
       };
     }
 
@@ -226,11 +268,21 @@ export function SidebarContent({
       icon: UserCircle,
     });
 
-    return { primaryItems: customPrimary, adminItems: customSecondary };
+    return {
+      primaryItems: customPrimary,
+      adminItems: customSecondary,
+      driveItems: [] as NavItem[],
+      myDriveItems: [
+        { label: 'My Drive', href: '/dashboard/my-drive', icon: HardDrive },
+        { label: 'Access Requests', href: '/dashboard/my-drive/requests', icon: Inbox },
+      ] as NavItem[],
+    };
   }, [activeRole, currentMember, permissions, unreadCount]);
 
   const isActiveRoute = (href: string) => {
-    if (href === '/dashboard') return pathname === '/dashboard';
+    if (href === '/dashboard' || href === '/admin/drive-management') {
+      return pathname === href;
+    }
     return pathname === href || pathname.startsWith(`${href}/`);
   };
 
@@ -393,6 +445,28 @@ export function SidebarContent({
           )}
           <div className="space-y-0.5">{primaryItems.map(renderNavLink)}</div>
         </div>
+
+        {myDriveItems.length > 0 && (
+          <div>
+            {!collapsed && (
+              <div className="mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                My Drive
+              </div>
+            )}
+            <div className="space-y-0.5">{myDriveItems.map(renderNavLink)}</div>
+          </div>
+        )}
+
+        {driveItems.length > 0 && (
+          <div>
+            {!collapsed && (
+              <div className="mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                Drive Management
+              </div>
+            )}
+            <div className="space-y-0.5">{driveItems.map(renderNavLink)}</div>
+          </div>
+        )}
 
         {adminItems.length > 0 && (
           <div>
