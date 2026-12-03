@@ -54,6 +54,7 @@ export interface TaskScopeTarget {
   projectId: string;
   assigneeId: string;
   assignedById: string;
+  taskSource?: string | null;
 }
 
 const AUTH_CACHE_TTL_MS = 4000;
@@ -334,9 +335,10 @@ export function canAccessTask(
 
 /** Returns true when a task was created by and assigned to the same user. */
 export function isSelfAssignedTask(
-  task: Pick<TaskScopeTarget, 'assigneeId' | 'assignedById'>,
+  task: Pick<TaskScopeTarget, 'assigneeId' | 'assignedById' | 'taskSource'>,
   userId: string
 ): boolean {
+  if (task.taskSource === 'ADMIN_ASSIGNED') return false;
   return task.assignedById === userId && task.assigneeId === userId;
 }
 

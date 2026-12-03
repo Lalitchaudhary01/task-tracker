@@ -154,6 +154,12 @@ export interface DbTaskWithRelations {
   status: string;
   startDate: string;
   dueDate: string;
+  plannedDate?: string | null;
+  taskSource?: string;
+  completedAt?: Date | string | null;
+  carriedForwardFromId?: string | null;
+  estimatedMinutes?: number | null;
+  plannerNotes?: string;
   createdAt: string;
   attachments: Array<{
     id: string;
@@ -199,6 +205,15 @@ export function serializeTask(t: DbTaskWithRelations): Task {
     status: t.status as TaskStatus,
     startDate: t.startDate,
     dueDate: t.dueDate,
+    plannedDate: t.plannedDate ?? t.startDate,
+    taskSource: t.taskSource === 'SELF_ASSIGNED' ? 'SELF_ASSIGNED' : 'ADMIN_ASSIGNED',
+    completedAt:
+      t.completedAt instanceof Date
+        ? t.completedAt.toISOString()
+        : t.completedAt ?? null,
+    carriedForwardFromId: t.carriedForwardFromId ?? null,
+    estimatedMinutes: t.estimatedMinutes ?? null,
+    plannerNotes: t.plannerNotes ?? '',
     createdAt: t.createdAt,
     attachments: t.attachments.map((a) => ({
       id: a.id,

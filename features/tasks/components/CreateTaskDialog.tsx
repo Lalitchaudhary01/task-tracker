@@ -105,9 +105,13 @@ function TaskFormBody({
   );
   const [status, setStatus] = useState<TaskStatus>(editingTask?.status ?? 'Todo');
   const [startDate, setStartDate] = useState(
-    editingTask?.startDate ?? todayYmd
+    editingTask?.plannedDate ?? editingTask?.startDate ?? todayYmd
   );
   const [dueDate, setDueDate] = useState(editingTask?.dueDate ?? todayYmd);
+  const [estimatedMinutes, setEstimatedMinutes] = useState<string>(
+    editingTask?.estimatedMinutes ? String(editingTask.estimatedMinutes) : ''
+  );
+  const [plannerNotes, setPlannerNotes] = useState(editingTask?.plannerNotes ?? '');
   const [attachments, setAttachments] = useState<Attachment[]>(
     editingTask?.attachments ?? []
   );
@@ -142,6 +146,9 @@ function TaskFormBody({
     }
 
     if (editingTask) {
+      const parsedMinutes = estimatedMinutes.trim()
+        ? Math.max(1, Math.min(1440, Number(estimatedMinutes)))
+        : null;
       const ok = await updateTask(editingTask.id, {
         title: title.trim(),
         description: description.trim(),
@@ -149,8 +156,11 @@ function TaskFormBody({
         ...(permissions.canAssignTask ? { assigneeId } : {}),
         priority,
         status,
-        startDate,
-        dueDate,
+        startDate: startDate || todayYmd,
+        dueDate: dueDate || startDate || todayYmd,
+        plannedDate: startDate || todayYmd,
+        estimatedMinutes: Number.isFinite(parsedMinutes) ? parsedMinutes : null,
+        plannerNotes: plannerNotes.trim(),
         attachments,
       });
       if (ok) {
@@ -162,6 +172,9 @@ function TaskFormBody({
         onDone();
       }
     } else {
+      const parsedMinutes = estimatedMinutes.trim()
+        ? Math.max(1, Math.min(1440, Number(estimatedMinutes)))
+        : null;
       const created = await createTask({
         title: title.trim(),
         description: description.trim(),
@@ -169,8 +182,11 @@ function TaskFormBody({
         assigneeId: permissions.canAssignTask ? assigneeId : currentUserId,
         priority,
         status,
-        startDate,
-        dueDate,
+        startDate: startDate || todayYmd,
+        dueDate: dueDate || startDate || todayYmd,
+        plannedDate: startDate || todayYmd,
+        estimatedMinutes: Number.isFinite(parsedMinutes) ? parsedMinutes : null,
+        plannerNotes: plannerNotes.trim(),
         attachments,
       });
       if (created) onDone();
@@ -222,7 +238,10 @@ function TaskFormBody({
             onChange={(e) => handleProjectChange(e.target.value)}
             className="h-9 w-full min-w-0 rounded-[10px] border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-[#635BDB] focus:outline-none focus:ring-2 focus:ring-[#635BDB]/15"
           >
-            {projects.length === 0 ? (
+            {!permissions.canAssignTask && (
+              <option value="__personal__">My Daily Plan (Personal)</option>
+            )}
+            {projects.length === 0 && permissions.canAssignTask ? (
               <option value="__personal__">My Daily Plan</option>
             ) : (
               projects.map((p) => (
@@ -311,7 +330,7 @@ function TaskFormBody({
 
         <div className="min-w-0">
           <label className="block text-xs font-medium text-slate-700 mb-1.5">
-            Start Date
+            Planned Date
           </label>
           <input
             type="date"
@@ -323,7 +342,7 @@ function TaskFormBody({
 
         <div className="min-w-0">
           <label className="block text-xs font-medium text-slate-700 mb-1.5">
-            Due Date
+            Due Date <span className="text-[11px] font-normal text-slate-400">(optional)</span>
           </label>
           <input
             type="date"
@@ -331,6 +350,35 @@ function TaskFormBody({
             onChange={(e) => setDueDate(e.target.value)}
             className="h-9 w-full min-w-0 max-w-full rounded-[10px] border border-slate-200 px-3 text-sm text-slate-900 focus:border-[#635BDB] focus:outline-none focus:ring-2 focus:ring-[#635BDB]/15"
           />
+        </div>
+
+        <div className="min-w-0 sm:col-span-2 grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+          <div className="min-w-0">
+            <label className="block text-xs font-medium text-slate-700 mb-1.5">
+              Estimated Time <span className="text-[11px] font-normal text-slate-400">(minutes, optional)</span>
+            </label>
+            <input
+              type="number"
+              min={1}
+              max={1440}
+              value={estimatedMinutes}
+              onChange={(e) => setEstimatedMinutes(e.target.value)}
+              placeholder="e.g., 45"
+              className="h-9 w-full rounded-[10px] border border-slate-200 px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#635BDB] focus:outline-none focus:ring-2 focus:ring-[#635BDB]/15"
+            />
+          </div>
+          <div className="min-w-0">
+            <label className="block text-xs font-medium text-slate-700 mb-1.5">
+              Daily Notes <span className="text-[11px] font-normal text-slate-400">(optional)</span>
+            </label>
+            <input
+              type="text"
+              value={plannerNotes}
+              onChange={(e) => setPlannerNotes(e.target.value)}
+              placeholder="Short reminder or checklist note..."
+              className="h-9 w-full rounded-[10px] border border-slate-200 px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#635BDB] focus:outline-none focus:ring-2 focus:ring-[#635BDB]/15"
+            />
+          </div>
         </div>
       </div>
 

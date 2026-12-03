@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
+import Link from 'next/link';
 import {
   ArrowUpDown,
   CalendarCheck2,
@@ -18,7 +19,9 @@ import {
   NotebookPen,
   Plus,
   RotateCcw,
+  Sun,
   Trash2,
+  Users,
 } from 'lucide-react';
 import { useWorkspace } from '@/features/providers';
 import { canDeleteTaskItem, canEditTaskItem, isSelfAssignedTask } from '@/lib/auth-client';
@@ -26,6 +29,7 @@ import { todayYmdLocal } from '@/lib/domain-helpers';
 import { PageHeader } from '@/components/common/PageHeader';
 import { SearchInput } from '@/components/common/SearchInput';
 import { FilterDropdown } from '@/components/common/FilterDropdown';
+import { Modal } from '@/components/common/Modal';
 import { OverduePill, StatusBadge } from '@/components/common/StatusBadge';
 import { PriorityBadge } from '@/components/common/PriorityBadge';
 import { UserAvatar } from '@/components/common/UserAvatar';
@@ -34,6 +38,7 @@ import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { PanelLoadingFallback } from '@/components/common/LazyFallback';
 import { TaskInlineComments } from './TaskInlineComments';
 import { TaskNotepad } from './TaskNotepad';
+import { getMyDaySummaryAction, type MyDaySummaryDTO } from '../actions/planner.actions';
 
 const TaskKanbanBoard = dynamic(
   () => import('./TaskKanbanBoard').then((m) => m.TaskKanbanBoard),
@@ -99,6 +104,7 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
   const [priorityFilter, setPriorityFilter] = useState('all');
   const [projectFilter, setProjectFilter] = useState('all');
   const [assigneeFilter, setAssigneeFilter] = useState('all');
+  const [sourceFilter, setSourceFilter] = useState('all');
   const [dueFilter, setDueFilter] = useState('all');
   const [sortKey, setSortKey] = useState<SortKey>('dueDate');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
@@ -109,6 +115,9 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
   const [quickPriority, setQuickPriority] = useState<Priority>('Medium');
   const [quickProjectId, setQuickProjectId] = useState('');
   const [quickAdding, setQuickAdding] = useState(false);
+  const [showEmpSummaries, setShowEmpSummaries] = useState(false);
+  const [inspectedSummary, setInspectedSummary] = useState<MyDaySummaryDTO | null>(null);
+  const [loadingEmpSummary, setLoadingEmpSummary] = useState(false);
 
   const toggleExpandedTask = (taskId: string) => {
     setExpandedTaskIds((prev) => {
@@ -148,6 +157,11 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
         if (!onlyMine && assigneeFilter !== 'all' && t.assigneeId !== assigneeFilter) {
           return false;
         }
+        if (sourceFilter !== 'all') {
+          const isSelf = isSelfAssignedTask(t, t.assigneeId);
+          if (sourceFilter === 'SELF_ASSIGNED' && !isSelf) return false;
+          if (sourceFilter === 'ADMIN_ASSIGNED' && isSelf) return false;
+        }
         if (dueFilter === 'overdue' && !isTaskOverdue(t, todayYmd)) return false;
         if (dueFilter === 'today' && t.dueDate !== todayYmd) return false;
         if (dueFilter === 'week' && !isDueWithinDays(t.dueDate, 7, todayYmd)) return false;
@@ -183,6 +197,7 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
     priorityFilter,
     projectFilter,
     assigneeFilter,
+    sourceFilter,
     dueFilter,
     sortKey,
     sortDir,
@@ -190,6 +205,56 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
     todayYmd,
     getProjectById,
   ]);
+
+  const employeeDailyRows = useMemo(() => {
+    if (onlyMine) return [];
+    const map = new Map<
+      string,
+      {
+        userId: string;
+        name: string;
+        roleTitle: string;
+        plannedToday: number;
+        completedToday: number;
+        selfCreatedTotal: number;
+      }
+    >();
+    for (const t of baseTasks) {
+      const m = getMemberById(t.assigneeId);
+      if (!m) continue;
+      const cur = map.get(t.assigneeId) ?? {
+        userId: t.assigneeId,
+        name: m.name,
+        roleTitle: m.roleTitle,
+        plannedToday: 0,
+        completedToday: 0,
+        selfCreatedTotal: 0,
+      };
+      const isSelf = isSelfAssignedTask(t, t.assigneeId);
+      if (isSelf) cur.selfCreatedTotal += 1;
+      const planDate = t.plannedDate || t.startDate || t.createdAt.slice(0, 10);
+      if (planDate === todayYmd || t.dueDate === todayYmd) {
+        cur.plannedToday += 1;
+        if (t.status === 'Completed') cur.completedToday += 1;
+      }
+      map.set(t.assigneeId, cur);
+    }
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [onlyMine, baseTasks, getMemberById, todayYmd]);
+
+  const handleInspectEmployeeSummary = async (employeeId: string) => {
+    setLoadingEmpSummary(true);
+    try {
+      const res = await getMyDaySummaryAction({ employeeId, date: todayYmd });
+      if (!res.ok) {
+        pushToast({ title: res.error, variant: 'danger' });
+        return;
+      }
+      setInspectedSummary(res.data);
+    } finally {
+      setLoadingEmpSummary(false);
+    }
+  };
 
   const canCreateHere = permissions.canCreateTask || permissions.canCreateSelfTask;
   const resolvedQuickProjectId = quickProjectId || projects[0]?.id || '__personal__';
@@ -235,6 +300,7 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
     priorityFilter !== 'all' ||
     projectFilter !== 'all' ||
     assigneeFilter !== 'all' ||
+    sourceFilter !== 'all' ||
     dueFilter !== 'all';
 
   const clearFilters = () => {
@@ -243,6 +309,7 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
     setPriorityFilter('all');
     setProjectFilter('all');
     setAssigneeFilter('all');
+    setSourceFilter('all');
     setDueFilter('all');
   };
 
@@ -292,6 +359,15 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
         }
         actions={
           <>
+            {onlyMine && !permissions.isReadOnly && (
+              <Link
+                href="/dashboard/my-day"
+                className="inline-flex h-9 items-center gap-1.5 rounded-[10px] border border-indigo-200 bg-indigo-50 px-3 text-xs font-medium text-[#5249C9] hover:bg-indigo-100"
+              >
+                <Sun className="h-3.5 w-3.5" />
+                My Day Planner
+              </Link>
+            )}
             <button
               type="button"
               onClick={handleExport}
@@ -307,7 +383,7 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
                 className="inline-flex h-9 items-center gap-1.5 rounded-[10px] bg-[#635BDB] px-3.5 text-xs font-medium text-white hover:bg-[#5249C9]"
               >
                 <Plus className="h-3.5 w-3.5" />
-                {permissions.canCreateTask ? 'Create Task' : 'Add Self Task'}
+                {onlyMine ? '+ Add My Task' : permissions.canCreateTask ? 'Create Task' : 'Add My Task'}
               </button>
             )}
           </>
@@ -504,6 +580,17 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
             />
           )}
           <FilterDropdown
+            label="Source"
+            value={sourceFilter}
+            onChange={setSourceFilter}
+            options={[
+              { label: 'All Sources', value: 'all' },
+              { label: 'Assigned', value: 'ADMIN_ASSIGNED' },
+              { label: 'Self Created', value: 'SELF_ASSIGNED' },
+            ]}
+          />
+
+          <FilterDropdown
             label="Due"
             value={dueFilter}
             onChange={setDueFilter}
@@ -528,6 +615,64 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
           )}
         </div>
       </div>
+
+      {/* Admin / Manager Daily Employee Planner Summary */}
+      {!onlyMine &&
+        (activeRole === 'ADMIN' || activeRole === 'MANAGER' || activeRole === 'TEAM_LEAD') &&
+        employeeDailyRows.length > 0 && (
+          <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setShowEmpSummaries((v) => !v)}
+              className="flex w-full items-center justify-between px-4 py-2.5 text-left bg-slate-50/70 hover:bg-slate-50"
+            >
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
+                <Users className="h-3.5 w-3.5 text-[#635BDB]" />
+                Employee Self-Task &amp; Daily Completion Summaries ({employeeDailyRows.length})
+              </div>
+              <span className="text-[11px] text-slate-500">
+                {showEmpSummaries ? 'Hide' : 'Show'}
+              </span>
+            </button>
+            {showEmpSummaries && (
+              <div className="grid grid-cols-1 gap-2.5 p-3.5 sm:grid-cols-2 lg:grid-cols-4 border-t border-slate-100">
+                {employeeDailyRows.map((emp) => {
+                  const pct =
+                    emp.plannedToday > 0
+                      ? Math.round((emp.completedToday / emp.plannedToday) * 100)
+                      : 0;
+                  return (
+                    <div
+                      key={emp.userId}
+                      className="rounded-lg border border-slate-200 p-3 text-xs space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="truncate font-semibold text-slate-900">{emp.name}</p>
+                          <p className="truncate text-[11px] text-slate-500">{emp.roleTitle}</p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={loadingEmpSummary}
+                          onClick={() => void handleInspectEmployeeSummary(emp.userId)}
+                          className="shrink-0 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-medium text-[#635BDB] hover:bg-indigo-50"
+                        >
+                          History
+                        </button>
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] text-slate-600">
+                        <span>Today: {emp.completedToday}/{emp.plannedToday} ({pct}%)</span>
+                        <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-[#5249C9]">
+                          {emp.selfCreatedTotal} self-created
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
 
       {/* Kanban View */}
       {viewMode === 'kanban' && (
@@ -604,7 +749,6 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
                         const overdue = isTaskOverdue(task, todayYmd);
                         const isExpanded = expandedTaskIds.has(task.id);
                         const canStatus = canChangeStatusFor(task);
-                        const isSelfTask = isSelfAssignedTask(task, currentUserId);
                         const canEditThisTask = canEditTaskItem(currentMember, task);
                         const canDeleteThisTask = canDeleteTaskItem(currentMember, task);
                         const taskNotes = notes.filter(
@@ -659,19 +803,19 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
                                   >
                                     {task.title}
                                   </span>
-                                  {isSelfTask ? (
+                                  {isSelfAssignedTask(task, task.assigneeId) ? (
                                     <span className="inline-flex items-center rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-[#5249C9] shrink-0">
-                                      Self-assigned
+                                      Self Created
                                     </span>
-                                  ) : activeRole === 'EMPLOYEE' ? (
+                                  ) : (
                                     <span
-                                      title={`Assigned by ${assigner?.name ?? 'Admin'}. Task details are read-only; you can check off completion or update status.`}
+                                      title={`Assigned by ${assigner?.name ?? 'Admin'}.`}
                                       className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-500 shrink-0"
                                     >
-                                      <Lock className="h-2.5 w-2.5" />
-                                      Assigned by {assigner?.name.split(' ')[0] ?? 'Admin'}
+                                      {activeRole === 'EMPLOYEE' && <Lock className="h-2.5 w-2.5" />}
+                                      Assigned
                                     </span>
-                                  ) : null}
+                                  )}
                                   {latestNote && (
                                     <span
                                       title={`${latestNoteAuthor?.name ?? latestNote.authorRole}: ${latestNote.content.trim() || latestNote.title}`}
@@ -830,6 +974,82 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
           noteLabel=""
         />
       )}
+
+      <Modal
+        open={Boolean(inspectedSummary)}
+        onClose={() => setInspectedSummary(null)}
+        title={
+          inspectedSummary
+            ? `Daily Plan History · ${inspectedSummary.employeeName}`
+            : 'Daily Plan History'
+        }
+        subtitle="Real database records across assigned and self-created daily plans."
+        maxWidth="620px"
+      >
+        {inspectedSummary && (
+          <div className="space-y-4 text-xs">
+            <div className="grid grid-cols-4 gap-2.5">
+              <div className="rounded-lg border border-slate-200 p-2.5">
+                <p className="text-[11px] text-slate-500">Planned Today</p>
+                <p className="mt-0.5 text-base font-semibold text-slate-900">
+                  {inspectedSummary.todayStats.totalPlanned}
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-200 p-2.5">
+                <p className="text-[11px] text-slate-500">Completed</p>
+                <p className="mt-0.5 text-base font-semibold text-emerald-600">
+                  {inspectedSummary.todayStats.completedCount}
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-200 p-2.5">
+                <p className="text-[11px] text-slate-500">Self Created</p>
+                <p className="mt-0.5 text-base font-semibold text-[#5249C9]">
+                  {inspectedSummary.todayStats.selfCreatedCount}
+                </p>
+              </div>
+              <div className="rounded-lg border border-slate-200 p-2.5">
+                <p className="text-[11px] text-slate-500">Completion %</p>
+                <p className="mt-0.5 text-base font-semibold text-slate-900">
+                  {inspectedSummary.todayStats.completionRate}%
+                </p>
+              </div>
+            </div>
+
+            {inspectedSummary.historyByDate.length === 0 ? (
+              <p className="py-4 text-center text-slate-400">
+                No recorded daily plan entries yet.
+              </p>
+            ) : (
+              <div className="max-h-64 overflow-y-auto rounded-lg border border-slate-200">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-100 bg-slate-50 text-[11px] text-slate-500">
+                    <tr>
+                      <th className="px-3 py-2">Date</th>
+                      <th className="px-3 py-2">Planned</th>
+                      <th className="px-3 py-2">Completed</th>
+                      <th className="px-3 py-2">Self</th>
+                      <th className="px-3 py-2">Assigned</th>
+                      <th className="px-3 py-2">%</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {inspectedSummary.historyByDate.map((row) => (
+                      <tr key={row.date}>
+                        <td className="px-3 py-2 font-medium text-slate-900">{formatShortDate(row.date)}</td>
+                        <td className="px-3 py-2">{row.plannedCount}</td>
+                        <td className="px-3 py-2 text-emerald-600 font-semibold">{row.completedCount}</td>
+                        <td className="px-3 py-2">{row.selfCreatedCount}</td>
+                        <td className="px-3 py-2">{row.adminAssignedCount}</td>
+                        <td className="px-3 py-2 font-semibold">{row.completionRate}%</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

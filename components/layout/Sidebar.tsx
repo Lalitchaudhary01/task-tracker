@@ -30,6 +30,7 @@ import {
   Share2,
   ShieldAlert,
   ShieldCheck,
+  Sun,
   Table2,
   UserCircle,
   UserCog,
@@ -175,6 +176,7 @@ export function SidebarContent({
         primaryItems: [
           { label: 'My Dashboard', href: '/dashboard', icon: LayoutDashboard },
           { label: 'My Tasks', href: '/dashboard/my-tasks', icon: CheckSquare },
+          { label: 'My Day', href: '/dashboard/my-day', icon: Sun },
           { label: 'My Projects', href: '/dashboard/projects', icon: FolderKanban },
           { label: 'Password Manager', href: '/dashboard/passwords', icon: KeyRound },
         ] as NavItem[],

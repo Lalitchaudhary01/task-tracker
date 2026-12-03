@@ -104,6 +104,9 @@ export interface CreateTaskInput {
   status: TaskStatus;
   startDate: string;
   dueDate: string;
+  plannedDate?: string | null;
+  estimatedMinutes?: number | null;
+  plannerNotes?: string;
   attachments: Attachment[];
 }
 
@@ -684,6 +687,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
         status: input.status,
         startDate: input.startDate,
         dueDate: input.dueDate,
+        plannedDate: input.plannedDate ?? input.startDate,
+        taskSource:
+          currentMemberRef.current?.systemRole === 'EMPLOYEE'
+            ? 'SELF_ASSIGNED'
+            : 'ADMIN_ASSIGNED',
+        estimatedMinutes: input.estimatedMinutes ?? null,
+        plannerNotes: input.plannerNotes ?? '',
         createdAt: nowIso,
         attachments: input.attachments ?? [],
         comments: [],

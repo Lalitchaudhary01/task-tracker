@@ -93,7 +93,10 @@ export function isRouteAllowedForUser(
   if (pathname.startsWith('/dashboard/projects')) {
     return hasClientPermission(user, 'projects.view');
   }
-  if (pathname.startsWith('/dashboard/my-tasks')) {
+  if (
+    pathname.startsWith('/dashboard/my-tasks') ||
+    pathname.startsWith('/dashboard/my-day')
+  ) {
     return hasClientPermission(user, 'tasks.view') && user.systemRole !== 'VIEWER';
   }
   if (pathname.startsWith('/dashboard/tasks')) {
@@ -107,9 +110,10 @@ export function isRouteAllowedForUser(
 }
 
 export function isSelfAssignedTask(
-  task: { assignedById: string; assigneeId: string },
+  task: { assignedById: string; assigneeId: string; taskSource?: string | null },
   userId: string
 ): boolean {
+  if (task.taskSource === 'ADMIN_ASSIGNED') return false;
   return task.assignedById === userId && task.assigneeId === userId;
 }
 
@@ -118,7 +122,7 @@ export function canEditTaskItem(
     | Pick<TeamMember, 'id' | 'systemRole' | 'isAdminRole' | 'permissions'>
     | null
     | undefined,
-  task: { assignedById: string; assigneeId: string }
+  task: { assignedById: string; assigneeId: string; taskSource?: string | null }
 ): boolean {
   if (!user || user.systemRole === 'VIEWER') return false;
   if (isAdminMember(user)) return true;
@@ -133,7 +137,7 @@ export function canDeleteTaskItem(
     | Pick<TeamMember, 'id' | 'systemRole' | 'isAdminRole' | 'permissions'>
     | null
     | undefined,
-  task: { assignedById: string; assigneeId: string }
+  task: { assignedById: string; assigneeId: string; taskSource?: string | null }
 ): boolean {
   if (!user || user.systemRole === 'VIEWER') return false;
   if (isAdminMember(user)) return true;

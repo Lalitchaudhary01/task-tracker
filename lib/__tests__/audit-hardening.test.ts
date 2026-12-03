@@ -53,8 +53,10 @@ import {
   addTaskAttachmentSchema,
   addTaskCommentReplySchema,
   addTaskCommentSchema,
+  carryForwardTasksSchema,
   createNoteSchema,
   createTaskSchema,
+  myDaySummaryQuerySchema,
   updateNoteSchema,
   updateTaskSchema,
   updateTaskStatusSchema,
@@ -453,4 +455,51 @@ test('Employee self-assigned task permissions allow own tasks while locking Admi
   assert.equal(canDeleteTaskItem(empClient, selfTask), true);
   assert.equal(canEditTaskItem(empClient, adminAssignedTask), false);
   assert.equal(canDeleteTaskItem(empClient, adminAssignedTask), false);
+
+  // Explicit taskSource = ADMIN_ASSIGNED locks even when assigneeId === assignedById unless admin/edit-privileged
+  const forcedAdminTask = { ...selfTask, taskSource: 'ADMIN_ASSIGNED' as const };
+  assert.equal(isServerSelfAssignedTask(forcedAdminTask, 'emp-1'), false);
+  assert.equal(canEditTaskDetails(employee, forcedAdminTask, project), false);
+
+  // Carry-forward and My Day summary schemas
+  assert.equal(
+    carryForwardTasksSchema.safeParse({ taskIds: ['t1'], targetDate: '2026-12-04' }).success,
+    true
+  );
+  assert.equal(
+    carryForwardTasksSchema.safeParse({ taskIds: [], targetDate: '12/04/2026' }).success,
+    false
+  );
+  assert.equal(
+    myDaySummaryQuerySchema.safeParse({ date: '2026-12-03', employeeId: 'emp-1' }).success,
+    true
+  );
+});
+
+test('all "use server" modules export only async functions and TypeScript types', () => {
+  const roots = ['features', 'lib', 'components', 'app'];
+  const collectTs = (dir: string): string[] => {
+    const abs = path.join(ROOT, dir);
+    if (!fs.existsSync(abs)) return [];
+    const out: string[] = [];
+    for (const entry of fs.readdirSync(abs, { withFileTypes: true })) {
+      const rel = path.join(dir, entry.name);
+      if (entry.isDirectory()) out.push(...collectTs(rel));
+      else if (/\.(ts|tsx)$/.test(entry.name)) out.push(rel);
+    }
+    return out;
+  };
+  for (const rel of roots.flatMap(collectTs)) {
+    const content = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    if (!content.includes("'use server'") && !content.includes('"use server"')) continue;
+    for (const line of content.split('\n')) {
+      const trimmed = line.trim();
+      assert.equal(
+        /^export\s+(?!async\s+function|type\s+|interface\s+)/.test(trimmed),
+        false,
+        `Invalid non-async export in "use server" module ${rel}: ${trimmed}`
+      );
+    }
+    assert.equal(/export\s*\{/.test(content), false, `Disallowed re-export block in ${rel}`);
+  }
 });

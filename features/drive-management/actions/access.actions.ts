@@ -3,7 +3,6 @@
 import { prisma } from '@/lib/prisma';
 import { getActionErrorMessage, requireAdmin } from '@/lib/rbac';
 import type { ActionResult } from '@/types';
-import { PREVIEWABLE_DOCUMENT_MIMES } from '../constants';
 import { recordDriveActivityLog } from '../lib/audit';
 import {
   assignFolderPermissionSchema,
@@ -817,5 +816,3 @@ export async function listPermissionMatrixRowsAction(): Promise<
     };
   }
 }
-
-export { PREVIEWABLE_DOCUMENT_MIMES };

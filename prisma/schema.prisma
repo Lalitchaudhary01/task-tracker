@@ -204,10 +204,16 @@ model Task {
   assignee     User             @relation("TaskAssignee", fields: [assigneeId], references: [id], onDelete: Restrict)
   priority     String           @default("Medium")
   status       String           @default("Todo")
-  startDate    String
-  dueDate      String
-  createdAt    String
-  updatedAt    DateTime         @updatedAt
+  startDate            String
+  dueDate              String
+  plannedDate          String?
+  taskSource           String           @default("ADMIN_ASSIGNED")
+  completedAt          DateTime?
+  carriedForwardFromId String?
+  estimatedMinutes     Int?
+  plannerNotes         String           @default("")
+  createdAt            String
+  updatedAt            DateTime         @updatedAt
 
   attachments  TaskAttachment[]
   comments     TaskComment[]
@@ -218,6 +224,9 @@ model Task {
   @@index([assignedById])
   @@index([status])
   @@index([projectId, status])
+  @@index([assigneeId, plannedDate])
+  @@index([assigneeId, status])
+  @@index([taskSource])
 }
 
 model TaskAttachment {

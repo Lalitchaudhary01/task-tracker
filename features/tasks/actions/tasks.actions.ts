@@ -58,6 +58,9 @@ export interface CreateTaskInputAction {
   status: TaskStatus;
   startDate: string;
   dueDate: string;
+  plannedDate?: string | null;
+  estimatedMinutes?: number | null;
+  plannerNotes?: string;
   attachments: Attachment[];
 }
 
@@ -184,22 +187,33 @@ export async function createTaskAction(
     }
 
     const timestamp = nowIsoLocal();
+    const taskSource =
+      user.roleName === 'EMPLOYEE' || (!canAssignOthers && assigneeId === user.id)
+        ? 'SELF_ASSIGNED'
+        : 'ADMIN_ASSIGNED';
+    const initialStatus = parsed.data.status || 'Todo';
+    const resolvedPlannedDate = parsed.data.plannedDate ?? (parsed.data.startDate || timestamp.slice(0, 10));
 
     const created = await prisma.task.create({
       data: {
         code,
         title,
-        description: input.description.trim(),
+        description: parsed.data.description.trim(),
         projectId: project.id,
         assignedById: user.id,
         assigneeId,
-        priority: input.priority || 'Medium',
-        status: input.status || 'Todo',
-        startDate: input.startDate,
-        dueDate: input.dueDate,
+        priority: parsed.data.priority || 'Medium',
+        status: initialStatus,
+        startDate: parsed.data.startDate,
+        dueDate: parsed.data.dueDate || parsed.data.startDate,
+        plannedDate: resolvedPlannedDate,
+        taskSource,
+        completedAt: initialStatus === 'Completed' ? new Date() : null,
+        estimatedMinutes: parsed.data.estimatedMinutes ?? null,
+        plannerNotes: parsed.data.plannerNotes?.trim() ?? '',
         createdAt: timestamp,
         attachments: {
-          create: (input.attachments ?? []).map((att) => ({
+          create: (parsed.data.attachments ?? []).map((att) => ({
             name: att.name,
             size: att.size,
             type: att.type,
@@ -210,7 +224,7 @@ export async function createTaskAction(
         history: {
           create: {
             actorId: user.id,
-            action: `Created task (${input.status || 'Todo'})`,
+            action: `Created ${taskSource === 'SELF_ASSIGNED' ? 'self-assigned ' : ''}task (${initialStatus})`,
             timestamp,
           },
         },
@@ -239,7 +253,7 @@ export async function createTaskAction(
         targetType: 'TASK',
         targetId: created.id,
         targetLabel: `${created.code} · ${created.title}`,
-        metadata: { projectId: project.id, assigneeId },
+        metadata: { projectId: project.id, assigneeId, taskSource },
       }),
     ]);
 
@@ -264,6 +278,9 @@ export async function updateTaskAction(
     status: TaskStatus;
     startDate: string;
     dueDate: string;
+    plannedDate: string | null;
+    estimatedMinutes: number | null;
+    plannerNotes: string;
     attachments: Attachment[];
   }>
 ): Promise<ActionResult<Task>> {
@@ -303,6 +320,7 @@ export async function updateTaskAction(
       projectId: existing.projectId,
       assigneeId: existing.assigneeId,
       assignedById: existing.assignedById,
+      taskSource: existing.taskSource,
     };
 
     const allowed = canAccessTask(user, taskTarget, existingProjectTarget);
@@ -318,6 +336,9 @@ export async function updateTaskAction(
       updates.priority !== undefined ||
       updates.startDate !== undefined ||
       updates.dueDate !== undefined ||
+      updates.plannedDate !== undefined ||
+      updates.estimatedMinutes !== undefined ||
+      updates.plannerNotes !== undefined ||
       updates.attachments !== undefined;
 
     if (hasDetailChanges) {
@@ -423,9 +444,24 @@ export async function updateTaskAction(
           ...(updates.projectId !== undefined && { projectId: updates.projectId }),
           ...(updates.assigneeId !== undefined && { assigneeId: updates.assigneeId }),
           ...(updates.priority !== undefined && { priority: updates.priority }),
-          ...(updates.status !== undefined && { status: updates.status }),
+          ...(updates.status !== undefined && {
+            status: updates.status,
+            completedAt:
+              updates.status === 'Completed'
+                ? existing.completedAt ?? new Date()
+                : null,
+          }),
           ...(updates.startDate !== undefined && { startDate: updates.startDate }),
           ...(updates.dueDate !== undefined && { dueDate: updates.dueDate }),
+          ...(updates.plannedDate !== undefined && {
+            plannedDate: updates.plannedDate,
+          }),
+          ...(updates.estimatedMinutes !== undefined && {
+            estimatedMinutes: updates.estimatedMinutes,
+          }),
+          ...(updates.plannerNotes !== undefined && {
+            plannerNotes: updates.plannerNotes.trim(),
+          }),
           history: {
             create: {
               actorId: user.id,
@@ -543,6 +579,7 @@ export async function updateTaskStatusAction(
       where: { id: taskId },
       data: {
         status,
+        completedAt: status === 'Completed' ? new Date() : null,
         history: {
           create: {
             actorId: user.id,
@@ -598,6 +635,7 @@ export async function deleteTaskAction(taskId: string): Promise<ActionResult> {
         projectId: existing.projectId,
         assigneeId: existing.assigneeId,
         assignedById: existing.assignedById,
+        taskSource: existing.taskSource,
       },
       {
         id: existing.project.id,

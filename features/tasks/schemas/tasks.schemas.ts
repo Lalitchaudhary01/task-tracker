@@ -33,10 +33,30 @@ export const createTaskSchema = z.object({
   status: taskStatusSchema,
   startDate: z.string().trim().max(32),
   dueDate: z.string().trim().max(32),
+  plannedDate: z.string().trim().max(32).nullable().optional(),
+  estimatedMinutes: z.number().int().min(1).max(1440).nullable().optional(),
+  plannerNotes: z.string().max(4000).optional(),
   attachments: z.array(taskAttachmentSchema).max(50),
 });
 
 export const updateTaskSchema = createTaskSchema.partial();
+
+export const carryForwardTasksSchema = z.object({
+  taskIds: z.array(entityIdSchema).min(1, 'Select at least one task to carry forward.').max(100),
+  targetDate: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Target date must be in YYYY-MM-DD format.'),
+});
+
+export const myDaySummaryQuerySchema = z.object({
+  date: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+  employeeId: entityIdSchema.optional(),
+});
 
 export const updateTaskStatusSchema = z.object({
   taskId: entityIdSchema,

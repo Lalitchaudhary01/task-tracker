@@ -199,6 +199,8 @@ export interface TeamMember {
   permissions?: PermissionKey[];
 }
 
+export type TaskSource = 'ADMIN_ASSIGNED' | 'SELF_ASSIGNED';
+
 export interface Task {
   id: string;
   code: string;
@@ -211,6 +213,12 @@ export interface Task {
   status: TaskStatus;
   startDate: string;
   dueDate: string;
+  plannedDate?: string | null;
+  taskSource?: TaskSource;
+  completedAt?: string | null;
+  carriedForwardFromId?: string | null;
+  estimatedMinutes?: number | null;
+  plannerNotes?: string;
   createdAt: string;
   attachments: Attachment[];
   comments: CommentItem[];
