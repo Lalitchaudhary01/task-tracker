@@ -12,6 +12,7 @@ import {
   ChevronDown,
   FileSpreadsheet,
   FolderKanban,
+  KeyRound,
   LayoutDashboard,
   ListTodo,
   LogOut,
@@ -90,6 +91,7 @@ export function SidebarContent({
           { label: 'Projects', href: '/dashboard/projects', icon: FolderKanban },
           { label: 'Analytics', href: '/dashboard/analytics', icon: BarChart3 },
           { label: 'Reports', href: '/dashboard/reports', icon: FileSpreadsheet },
+          { label: 'Password Manager', href: '/dashboard/passwords', icon: KeyRound },
         ] as NavItem[],
         adminItems: [
           { label: 'User Management', href: '/dashboard/users', icon: UserCog },
@@ -111,6 +113,7 @@ export function SidebarContent({
           { label: 'My Projects', href: '/dashboard/projects', icon: FolderKanban },
           { label: 'Team Tasks', href: '/dashboard/tasks', icon: ListTodo },
           { label: 'Team Members', href: '/dashboard/team', icon: Users },
+          { label: 'Password Manager', href: '/dashboard/passwords', icon: KeyRound },
         ] as NavItem[],
         adminItems: [
           { label: 'Analytics', href: '/dashboard/analytics', icon: BarChart3 },
@@ -126,6 +129,7 @@ export function SidebarContent({
           { label: 'My Projects', href: '/dashboard/projects', icon: FolderKanban },
           { label: 'Team Tasks', href: '/dashboard/tasks', icon: ListTodo },
           { label: 'Team Members', href: '/dashboard/team', icon: Users },
+          { label: 'Password Manager', href: '/dashboard/passwords', icon: KeyRound },
         ] as NavItem[],
         adminItems: [] as NavItem[],
       };
@@ -137,6 +141,7 @@ export function SidebarContent({
           { label: 'My Dashboard', href: '/dashboard', icon: LayoutDashboard },
           { label: 'My Tasks', href: '/dashboard/my-tasks', icon: CheckSquare },
           { label: 'My Projects', href: '/dashboard/projects', icon: FolderKanban },
+          { label: 'Password Manager', href: '/dashboard/passwords', icon: KeyRound },
         ] as NavItem[],
         adminItems: [
           {
@@ -169,6 +174,7 @@ export function SidebarContent({
             href: '/dashboard/reports',
             icon: FileSpreadsheet,
           },
+          { label: 'Password Manager', href: '/dashboard/passwords', icon: KeyRound },
         ] as NavItem[],
         adminItems: [] as NavItem[],
       };
@@ -195,6 +201,11 @@ export function SidebarContent({
     if (permissions.canViewUsers) {
       customPrimary.push({ label: 'Team Members', href: '/dashboard/team', icon: Users });
     }
+    customPrimary.push({
+      label: 'Password Manager',
+      href: '/dashboard/passwords',
+      icon: KeyRound,
+    });
 
     const customSecondary: NavItem[] = [];
     if (permissions.canCreateUsers || permissions.canEditUsers) {

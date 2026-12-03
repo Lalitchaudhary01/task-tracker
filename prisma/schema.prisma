@@ -120,6 +120,19 @@ model User {
   notes              WorkspaceNote[]
   notifications      Notification[]
   auditLogs          AuditLog[]
+  passwordEntries    PasswordEntry[]
+  vaultAccount       VaultAccount?
+  createdVaults      Vault[]            @relation("VaultCreator")
+  vaultMemberships   VaultMember[]
+  vaultKeyEnvelopes  VaultKeyEnvelope[]
+  createdVaultItems  VaultItem[]        @relation("VaultItemCreator")
+  vaultAuditEvents   VaultAuditEvent[]
+  vaultMigration     VaultMigrationState?
+  createdShares      VaultShare[]       @relation("VaultShareCreator")
+  receivedShares     VaultShareRecipient[]
+  itemVersions       VaultItemVersion[]
+  recoveryKeys       VaultRecoveryKey[]
+  vaultDevices       VaultDevice[]
 
   @@index([roleId])
   @@index([departmentId])
@@ -322,4 +335,267 @@ model AuditLog {
   @@index([action])
   @@index([targetType])
   @@index([createdAt])
+}
+
+model PasswordEntry {
+  id                String   @id @default(cuid())
+  userId            String
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title             String
+  username          String   @default("")
+  url               String   @default("")
+  category          String   @default("Work")
+  encryptedPassword String
+  iv                String
+  authTag           String
+  notes             String    @default("")
+  migratedAt        DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([userId])
+  @@index([userId, updatedAt])
+  @@index([userId, migratedAt])
+}
+
+model VaultAccount {
+  id                  String    @id @default(cuid())
+  userId              String    @unique
+  user                User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspaceId         String    @default("default")
+  kdfAlgorithm        String    @default("argon2id")
+  kdfSalt             String
+  kdfMemoryKiB        Int       @default(65536)
+  kdfIterations       Int       @default(3)
+  kdfParallelism      Int       @default(1)
+  keyVersion          Int       @default(1)
+  unlockProofHash     String
+  publicKey           String    @default("")
+  encryptedPrivateKey String    @default("")
+  privateKeyIv        String    @default("")
+  privateKeyTag       String    @default("")
+  failedAttempts      Int       @default(0)
+  lockedUntil         DateTime?
+  inactivityMinutes   Int       @default(15)
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  @@index([workspaceId])
+}
+
+model Vault {
+  id          String   @id @default(cuid())
+  workspaceId String   @default("default")
+  createdById String
+  createdBy   User     @relation("VaultCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  name        String
+  icon        String   @default("shield")
+  type        String   @default("PERSONAL") // PERSONAL | SHARED
+  isPersonal  Boolean  @default(true)
+  isArchived  Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  members     VaultMember[]
+  envelopes   VaultKeyEnvelope[]
+  items       VaultItem[]
+  auditEvents VaultAuditEvent[]
+  shares      VaultShare[]
+
+  @@index([workspaceId])
+  @@index([createdById])
+}
+
+model VaultMember {
+  id             String   @id @default(cuid())
+  vaultId        String
+  vault          Vault    @relation(fields: [vaultId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role           String   @default("MANAGER") // VIEWER | EDITOR | MANAGER
+  canCopySecrets Boolean  @default(true)
+  canDeleteItems Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([vaultId, userId])
+  @@index([userId])
+}
+
+model VaultKeyEnvelope {
+  id          String   @id @default(cuid())
+  vaultId     String
+  vault       Vault    @relation(fields: [vaultId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  wrappedKey  String
+  keyIv       String
+  keyTag      String
+  wrappingAlg String   @default("A256GCM")
+  keyVersion  Int      @default(1)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([vaultId, userId, keyVersion])
+  @@index([userId])
+}
+
+model VaultItem {
+  id               String    @id @default(cuid())
+  vaultId          String
+  vault            Vault     @relation(fields: [vaultId], references: [id], onDelete: Cascade)
+  createdById      String
+  createdBy        User      @relation("VaultItemCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  itemType         String    @default("login")
+  favorite         Boolean   @default(false)
+  encryptedPayload String
+  payloadIv        String
+  payloadTag       String
+  wrappedItemKey   String
+  keyIv            String
+  keyTag           String
+  aad              String    @default("")
+  keyVersion       Int       @default(1)
+  legacySourceId   String?
+  deletedAt        DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  shares           VaultShare[]
+  versions         VaultItemVersion[]
+
+  @@unique([vaultId, legacySourceId])
+  @@index([vaultId, deletedAt, updatedAt])
+  @@index([createdById])
+}
+
+model VaultAuditEvent {
+  id          String   @id @default(cuid())
+  workspaceId String   @default("default")
+  vaultId     String?
+  vault       Vault?   @relation(fields: [vaultId], references: [id], onDelete: SetNull)
+  actorId     String?
+  actor       User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  eventType   String
+  targetId    String?
+  metadata    String   @default("{}")
+  createdAt   DateTime @default(now())
+
+  @@index([workspaceId, createdAt])
+  @@index([vaultId, createdAt])
+  @@index([actorId, createdAt])
+}
+
+model VaultMigrationState {
+  id            String    @id @default(cuid())
+  userId        String    @unique
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  status        String    @default("PENDING") // PENDING | IN_PROGRESS | COMPLETED | FAILED
+  legacyTotal   Int       @default(0)
+  migratedCount Int       @default(0)
+  lastError     String?
+  startedAt     DateTime?
+  completedAt   DateTime?
+  updatedAt     DateTime  @updatedAt
+}
+
+model VaultShare {
+  id                        String     @id @default(cuid())
+  workspaceId               String     @default("default")
+  kind                      String     @default("INTERNAL") // INTERNAL | EXTERNAL
+  vaultId                   String
+  vault                     Vault      @relation(fields: [vaultId], references: [id], onDelete: Cascade)
+  sourceItemId              String?
+  sourceItem                VaultItem? @relation(fields: [sourceItemId], references: [id], onDelete: SetNull)
+  createdById               String
+  createdBy                 User       @relation("VaultShareCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  permission                String     @default("VIEW") // VIEW | COPY | EDIT
+  shareTokenHash            String?    @unique
+  encryptedSnapshot         String     @default("")
+  snapshotIv                String     @default("")
+  snapshotTag               String     @default("")
+  recipientEmailRestriction String?
+  oneTimeAccess             Boolean    @default(false)
+  accessCount               Int        @default(0)
+  expiresAt                 DateTime?
+  revokedAt                 DateTime?
+  createdAt                 DateTime   @default(now())
+  updatedAt                 DateTime   @updatedAt
+
+  recipients VaultShareRecipient[]
+
+  @@index([workspaceId, kind, revokedAt])
+  @@index([vaultId, createdAt])
+  @@index([sourceItemId])
+}
+
+model VaultShareRecipient {
+  id          String     @id @default(cuid())
+  shareId     String
+  share       VaultShare @relation(fields: [shareId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  teamId      String?
+  wrappedKey  String
+  wrappingAlg String     @default("RSA-OAEP-256")
+  createdAt   DateTime   @default(now())
+
+  @@unique([shareId, userId])
+  @@index([userId])
+}
+
+model VaultItemVersion {
+  id               String    @id @default(cuid())
+  itemId           String
+  item             VaultItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  vaultId          String
+  createdById      String
+  createdBy        User      @relation(fields: [createdById], references: [id], onDelete: Cascade)
+  versionNumber    Int
+  itemType         String
+  encryptedPayload String
+  payloadIv        String
+  payloadTag       String
+  wrappedItemKey   String
+  keyIv            String
+  keyTag           String
+  aad              String
+  keyVersion       Int       @default(1)
+  createdAt        DateTime  @default(now())
+
+  @@index([itemId, versionNumber])
+  @@index([vaultId])
+}
+
+model VaultRecoveryKey {
+  id                 String    @id @default(cuid())
+  userId             String
+  user               User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspaceId        String    @default("default")
+  recoverySalt       String
+  recoveryProofHash  String
+  encryptedBundle    String
+  bundleIv           String
+  bundleTag          String
+  label              String    @default("Primary Recovery Key")
+  usedAt             DateTime?
+  revokedAt          DateTime?
+  createdAt          DateTime  @default(now())
+
+  @@index([userId, revokedAt])
+}
+
+model VaultDevice {
+  id           String    @id @default(cuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspaceId  String    @default("default")
+  deviceToken  String    @unique
+  deviceLabel  String    @default("Web Browser")
+  userAgent    String    @default("")
+  lastActiveAt DateTime  @default(now())
+  revokedAt    DateTime?
+  createdAt    DateTime  @default(now())
+
+  @@index([userId, revokedAt])
 }

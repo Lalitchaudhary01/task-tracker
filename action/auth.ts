@@ -9,6 +9,8 @@ import {
   SESSION_COOKIE_NAME,
   SESSION_COOKIE_OPTIONS,
 } from '@/lib/session';
+import { VAULT_COOKIE_NAME } from '@/lib/vault';
+import { ZK_VAULT_COOKIE_NAME } from '@/modules/passwords/lib/session';
 import {
   getAuthenticatedUser,
   getActionErrorMessage,
@@ -223,6 +225,8 @@ export async function loginAction(input: {
 
     const cookieStore = await cookies();
     cookieStore.set(SESSION_COOKIE_NAME, token, SESSION_COOKIE_OPTIONS);
+    cookieStore.delete(VAULT_COOKIE_NAME);
+    cookieStore.delete(ZK_VAULT_COOKIE_NAME);
 
     return { ok: true, data: { user: workspace.currentUser, workspace } };
   } catch (err) {
@@ -297,6 +301,8 @@ export async function registerFirstAdminAction(input: {
     const token = await createSessionToken(created.id);
     const cookieStore = await cookies();
     cookieStore.set(SESSION_COOKIE_NAME, token, SESSION_COOKIE_OPTIONS);
+    cookieStore.delete(VAULT_COOKIE_NAME);
+    cookieStore.delete(ZK_VAULT_COOKIE_NAME);
 
     await recordAuditLog({
       actor: authUser,
@@ -437,6 +443,8 @@ export async function logoutAction(): Promise<ActionResult> {
     const authUser = await getAuthenticatedUser();
     const cookieStore = await cookies();
     cookieStore.delete(SESSION_COOKIE_NAME);
+    cookieStore.delete(VAULT_COOKIE_NAME);
+    cookieStore.delete(ZK_VAULT_COOKIE_NAME);
     if (authUser) {
       invalidateAuthCache(authUser.id);
       await recordAuditLog({

@@ -8,6 +8,7 @@
     "postinstall": "prisma generate",
     "start": "next start",
     "lint": "eslint",
+    "test:passwords": "tsx --test modules/passwords/__tests__/phase1-security.test.ts modules/passwords/__tests__/phase2-security.test.ts modules/passwords/__tests__/phase3-security.test.ts modules/passwords/__tests__/phase4-security.test.ts modules/passwords/__tests__/phase5-security.test.ts modules/passwords/__tests__/phase6-security.test.ts",
     "db:seed": "tsx prisma/seed.ts"
   },
   "prisma": {
@@ -15,11 +16,14 @@
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",
+    "hash-wasm": "^4.13.0",
     "lucide-react": "^1.85.0",
     "next": "16.4.6",
+    "otpauth": "^9.6.0",
     "prisma": "^6.19.3",
     "react": "19.3.0",
-    "react-dom": "19.3.0"
+    "react-dom": "19.3.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",

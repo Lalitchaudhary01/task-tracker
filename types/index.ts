@@ -306,6 +306,26 @@ export interface ActionSuccessResult<T> {
 
 export type ActionResult<T = void> = ActionSuccessResult<T> | ActionErrorResult;
 
+export type PasswordCategory =
+  | 'Work'
+  | 'Cloud & Dev'
+  | 'Finance'
+  | 'Social'
+  | 'Personal'
+  | 'Other';
+
+export interface PasswordVaultEntry {
+  id: string;
+  title: string;
+  username: string;
+  url: string;
+  category: PasswordCategory;
+  password: string;
+  notes: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface WorkspaceBundle {
   currentUser: TeamMember;
   workspace: WorkspaceOption;

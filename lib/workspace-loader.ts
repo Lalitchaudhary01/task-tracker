@@ -34,6 +34,7 @@ export async function loadWorkspaceBundleForUser(
     notes,
     settingsRow,
     recentAuditLogs,
+    recentActivityLogs,
   ] = await Promise.all([
     prisma.project.findMany({
       include: {
@@ -151,6 +152,15 @@ export async function loadWorkspaceBundleForUser(
           orderBy: { createdAt: 'desc' },
           take: 15,
         }),
+    prisma.auditLog.findMany({
+      where: {
+        targetType: { not: 'AUTH' },
+        action: { notIn: ['AUTH_LOGIN', 'AUTH_LOGOUT'] },
+        ...(user.isAdmin ? {} : { actorId: user.id }),
+      },
+      orderBy: { createdAt: 'desc' },
+      take: user.isAdmin ? 25 : 15,
+    }),
   ]);
 
   const serializedAllProjects = allProjects.map(serializeProject);
@@ -258,7 +268,7 @@ export async function loadWorkspaceBundleForUser(
     commentMentions: settingsRow?.commentMentions ?? true,
   };
 
-  const auditLogs: AuditLogEntry[] = recentAuditLogs.map((log) => {
+  const mapAuditLog = (log: (typeof recentAuditLogs)[number]): AuditLogEntry => {
     let metadata: Record<string, unknown> = {};
     if (log.metadata && log.metadata !== '{}') {
       try {
@@ -280,22 +290,26 @@ export async function loadWorkspaceBundleForUser(
       metadata,
       createdAt: log.createdAt.toISOString(),
     };
-  });
+  };
 
-  const activities: ActivityLogItem[] = auditLogs.map((log) => ({
-    id: log.id,
-    type: log.action,
-    actorId: log.actorId ?? user.id,
-    actorName: log.actorName,
-    actorRole: log.actorRole,
-    targetId: log.targetId,
-    targetType: log.targetType.toLowerCase(),
-    targetLabel: log.targetLabel,
-    message: `${log.actorName} performed ${log.action.toLowerCase().replace(/_/g, ' ')} on ${log.targetLabel}`,
-    detail: log.targetType,
-    metadata: log.metadata,
-    timestamp: log.createdAt,
-  }));
+  const auditLogs: AuditLogEntry[] = recentAuditLogs.map(mapAuditLog);
+
+  const activities: ActivityLogItem[] = recentActivityLogs
+    .map(mapAuditLog)
+    .map((log) => ({
+      id: log.id,
+      type: log.action,
+      actorId: log.actorId ?? user.id,
+      actorName: log.actorName,
+      actorRole: log.actorRole,
+      targetId: log.targetId,
+      targetType: log.targetType.toLowerCase(),
+      targetLabel: log.targetLabel,
+      message: `${log.actorName} performed ${log.action.toLowerCase().replace(/_/g, ' ')} on ${log.targetLabel}`,
+      detail: log.targetType,
+      metadata: log.metadata,
+      timestamp: log.createdAt,
+    }));
 
   return {
     currentUser: serializeAuthUser(user),

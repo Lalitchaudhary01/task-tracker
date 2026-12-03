@@ -58,7 +58,11 @@ export function isRouteAllowedForUser(
   if (user.isAdminRole || user.systemRole === 'ADMIN') return true;
 
   if (pathname === '/dashboard' || pathname === '/dashboard/help') return true;
-  if (pathname.startsWith('/dashboard/notifications') || pathname.startsWith('/dashboard/profile')) {
+  if (
+    pathname.startsWith('/dashboard/notifications') ||
+    pathname.startsWith('/dashboard/profile') ||
+    pathname.startsWith('/dashboard/passwords')
+  ) {
     return true;
   }
   if (pathname.startsWith('/dashboard/users')) {
