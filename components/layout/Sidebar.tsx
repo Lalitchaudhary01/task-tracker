@@ -19,6 +19,7 @@ import {
   History,
   Inbox,
   KeyRound,
+  Landmark,
   LayoutDashboard,
   ListTodo,
   Lock,
@@ -37,6 +38,7 @@ import {
   Users,
 } from 'lucide-react';
 import { useWorkspace } from '@/features/providers';
+import { getMyFinanceSessionAction } from '@/features/finance/actions/finance-dashboard.actions';
 import { UserAvatar } from '@/components/common/UserAvatar';
 import { RoleBadge } from '@/components/common/RoleBadge';
 import { formatRoleLabel } from '@/lib/auth-client';
@@ -79,7 +81,24 @@ export function SidebarContent({
   const [wsOpen, setWsOpen] = useState(false);
   const isInDriveSection = pathname.startsWith('/admin/drive-management');
   const [driveExpanded, setDriveExpanded] = useState(isInDriveSection);
+  const [hasExplicitFinanceAccess, setHasExplicitFinanceAccess] = useState(false);
   const wsRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!currentMember || currentMember.isAdminRole || activeRole === 'ADMIN') {
+      return;
+    }
+    let active = true;
+    Promise.resolve().then(async () => {
+      const res = await getMyFinanceSessionAction({});
+      if (active) {
+        setHasExplicitFinanceAccess(res.ok);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [currentMember, activeRole]);
 
   useEffect(() => {
     const onOutside = (e: MouseEvent) => {
@@ -125,6 +144,16 @@ export function SidebarContent({
             label: 'Roles & Permissions',
             href: '/dashboard/roles',
             icon: ShieldCheck,
+          },
+          {
+            label: 'Finance Access',
+            href: '/admin/finance-access',
+            icon: ShieldCheck,
+          },
+          {
+            label: 'Finance Panel',
+            href: '/finance/overview',
+            icon: Landmark,
           },
           { label: 'Audit Logs', href: '/dashboard/audit-logs', icon: ScrollText },
           { label: 'Settings', href: '/dashboard/settings', icon: Settings },
@@ -518,6 +547,23 @@ export function SidebarContent({
               </div>
             )}
             <div className="space-y-0.5">{myDriveItems.map(renderNavLink)}</div>
+          </div>
+        )}
+
+        {hasExplicitFinanceAccess && (
+          <div>
+            {!collapsed && (
+              <div className="mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                Finance
+              </div>
+            )}
+            <div className="space-y-0.5">
+              {renderNavLink({
+                label: 'Finance Panel',
+                href: '/finance/overview',
+                icon: Landmark,
+              })}
+            </div>
           </div>
         )}
 

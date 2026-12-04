@@ -17,6 +17,7 @@ import { UserAvatar } from '@/components/common/UserAvatar';
 import { EmptyState } from '@/components/common/EmptyState';
 import { AccessDenied } from '@/components/common/AccessDenied';
 import { CreateProjectDialog } from './CreateProjectDialog';
+import { ProjectMilestonesReadOnlyPanel } from '@/features/finance/components/milestones/ProjectMilestonesReadOnlyPanel';
 import { Project } from '@/types';
 import { isAdminMember } from '@/lib/auth-client';
 import { formatMonthDay, formatShortDate, isTaskOverdue } from '@/lib/utils';
@@ -383,6 +384,8 @@ export function ProjectDetailClient({ projectId }: { projectId: string }) {
           </section>
         </div>
       </div>
+
+      <ProjectMilestonesReadOnlyPanel projectId={project.id} />
 
       <CreateProjectDialog
         open={editOpen}

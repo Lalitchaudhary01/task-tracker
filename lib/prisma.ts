@@ -21,7 +21,30 @@ const hasCurrentModels = Boolean(
     'driveFolderPermission' in existingPrisma &&
     'driveAccessRequest' in existingPrisma &&
     'driveActivityLog' in existingPrisma &&
-    'driveSecurityFinding' in existingPrisma
+    'driveSecurityFinding' in existingPrisma &&
+    'financeProfile' in existingPrisma &&
+    'financeModuleAccess' in existingPrisma &&
+    'paymentSchedule' in existingPrisma &&
+    'paymentInstallment' in existingPrisma &&
+    'manualPaymentRecord' in existingPrisma &&
+    'financePaymentLink' in existingPrisma &&
+    'paymentTransaction' in existingPrisma &&
+    'paymentWebhookEvent' in existingPrisma &&
+    'paymentRefund' in existingPrisma &&
+    'paymentReconciliationIssue' in existingPrisma &&
+    'projectMilestone' in existingPrisma &&
+    'milestoneInstallmentMap' in existingPrisma &&
+    'milestoneReleaseHistory' in existingPrisma &&
+    'financeReminderSettings' in existingPrisma &&
+    'clientCommunicationPreference' in existingPrisma &&
+    'financeReminderRule' in existingPrisma &&
+    'financeReminderJob' in existingPrisma &&
+    'financeReminderDelivery' in existingPrisma &&
+    'financeCollectionActivity' in existingPrisma &&
+    'financeContractTemplate' in existingPrisma &&
+    'financeContract' in existingPrisma &&
+    'financeContractVersion' in existingPrisma &&
+    'financeContractHistory' in existingPrisma
 );
 
 if (existingPrisma && !hasCurrentModels) {

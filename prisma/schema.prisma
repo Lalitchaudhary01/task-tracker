@@ -144,6 +144,41 @@ model User {
   reviewedDriveReqs  DriveAccessRequest[]    @relation("DriveRequestReviewer")
   driveActivityLogs  DriveActivityLog[]      @relation("DriveActivityActor")
   resolvedFindings   DriveSecurityFinding[]  @relation("DriveFindingResolver")
+  financeAccessEntries FinanceModuleAccess[] @relation("FinanceAccessUser")
+  grantedFinanceAccess FinanceModuleAccess[] @relation("FinanceAccessGranters")
+  updatedFinanceProfiles FinanceProfile[]    @relation("FinanceProfileUpdater")
+  assignedSchedules      PaymentSchedule[]     @relation("ScheduleAssignedEmployee")
+  createdSchedules       PaymentSchedule[]     @relation("ScheduleCreator")
+  activatedSchedules     PaymentSchedule[]     @relation("ScheduleActivator")
+  cancelledSchedules     PaymentSchedule[]     @relation("ScheduleCanceller")
+  recordedManualPayments ManualPaymentRecord[] @relation("ManualPaymentRecorder")
+  verifiedManualPayments ManualPaymentRecord[] @relation("ManualPaymentVerifier")
+  createdPaymentLinks    FinancePaymentLink[]  @relation("PaymentLinkCreator")
+  requestedRefunds       PaymentRefund[]       @relation("RefundRequester")
+  approvedRefunds        PaymentRefund[]       @relation("RefundApprover")
+  initiatedRefunds       PaymentRefund[]       @relation("RefundInitiator")
+  resolvedReconIssues    PaymentReconciliationIssue[] @relation("ReconciliationResolver")
+  createdMilestones      ProjectMilestone[]    @relation("MilestoneCreator")
+  updatedMilestones      ProjectMilestone[]    @relation("MilestoneUpdater")
+  releasedMilestones     ProjectMilestone[]    @relation("MilestoneReleaser")
+  milestoneMapsCreated   MilestoneInstallmentMap[] @relation("MilestoneMapper")
+  milestoneHistoryEvents MilestoneReleaseHistory[] @relation("MilestoneHistoryActor")
+  collectionAssignedInstallments PaymentInstallment[] @relation("InstallmentCollectionAssignee")
+  updatedReminderSettings        FinanceReminderSettings[] @relation("ReminderSettingsUpdater")
+  updatedClientCommPrefs         ClientCommunicationPreference[] @relation("ClientCommPrefUpdater")
+  createdReminderRules           FinanceReminderRule[] @relation("ReminderRuleCreator")
+  createdReminderJobs            FinanceReminderJob[] @relation("ReminderJobCreator")
+  assignedCollectionActivities   FinanceCollectionActivity[] @relation("CollectionActivityAssignee")
+  authoredCollectionActivities   FinanceCollectionActivity[] @relation("CollectionActivityActor")
+  createdContractTemplates       FinanceContractTemplate[]   @relation("ContractTemplateCreator")
+  createdContracts               FinanceContract[]           @relation("ContractCreator")
+  submittedContracts             FinanceContract[]           @relation("ContractSubmitter")
+  approvedContracts              FinanceContract[]           @relation("ContractApprover")
+  rejectedContracts              FinanceContract[]           @relation("ContractRejecter")
+  terminatedContracts            FinanceContract[]           @relation("ContractTerminator")
+  createdContractVersions        FinanceContractVersion[]    @relation("ContractVersionCreator")
+  approvedContractVersions       FinanceContractVersion[]    @relation("ContractVersionApprover")
+  contractHistoryEvents          FinanceContractHistory[]    @relation("ContractHistoryActor")
 
   @@index([roleId])
   @@index([departmentId])
@@ -171,6 +206,10 @@ model Project {
 
   members      ProjectMember[]
   tasks        Task[]
+  schedules        PaymentSchedule[]
+  milestones       ProjectMilestone[]
+  milestoneHistory MilestoneReleaseHistory[]
+  contracts        FinanceContract[]
 
   @@index([ownerId])
   @@index([departmentId])
@@ -661,6 +700,17 @@ model DriveClient {
   permissions DriveFolderPermission[]
   requests    DriveAccessRequest[]
   activities  DriveActivityLog[]
+  paymentSchedules    PaymentSchedule[]
+  paymentInstallments PaymentInstallment[]
+  manualPayments      ManualPaymentRecord[]
+  financePaymentLinks FinancePaymentLink[]
+  paymentTransactions PaymentTransaction[]
+  paymentRefunds      PaymentRefund[]
+  projectMilestones   ProjectMilestone[]
+  communicationPref   ClientCommunicationPreference?
+  reminderJobs        FinanceReminderJob[]
+  collectionActivities FinanceCollectionActivity[]
+  contracts           FinanceContract[]
 
   @@index([workspaceId, status])
   @@index([ownerId])
@@ -738,6 +788,9 @@ model DriveDocument {
 
   activities DriveActivityLog[]
   versions   DriveDocumentVersion[]
+  manualPaymentProofs ManualPaymentRecord[] @relation("ManualPaymentProofDocument")
+  financeContracts        FinanceContract[]        @relation("ContractDriveDocument")
+  financeContractVersions FinanceContractVersion[] @relation("ContractVersionDriveDocument")
 
   @@index([workspaceId, clientId, isArchived])
   @@index([folderId])
@@ -919,6 +972,8 @@ model DriveDocumentVersion {
   modifiedByName String        @default("System")
   createdAt      DateTime      @default(now())
 
+  financeContractVersions FinanceContractVersion[] @relation("ContractVersionDriveDocVersion")
+
   @@unique([documentId, versionNumber])
   @@index([documentId, createdAt])
 }
@@ -970,4 +1025,706 @@ model DriveSyncJobLog {
   @@index([status])
   @@index([sharedDriveId])
   @@index([clientId])
+}
+
+
+model FinanceProfile {
+  id                   String   @id @default(cuid())
+  workspaceId          String   @unique @default("default")
+  legalBusinessName    String   @default("ArthoVista Workspace")
+  defaultCurrency      String   @default("INR")
+  currencyFormat       String   @default("en-IN")
+  timezone             String   @default("Asia/Kolkata (IST, UTC+05:30)")
+  dateFormat           String   @default("DD MMM YYYY")
+  fiscalYearStartMonth Int      @default(4)
+  supportedMethodsJson String   @default("[\"UPI\",\"BANK_TRANSFER\",\"CARD\",\"RAZORPAY_LINK\"]")
+  razorpayStatus       String   @default("NOT_CONFIGURED")
+  remindersEnabled     Boolean  @default(false)
+  defaultPaymentTerms  String   @default("Net 15 Days")
+  updatedById          String?
+  updatedBy            User?    @relation("FinanceProfileUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+}
+
+model FinanceModuleAccess {
+  id          String    @id @default(cuid())
+  workspaceId String    @default("default")
+  userId      String
+  user        User      @relation("FinanceAccessUser", fields: [userId], references: [id], onDelete: Cascade)
+  financeRole String    @default("FINANCE_VIEWER") // FINANCE_ADMIN | FINANCE_EXECUTIVE | FINANCE_VIEWER
+  isActive    Boolean   @default(true)
+  grantedById String?
+  grantedBy   User?     @relation("FinanceAccessGranters", fields: [grantedById], references: [id], onDelete: SetNull)
+  grantedAt   DateTime  @default(now())
+  revokedAt   DateTime?
+  notes       String    @default("")
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([workspaceId, userId])
+  @@index([workspaceId, isActive, financeRole])
+  @@index([userId, isActive])
+}
+
+model PaymentSchedule {
+  id                 String    @id @default(cuid())
+  workspaceId        String    @default("default")
+  scheduleReference  String    @unique
+  clientId           String
+  client             DriveClient @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  projectId          String?
+  project            Project?  @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  dealReference      String?
+  crmDealId          String?
+  serviceName        String    @default("")
+  totalAmount        Decimal   @db.Decimal(14, 2)
+  currency           String    @default("INR")
+  templateType       String    // FULL_PAYMENT | TWO_INSTALLMENTS | THREE_INSTALLMENTS | CUSTOM
+  status             String    @default("DRAFT") // DRAFT | ACTIVE | PARTIALLY_PAID | COMPLETED | CANCELLED
+  assignedEmployeeId String?
+  assignedEmployee   User?     @relation("ScheduleAssignedEmployee", fields: [assignedEmployeeId], references: [id], onDelete: SetNull)
+  notes              String    @default("")
+  createdById        String
+  createdBy          User      @relation("ScheduleCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  activatedById      String?
+  activatedBy        User?     @relation("ScheduleActivator", fields: [activatedById], references: [id], onDelete: SetNull)
+  activatedAt        DateTime?
+  cancelledById      String?
+  cancelledBy        User?     @relation("ScheduleCanceller", fields: [cancelledById], references: [id], onDelete: SetNull)
+  cancelledAt        DateTime?
+  cancellationReason String    @default("")
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  installments   PaymentInstallment[]
+  manualPayments ManualPaymentRecord[]
+  paymentLinks   FinancePaymentLink[]
+  transactions   PaymentTransaction[]
+  refunds        PaymentRefund[]
+  milestones     ProjectMilestone[]
+  reminderJobs   FinanceReminderJob[]
+  collectionActivities FinanceCollectionActivity[]
+  contracts      FinanceContract[]
+
+  @@index([workspaceId, status, createdAt])
+  @@index([workspaceId, clientId])
+  @@index([assignedEmployeeId])
+  @@index([createdById])
+}
+
+model PaymentInstallment {
+  id                   String          @id @default(cuid())
+  workspaceId          String          @default("default")
+  installmentReference String          @unique
+  paymentScheduleId    String
+  paymentSchedule      PaymentSchedule @relation(fields: [paymentScheduleId], references: [id], onDelete: Restrict)
+  clientId             String
+  client               DriveClient     @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  sequenceNumber       Int
+  name                 String
+  description          String          @default("")
+  percentage           Decimal         @db.Decimal(6, 2)
+  amount               Decimal         @db.Decimal(14, 2)
+  dueDate              String
+  status               String          @default("UPCOMING") // UPCOMING | DUE | PARTIALLY_PAID | PAID | OVERDUE | CANCELLED
+  milestoneReference   String?
+  collectionAssigneeId String?
+  collectionAssignee   User?           @relation("InstallmentCollectionAssignee", fields: [collectionAssigneeId], references: [id], onDelete: SetNull)
+  activeDispute        Boolean         @default(false)
+  disputeNotes         String          @default("")
+  createdAt            DateTime        @default(now())
+  updatedAt            DateTime        @updatedAt
+
+  manualPayments ManualPaymentRecord[]
+  paymentLinks   FinancePaymentLink[]
+  transactions   PaymentTransaction[]
+  refunds        PaymentRefund[]
+  milestoneMaps  MilestoneInstallmentMap[]
+  reminderJobs   FinanceReminderJob[]
+  collectionActivities FinanceCollectionActivity[]
+
+  @@unique([paymentScheduleId, sequenceNumber])
+  @@index([workspaceId, status, dueDate])
+  @@index([workspaceId, clientId])
+  @@index([paymentScheduleId])
+}
+
+model ManualPaymentRecord {
+  id                   String             @id @default(cuid())
+  workspaceId          String             @default("default")
+  paymentReference     String             @unique
+  paymentScheduleId    String
+  paymentSchedule      PaymentSchedule    @relation(fields: [paymentScheduleId], references: [id], onDelete: Restrict)
+  paymentInstallmentId String
+  paymentInstallment   PaymentInstallment @relation(fields: [paymentInstallmentId], references: [id], onDelete: Restrict)
+  clientId             String
+  client               DriveClient        @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  amount               Decimal            @db.Decimal(14, 2)
+  currency             String             @default("INR")
+  paymentMethod        String             // BANK_TRANSFER | UPI | CASH | CHEQUE | OTHER
+  paymentSource        String             @default("MANUAL")
+  referenceNumber      String             @default("")
+  paymentDate          String
+  proofDocumentId      String?
+  proofDocument        DriveDocument?     @relation("ManualPaymentProofDocument", fields: [proofDocumentId], references: [id], onDelete: SetNull)
+  proofLabel           String             @default("")
+  verificationStatus   String             @default("PENDING_VERIFICATION") // PENDING_VERIFICATION | VERIFIED | REJECTED
+  notes                String             @default("")
+  rejectionReason      String             @default("")
+  recordedById         String
+  recordedBy           User               @relation("ManualPaymentRecorder", fields: [recordedById], references: [id], onDelete: Restrict)
+  verifiedById         String?
+  verifiedBy           User?              @relation("ManualPaymentVerifier", fields: [verifiedById], references: [id], onDelete: SetNull)
+  createdAt            DateTime           @default(now())
+  verifiedAt           DateTime?
+  updatedAt            DateTime           @updatedAt
+
+  @@index([workspaceId, verificationStatus, paymentDate])
+  @@index([paymentInstallmentId, verificationStatus])
+  @@index([paymentScheduleId])
+  @@index([recordedById])
+}
+
+model FinancePaymentLink {
+  id                     String             @id @default(cuid())
+  workspaceId            String             @default("default")
+  internalReference      String             @unique
+  idempotencyKey         String             @unique
+  paymentScheduleId      String
+  paymentSchedule        PaymentSchedule    @relation(fields: [paymentScheduleId], references: [id], onDelete: Restrict)
+  paymentInstallmentId   String
+  paymentInstallment     PaymentInstallment @relation(fields: [paymentInstallmentId], references: [id], onDelete: Restrict)
+  clientId               String
+  client                 DriveClient        @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  razorpayPaymentLinkId  String?            @unique
+  shortUrl               String             @default("")
+  amount                 Decimal            @db.Decimal(14, 2)
+  amountPaid             Decimal            @default(0) @db.Decimal(14, 2)
+  currency               String             @default("INR")
+  status                 String             @default("CREATED") // CREATING | CREATED | PARTIALLY_PAID | PAID | EXPIRED | CANCELLED | FAILED
+  deliveryChannel        String             @default("COPY_LINK") // NONE | COPY_LINK | EMAIL | SMS | WHATSAPP
+  deliveryStatus         String             @default("GENERATED_NOT_SENT") // GENERATED_NOT_SENT | SENT_GATEWAY | DELIVERY_UNAVAILABLE | COPIED_BY_USER
+  deliveryAttemptsJson   String             @default("[]")
+  expiresAt              DateTime?
+  cancelledAt            DateTime?
+  lastError              String             @default("")
+  createdById            String
+  createdBy              User               @relation("PaymentLinkCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt              DateTime           @default(now())
+  updatedAt              DateTime           @updatedAt
+
+  transactions         PaymentTransaction[]
+  reconciliationIssues PaymentReconciliationIssue[]
+  reminderJobs         FinanceReminderJob[]
+
+  @@index([workspaceId, status, createdAt])
+  @@index([paymentInstallmentId, status])
+  @@index([paymentScheduleId])
+  @@index([clientId])
+}
+
+model PaymentTransaction {
+  id                    String             @id @default(cuid())
+  workspaceId           String             @default("default")
+  internalReference     String             @unique
+  paymentScheduleId     String
+  paymentSchedule       PaymentSchedule    @relation(fields: [paymentScheduleId], references: [id], onDelete: Restrict)
+  paymentInstallmentId  String
+  paymentInstallment    PaymentInstallment @relation(fields: [paymentInstallmentId], references: [id], onDelete: Restrict)
+  clientId              String
+  client                DriveClient        @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  financePaymentLinkId  String?
+  financePaymentLink    FinancePaymentLink? @relation(fields: [financePaymentLinkId], references: [id], onDelete: SetNull)
+  paymentSource         String             @default("RAZORPAY") // RAZORPAY
+  paymentMethod         String             @default("unknown")
+  amount                Decimal            @db.Decimal(14, 2)
+  currency              String             @default("INR")
+  razorpayPaymentId     String             @unique
+  razorpayOrderId       String?
+  razorpayPaymentLinkId String?
+  gatewayStatus         String             // CAPTURED | FAILED | AUTHORIZED
+  gatewayEventRef       String             @default("")
+  capturedAt            DateTime?
+  failureCode           String             @default("")
+  failureDescription    String             @default("")
+  createdAt             DateTime           @default(now())
+
+  refunds              PaymentRefund[]
+  reconciliationIssues PaymentReconciliationIssue[]
+
+  @@index([workspaceId, gatewayStatus, createdAt])
+  @@index([paymentInstallmentId, gatewayStatus])
+  @@index([paymentScheduleId])
+  @@index([razorpayPaymentLinkId])
+}
+
+model PaymentWebhookEvent {
+  id                 String    @id @default(cuid())
+  workspaceId        String    @default("default")
+  gateway            String    @default("RAZORPAY")
+  eventId            String    @unique
+  eventType          String
+  entityId           String    @default("")
+  signatureVerified  Boolean   @default(false)
+  processingStatus   String    @default("PENDING") // PENDING | PROCESSED | FAILED | IGNORED_DUPLICATE
+  failureReason      String    @default("")
+  payloadSummaryJson String    @default("{}")
+  receivedAt         DateTime  @default(now())
+  processedAt        DateTime?
+
+  @@index([gateway, eventType, processingStatus])
+  @@index([entityId])
+  @@index([receivedAt])
+}
+
+model PaymentRefund {
+  id                   String             @id @default(cuid())
+  workspaceId          String             @default("default")
+  refundReference      String             @unique
+  paymentTransactionId String
+  paymentTransaction   PaymentTransaction @relation(fields: [paymentTransactionId], references: [id], onDelete: Restrict)
+  paymentScheduleId    String
+  paymentSchedule      PaymentSchedule    @relation(fields: [paymentScheduleId], references: [id], onDelete: Restrict)
+  paymentInstallmentId String
+  paymentInstallment   PaymentInstallment @relation(fields: [paymentInstallmentId], references: [id], onDelete: Restrict)
+  clientId             String
+  client               DriveClient        @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  razorpayRefundId     String?            @unique
+  amount               Decimal            @db.Decimal(14, 2)
+  currency             String             @default("INR")
+  reason               String
+  status               String             @default("REQUESTED") // REQUESTED | APPROVED | REJECTED | PROCESSING | PROCESSED | FAILED | CANCELLED
+  rejectionReason      String             @default("")
+  failureReason        String             @default("")
+  requestedById        String
+  requestedBy          User               @relation("RefundRequester", fields: [requestedById], references: [id], onDelete: Restrict)
+  approvedById         String?
+  approvedBy           User?              @relation("RefundApprover", fields: [approvedById], references: [id], onDelete: SetNull)
+  initiatedById        String?
+  initiatedBy          User?              @relation("RefundInitiator", fields: [initiatedById], references: [id], onDelete: SetNull)
+  approvedAt           DateTime?
+  initiatedAt          DateTime?
+  processedAt          DateTime?
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+
+  reconciliationIssues PaymentReconciliationIssue[]
+
+  @@index([workspaceId, status, createdAt])
+  @@index([paymentTransactionId, status])
+  @@index([paymentInstallmentId])
+}
+
+model PaymentReconciliationIssue {
+  id                     String              @id @default(cuid())
+  workspaceId            String              @default("default")
+  issueReference         String              @unique
+  issueType              String              // MISSING_INTERNAL_TX | MISSING_GATEWAY_CONFIRMATION | DUPLICATE_GATEWAY_REF | AMOUNT_MISMATCH | CURRENCY_MISMATCH | REFUND_DISCREPANCY | LINK_STATUS_MISMATCH
+  severity               String              @default("HIGH") // LOW | MEDIUM | HIGH | CRITICAL
+  status                 String              @default("OPEN") // OPEN | INVESTIGATING | RESOLVED | DISMISSED
+  paymentTransactionId   String?
+  paymentTransaction     PaymentTransaction? @relation(fields: [paymentTransactionId], references: [id], onDelete: SetNull)
+  paymentRefundId        String?
+  paymentRefund          PaymentRefund?      @relation(fields: [paymentRefundId], references: [id], onDelete: SetNull)
+  financePaymentLinkId   String?
+  financePaymentLink     FinancePaymentLink? @relation(fields: [financePaymentLinkId], references: [id], onDelete: SetNull)
+  razorpayPaymentId      String?
+  razorpayPaymentLinkId  String?
+  razorpayRefundId       String?
+  expectedAmount         Decimal?            @db.Decimal(14, 2)
+  actualAmount           Decimal?            @db.Decimal(14, 2)
+  currency               String              @default("INR")
+  description            String
+  resolutionNotes        String              @default("")
+  resolvedById           String?
+  resolvedBy             User?               @relation("ReconciliationResolver", fields: [resolvedById], references: [id], onDelete: SetNull)
+  detectedAt             DateTime            @default(now())
+  resolvedAt             DateTime?
+
+  @@index([workspaceId, status, severity])
+  @@index([issueType])
+  @@index([razorpayPaymentId])
+}
+
+model ProjectMilestone {
+  id                    String           @id @default(cuid())
+  workspaceId           String           @default("default")
+  milestoneReference    String           @unique
+  name                  String
+  description           String           @default("")
+  projectId             String
+  project               Project          @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  paymentScheduleId     String?
+  paymentSchedule       PaymentSchedule? @relation(fields: [paymentScheduleId], references: [id], onDelete: SetNull)
+  clientId              String?
+  client                DriveClient?     @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  sequenceNumber        Int
+  plannedStartDate      String?
+  plannedCompletionDate String?
+  expectedAmount        Decimal          @default(0) @db.Decimal(14, 2)
+  expectedPercentage    Decimal?         @db.Decimal(6, 2)
+  clearanceRule         String           @default("FULL_MAPPED_INSTALLMENTS") // FULL_MAPPED_INSTALLMENTS | MIN_PERCENTAGE | MIN_AMOUNT | NO_PAYMENT_REQUIRED
+  requiredMinPercent    Decimal?         @db.Decimal(6, 2)
+  requiredMinAmount     Decimal?         @db.Decimal(14, 2)
+  currency              String           @default("INR")
+  status                String           @default("NOT_STARTED") // NOT_STARTED | IN_PROGRESS | PAYMENT_PENDING | PAYMENT_CLEARED | READY_FOR_RELEASE | COMPLETED | ON_HOLD | CANCELLED
+  releaseState          String           @default("BLOCKED") // BLOCKED | READY | RELEASED | OVERRIDDEN
+  workCompleted         Boolean          @default(false)
+  completionNotes       String           @default("")
+  evidenceSummary       String           @default("")
+  releasedById          String?
+  releasedBy            User?            @relation("MilestoneReleaser", fields: [releasedById], references: [id], onDelete: SetNull)
+  releasedAt            DateTime?
+  createdById           String
+  createdBy             User             @relation("MilestoneCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById           String?
+  updatedBy             User?            @relation("MilestoneUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
+
+  installmentMappings MilestoneInstallmentMap[]
+  releaseHistory      MilestoneReleaseHistory[]
+
+  @@unique([projectId, sequenceNumber])
+  @@index([workspaceId, status, releaseState])
+  @@index([projectId, sequenceNumber])
+  @@index([paymentScheduleId])
+}
+
+model MilestoneInstallmentMap {
+  id                   String             @id @default(cuid())
+  workspaceId          String             @default("default")
+  milestoneId          String
+  milestone            ProjectMilestone   @relation(fields: [milestoneId], references: [id], onDelete: Cascade)
+  paymentInstallmentId String
+  paymentInstallment   PaymentInstallment @relation(fields: [paymentInstallmentId], references: [id], onDelete: Restrict)
+  createdById          String
+  createdBy            User               @relation("MilestoneMapper", fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt            DateTime           @default(now())
+
+  @@unique([milestoneId, paymentInstallmentId])
+  @@index([workspaceId, milestoneId])
+  @@index([paymentInstallmentId])
+}
+
+model MilestoneReleaseHistory {
+  id                      String           @id @default(cuid())
+  workspaceId             String           @default("default")
+  milestoneId             String
+  milestone               ProjectMilestone @relation(fields: [milestoneId], references: [id], onDelete: Restrict)
+  projectId               String
+  project                 Project          @relation(fields: [projectId], references: [id], onDelete: Restrict)
+  actionType              String           // CREATED | STATUS_CHANGED | PAYMENT_SYNC | READY | BLOCK | RELEASE | OVERRIDE | REVOKE | HOLD | REFUND_REVERSAL_HOLD
+  previousReleaseState    String
+  newReleaseState         String
+  previousMilestoneStatus String
+  newMilestoneStatus      String
+  reason                  String           @default("")
+  paymentSnapshotJson     String           @default("{}")
+  actorId                 String?
+  actor                   User?            @relation("MilestoneHistoryActor", fields: [actorId], references: [id], onDelete: SetNull)
+  actorName               String
+  actorEmail              String
+  createdAt               DateTime         @default(now())
+
+  @@index([workspaceId, milestoneId, createdAt])
+  @@index([projectId, createdAt])
+}
+
+model FinanceReminderSettings {
+  id                               String    @id @default(cuid())
+  workspaceId                      String    @unique @default("default")
+  isEnabled                        Boolean   @default(false)
+  timezone                         String    @default("Asia/Kolkata")
+  quietHoursEnabled                Boolean   @default(true)
+  quietHoursStart                  String    @default("21:00")
+  quietHoursEnd                    String    @default("09:00")
+  defaultChannelsJson              String    @default("[\"EMAIL\",\"WHATSAPP\"]")
+  maxAttemptsPerJob                Int       @default(3)
+  retryIntervalMinutes             Int       @default(60)
+  attachPaymentLink                Boolean   @default(true)
+  defaultWhatsappTemplateName      String    @default("")
+  defaultWhatsappTemplateLanguage  String    @default("en")
+  whatsappTemplateApprovalStatus   String    @default("UNVERIFIED") // APPROVED | PENDING | REJECTED | UNVERIFIED
+  financeSupportEmail              String    @default("")
+  financeSupportPhone              String    @default("")
+  schedulerBatchSize               Int       @default(25)
+  lastSchedulerRunAt               DateTime?
+  lastSchedulerRunStatus           String    @default("NEVER_RUN")
+  lastSchedulerRunSummary          String    @default("")
+  updatedById                      String?
+  updatedBy                        User?     @relation("ReminderSettingsUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt                        DateTime  @default(now())
+  updatedAt                        DateTime  @updatedAt
+}
+
+model ClientCommunicationPreference {
+  id                               String      @id @default(cuid())
+  workspaceId                      String      @default("default")
+  clientId                         String      @unique
+  client                           DriveClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  whatsappEnabled                  Boolean     @default(true)
+  emailEnabled                     Boolean     @default(true)
+  preferredChannel                 String      @default("EMAIL") // EMAIL | WHATSAPP | BOTH
+  contactValidationStatus          String      @default("UNVERIFIED") // UNVERIFIED | VALID | INVALID_PHONE | INVALID_EMAIL | INVALID_BOTH
+  optedOut                         Boolean     @default(false)
+  optOutReason                     String      @default("")
+  communicationRestrictionReason   String      @default("")
+  lastReminderSentAt               DateTime?
+  updatedById                      String?
+  updatedBy                        User?       @relation("ClientCommPrefUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt                        DateTime    @default(now())
+  updatedAt                        DateTime    @updatedAt
+
+  @@index([workspaceId, optedOut, preferredChannel])
+}
+
+model FinanceReminderRule {
+  id                       String    @id @default(cuid())
+  workspaceId              String    @default("default")
+  name                     String
+  triggerType              String    // BEFORE_DUE | ON_DUE | AFTER_DUE | RECURRING_OVERDUE
+  dayOffset                Int       @default(0)
+  repeatIntervalDays       Int?
+  maxOccurrences           Int       @default(1)
+  channelsJson             String    @default("[\"EMAIL\"]")
+  isEnabled                Boolean   @default(true)
+  whatsappTemplateName     String    @default("")
+  whatsappTemplateLanguage String    @default("en")
+  whatsappTemplateApproved Boolean   @default(false)
+  emailSubjectTemplate     String    @default("Payment Reminder: Installment {{installmentReference}} due {{dueDate}}")
+  priorityOrder            Int       @default(1)
+  createdById              String?
+  createdBy                User?     @relation("ReminderRuleCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt                DateTime  @default(now())
+  updatedAt                DateTime  @updatedAt
+
+  reminderJobs FinanceReminderJob[]
+
+  @@index([workspaceId, isEnabled, triggerType])
+}
+
+model FinanceReminderJob {
+  id                       String              @id @default(cuid())
+  workspaceId              String              @default("default")
+  jobReference             String              @unique
+  clientId                 String
+  client                   DriveClient         @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  paymentScheduleId        String
+  paymentSchedule          PaymentSchedule     @relation(fields: [paymentScheduleId], references: [id], onDelete: Restrict)
+  paymentInstallmentId     String
+  paymentInstallment       PaymentInstallment  @relation(fields: [paymentInstallmentId], references: [id], onDelete: Restrict)
+  ruleId                   String?
+  rule                     FinanceReminderRule? @relation(fields: [ruleId], references: [id], onDelete: SetNull)
+  triggerKind              String              // SCHEDULED | MANUAL | RETRY
+  occurrenceKey            String
+  channel                  String              // EMAIL | WHATSAPP
+  status                   String              @default("SCHEDULED") // SCHEDULED | PROCESSING | SENT | ACCEPTED | DELIVERED | READ | FAILED | CANCELLED | SKIPPED
+  scheduledFor             DateTime
+  dispatchedAt             DateTime?
+  deliveredAt              DateTime?
+  readAt                   DateTime?
+  attemptCount             Int                 @default(0)
+  maxAttempts              Int                 @default(3)
+  nextRetryAt              DateTime?
+  lockedAt                 DateTime?
+  workerToken              String?
+  paymentLinkId            String?
+  paymentLink              FinancePaymentLink? @relation(fields: [paymentLinkId], references: [id], onDelete: SetNull)
+  outstandingSnapshotPaise Int                 @default(0)
+  currency                 String              @default("INR")
+  lastError                String              @default("")
+  skipOrCancelReason       String              @default("")
+  createdById              String?
+  createdBy                User?               @relation("ReminderJobCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt                DateTime            @default(now())
+  updatedAt                DateTime            @updatedAt
+
+  deliveries FinanceReminderDelivery[]
+  activities FinanceCollectionActivity[]
+
+  @@unique([workspaceId, paymentInstallmentId, occurrenceKey, channel])
+  @@index([workspaceId, status, scheduledFor])
+  @@index([workspaceId, clientId, createdAt])
+  @@index([nextRetryAt, status])
+  @@index([lockedAt])
+}
+
+model FinanceReminderDelivery {
+  id                   String             @id @default(cuid())
+  workspaceId          String             @default("default")
+  reminderJobId        String
+  reminderJob          FinanceReminderJob @relation(fields: [reminderJobId], references: [id], onDelete: Cascade)
+  attemptNumber        Int
+  channel              String             // EMAIL | WHATSAPP
+  provider             String             // WHATSAPP_CLOUD_API | RESEND | EMAIL_WEBHOOK_RELAY
+  providerMessageId    String?
+  status               String             // SENDING | SENT | ACCEPTED | DELIVERED | READ | FAILED
+  templateName         String             @default("")
+  failureCode          String             @default("")
+  failureReason        String             @default("")
+  redactedMetadataJson String             @default("{}")
+  acceptedAt           DateTime?
+  deliveredAt          DateTime?
+  readAt               DateTime?
+  failedAt             DateTime?
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+
+  @@index([workspaceId, reminderJobId, attemptNumber])
+  @@index([providerMessageId])
+}
+
+model FinanceCollectionActivity {
+  id                   String              @id @default(cuid())
+  workspaceId          String              @default("default")
+  clientId             String
+  client               DriveClient         @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  paymentScheduleId    String?
+  paymentSchedule      PaymentSchedule?    @relation(fields: [paymentScheduleId], references: [id], onDelete: SetNull)
+  paymentInstallmentId String?
+  paymentInstallment   PaymentInstallment? @relation(fields: [paymentInstallmentId], references: [id], onDelete: SetNull)
+  reminderJobId        String?
+  reminderJob          FinanceReminderJob? @relation(fields: [reminderJobId], references: [id], onDelete: SetNull)
+  activityType         String              // REMINDER_SCHEDULED | REMINDER_SENT | PROVIDER_ACCEPTED | DELIVERED | READ | FAILED | RETRY_ATTEMPTED | MANUAL_FOLLOWUP | CLIENT_RESPONSE | PAYMENT_RECEIVED | REMINDER_CANCELLED | COLLECTION_ASSIGNED | PREFERENCE_UPDATED
+  channel              String?
+  summary              String
+  notes                String              @default("")
+  metadataJson         String              @default("{}")
+  assignedEmployeeId   String?
+  assignedEmployee     User?               @relation("CollectionActivityAssignee", fields: [assignedEmployeeId], references: [id], onDelete: SetNull)
+  actorId              String?
+  actor                User?               @relation("CollectionActivityActor", fields: [actorId], references: [id], onDelete: SetNull)
+  actorName            String
+  createdAt            DateTime            @default(now())
+
+  @@index([workspaceId, clientId, createdAt])
+  @@index([paymentInstallmentId, createdAt])
+  @@index([activityType, createdAt])
+}
+
+model FinanceContractTemplate {
+  id           String   @id @default(cuid())
+  workspaceId  String   @default("default")
+  name         String
+  contractType String   @default("SERVICE_AGREEMENT") // SERVICE_AGREEMENT | RETAINER | FIXED_MILESTONE | MSA | SOW | NDA | CUSTOM
+  description  String   @default("")
+  bodyTemplate String
+  isActive     Boolean  @default(true)
+  createdById  String?
+  createdBy    User?    @relation("ContractTemplateCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  contracts FinanceContract[]
+
+  @@index([workspaceId, isActive, contractType])
+}
+
+model FinanceContract {
+  id                      String                   @id @default(cuid())
+  workspaceId             String                   @default("default")
+  contractReference       String                   @unique
+  title                   String
+  contractType            String                   @default("SERVICE_AGREEMENT") // SERVICE_AGREEMENT | RETAINER | FIXED_MILESTONE | MSA | SOW | NDA | CUSTOM
+  clientId                String
+  client                  DriveClient              @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  projectId               String?
+  project                 Project?                 @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  paymentScheduleId       String?
+  paymentSchedule         PaymentSchedule?         @relation(fields: [paymentScheduleId], references: [id], onDelete: SetNull)
+  templateId              String?
+  template                FinanceContractTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  contractValue           Decimal                  @db.Decimal(14, 2)
+  currency                String                   @default("INR")
+  effectiveDate           String?
+  expiryDate              String?
+  description             String                   @default("")
+  termsText               String                   @default("")
+  status                  String                   @default("DRAFT") // DRAFT | PENDING_REVIEW | APPROVED | ACTIVE | EXPIRED | TERMINATED | ARCHIVED
+  currentVersionNumber    Int                      @default(1)
+  driveDocumentId         String?
+  driveDocument           DriveDocument?           @relation("ContractDriveDocument", fields: [driveDocumentId], references: [id], onDelete: SetNull)
+  mismatchResolved        Boolean                  @default(false)
+  mismatchResolutionNotes String                   @default("")
+  createdById             String
+  createdBy               User                     @relation("ContractCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  submittedById           String?
+  submittedBy             User?                    @relation("ContractSubmitter", fields: [submittedById], references: [id], onDelete: SetNull)
+  submittedAt             DateTime?
+  approvedById            String?
+  approvedBy              User?                    @relation("ContractApprover", fields: [approvedById], references: [id], onDelete: SetNull)
+  approvedAt              DateTime?
+  rejectedById            String?
+  rejectedBy              User?                    @relation("ContractRejecter", fields: [rejectedById], references: [id], onDelete: SetNull)
+  rejectedAt              DateTime?
+  rejectionReason         String                   @default("")
+  activatedAt             DateTime?
+  terminatedById          String?
+  terminatedBy            User?                    @relation("ContractTerminator", fields: [terminatedById], references: [id], onDelete: SetNull)
+  terminatedAt            DateTime?
+  terminationReason       String                   @default("")
+  archivedAt              DateTime?
+  createdAt               DateTime                 @default(now())
+  updatedAt               DateTime                 @updatedAt
+
+  versions FinanceContractVersion[]
+  history  FinanceContractHistory[]
+
+  @@index([workspaceId, status, createdAt])
+  @@index([workspaceId, clientId])
+  @@index([projectId])
+  @@index([paymentScheduleId])
+  @@index([createdById])
+}
+
+model FinanceContractVersion {
+  id                     String                @id @default(cuid())
+  workspaceId            String                @default("default")
+  contractId             String
+  contract               FinanceContract       @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  versionNumber          Int
+  titleSnapshot          String
+  contractValueSnapshot  Decimal               @db.Decimal(14, 2)
+  currency               String                @default("INR")
+  termsSnapshot          String                @default("")
+  isApprovedSnapshot     Boolean               @default(false)
+  storageProvider        String                @default("NOT_CONFIGURED") // NOT_CONFIGURED | LOCAL_PRIVATE
+  storageKey             String                @default("")
+  checksumSha256         String                @default("")
+  sizeBytes              Int                   @default(0)
+  driveDocumentId        String?
+  driveDocument          DriveDocument?        @relation("ContractVersionDriveDocument", fields: [driveDocumentId], references: [id], onDelete: SetNull)
+  driveDocumentVersionId String?
+  driveDocumentVersion   DriveDocumentVersion? @relation("ContractVersionDriveDocVersion", fields: [driveDocumentVersionId], references: [id], onDelete: SetNull)
+  changeSummary          String                @default("")
+  createdById            String
+  createdBy              User                  @relation("ContractVersionCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  approvedById           String?
+  approvedBy             User?                 @relation("ContractVersionApprover", fields: [approvedById], references: [id], onDelete: SetNull)
+  createdAt              DateTime              @default(now())
+
+  @@unique([contractId, versionNumber])
+  @@index([workspaceId, contractId, createdAt])
+}
+
+model FinanceContractHistory {
+  id             String          @id @default(cuid())
+  workspaceId    String          @default("default")
+  contractId     String
+  contract       FinanceContract @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  actionType     String          // CREATED | UPDATED | PDF_GENERATED | SUBMITTED_FOR_REVIEW | APPROVED | REJECTED | ACTIVATED | TERMINATED | ARCHIVED | SCHEDULE_LINKED | MISMATCH_RESOLVED
+  previousStatus String
+  newStatus      String
+  reason         String          @default("")
+  metadataJson   String          @default("{}")
+  actorId        String?
+  actor          User?           @relation("ContractHistoryActor", fields: [actorId], references: [id], onDelete: SetNull)
+  actorName      String
+  actorEmail     String
+  createdAt      DateTime        @default(now())
+
+  @@index([workspaceId, contractId, createdAt])
+  @@index([actionType, createdAt])
 }

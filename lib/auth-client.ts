@@ -78,6 +78,9 @@ export function isRouteAllowedForUser(
   if (pathname.startsWith('/admin')) {
     return false; // Admin Panel & Drive Management routes require ADMIN authority by default
   }
+  if (pathname.startsWith('/finance')) {
+    return false; // Finance routes enforce dedicated FinanceModuleAccess authorization
+  }
   if (pathname.startsWith('/dashboard/settings')) {
     return hasClientPermission(user, 'settings.view') || hasClientPermission(user, 'settings.manage');
   }

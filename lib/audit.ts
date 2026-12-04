@@ -9,7 +9,31 @@ export interface AuditLogInput {
     roleName: string;
   };
   action: string;
-  targetType: 'USER' | 'ROLE' | 'PROJECT' | 'TASK' | 'SETTINGS' | 'AUTH';
+  targetType:
+    | 'USER'
+    | 'ROLE'
+    | 'PROJECT'
+    | 'TASK'
+    | 'SETTINGS'
+    | 'AUTH'
+    | 'FINANCE_PROFILE'
+    | 'FINANCE_ACCESS'
+    | 'PAYMENT_SCHEDULE'
+    | 'PAYMENT_INSTALLMENT'
+    | 'MANUAL_PAYMENT'
+    | 'FINANCE_PAYMENT_LINK'
+    | 'PAYMENT_TRANSACTION'
+    | 'PAYMENT_REFUND'
+    | 'RECONCILIATION_ISSUE'
+    | 'PAYMENT_GATEWAY'
+    | 'PROJECT_MILESTONE'
+    | 'FINANCE_COLLECTION'
+    | 'FINANCE_REMINDER'
+    | 'REMINDER_SETTINGS'
+    | 'CLIENT_COMM_PREF'
+    | 'FINANCE_CONTRACT'
+    | 'FINANCE_CONTRACT_TEMPLATE'
+    | 'FINANCE_REPORT';
   targetId: string;
   targetLabel: string;
   metadata?: Record<string, unknown>;
