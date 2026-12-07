@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/prisma';
-import { runAfterResponseSafely } from '@/lib/server-after';
+import { runWithDbRetry } from '@/lib/server-after';
 import { sanitizeSharedAuditMetadata } from '@/lib/audit-sanitize';
 
 export function sanitizeAuditMetadata(
@@ -81,11 +81,11 @@ export async function recordVaultAuditEvent(input: {
     return;
   }
 
-  await runAfterResponseSafely(`vault:audit:${input.eventType}`, async () => {
-    try {
-      await prisma.vaultAuditEvent.create({ data: payload });
-    } catch (err) {
-      console.error('[VaultAudit] Failed to record event:', err);
-    }
-  });
+  try {
+    await runWithDbRetry(`vault:audit:${input.eventType}`, () =>
+      prisma.vaultAuditEvent.create({ data: payload })
+    );
+  } catch (err) {
+    console.error('[VaultAudit] Failed to record event:', err);
+  }
 }

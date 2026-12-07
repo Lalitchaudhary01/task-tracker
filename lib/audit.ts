@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/prisma';
 import { AuthUser } from '@/lib/rbac';
+import { runWithDbRetry } from '@/lib/server-after';
 import {
   sanitizeAuditString,
   sanitizeSharedAuditMetadata,
@@ -56,19 +57,21 @@ export interface AuditLogInput {
 
 export async function recordAuditLog(input: AuditLogInput): Promise<void> {
   try {
-    await prisma.auditLog.create({
-      data: {
-        actorId: input.actor.id,
-        actorName: input.actor.name,
-        actorEmail: input.actor.email,
-        actorRole: input.actor.roleName,
-        action: input.action,
-        targetType: input.targetType,
-        targetId: input.targetId,
-        targetLabel: sanitizeAuditString(input.targetLabel),
-        metadata: JSON.stringify(sanitizeSharedAuditMetadata(input.metadata)),
-      },
-    });
+    await runWithDbRetry(`audit:${input.action}`, () =>
+      prisma.auditLog.create({
+        data: {
+          actorId: input.actor.id,
+          actorName: input.actor.name,
+          actorEmail: input.actor.email,
+          actorRole: input.actor.roleName,
+          action: input.action,
+          targetType: input.targetType,
+          targetId: input.targetId,
+          targetLabel: sanitizeAuditString(input.targetLabel),
+          metadata: JSON.stringify(sanitizeSharedAuditMetadata(input.metadata)),
+        },
+      })
+    );
   } catch (err) {
     console.error('[AuditLog] Failed to record audit log:', err);
   }

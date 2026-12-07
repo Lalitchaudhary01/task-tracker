@@ -2,7 +2,7 @@ import { recordAuditLog } from '@/lib/audit';
 import { nowIsoLocal } from '@/lib/domain-helpers';
 import { measurePerf, recordPerfMetric } from '@/lib/perf';
 import { prisma } from '@/lib/prisma';
-import { runAfterResponseSafely } from '@/lib/server-after';
+import { runAfterResponseSafely, runWithDbRetry } from '@/lib/server-after';
 import {
   canAccessProject,
   canAccessTask,
@@ -37,7 +37,6 @@ import type {
 } from '../types/task.types';
 import {
   buildTaskProjectScopeTarget,
-  buildTaskScopeTarget,
   generateNextTaskCode,
 } from '../utils/task.utils';
 import {
@@ -78,7 +77,6 @@ export async function createTaskService(
       requestedAssigneeId: input.assigneeId,
       canAssignOthers,
       todayYmd,
-      timestamp,
     });
     const validationDurationMs = performance.now() - validationStart;
     queryDurationMs += validationDurationMs;
@@ -168,18 +166,20 @@ export async function createTaskService(
     await runAfterResponseSafely('tasks:create:postWrite', async () => {
       await Promise.all([
         assigneeId !== user.id
-          ? prisma.notification.create({
-              data: {
-                userId: assigneeId,
-                title: `Task assigned: ${created.code}`,
-                message: `${user.name} assigned "${created.title}" to you.`,
-                timestamp,
-                read: false,
-                link: '/dashboard/tasks',
-                targetId: created.id,
-                targetType: 'task',
-              },
-            })
+          ? runWithDbRetry('tasks:create:notification', () =>
+              prisma.notification.create({
+                data: {
+                  userId: assigneeId,
+                  title: `Task assigned: ${created.code}`,
+                  message: `${user.name} assigned "${created.title}" to you.`,
+                  timestamp,
+                  read: false,
+                  link: '/dashboard/tasks',
+                  targetId: created.id,
+                  targetType: 'task',
+                },
+              })
+            )
           : Promise.resolve(),
         recordAuditLog({
           actor: user,
@@ -481,18 +481,20 @@ export async function updateTaskService(
       await runAfterResponseSafely('tasks:update:postWrite', async () => {
         await Promise.all([
           reassignedOther && updates.assigneeId
-            ? prisma.notification.create({
-                data: {
-                  userId: updates.assigneeId,
-                  title: `Task reassigned: ${updated.code}`,
-                  message: `${user.name} assigned "${updated.title}" to you.`,
-                  timestamp,
-                  read: false,
-                  link: '/dashboard/tasks',
-                  targetId: updated.id,
-                  targetType: 'task',
-                },
-              })
+            ? runWithDbRetry('tasks:update:notification', () =>
+                prisma.notification.create({
+                  data: {
+                    userId: updates.assigneeId!,
+                    title: `Task reassigned: ${updated.code}`,
+                    message: `${user.name} assigned "${updated.title}" to you.`,
+                    timestamp,
+                    read: false,
+                    link: '/dashboard/tasks',
+                    targetId: updated.id,
+                    targetType: 'task',
+                  },
+                })
+              )
             : Promise.resolve(),
           recordAuditLog({
             actor: user,

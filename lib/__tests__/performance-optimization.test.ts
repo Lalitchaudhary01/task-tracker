@@ -4,6 +4,10 @@ import path from 'node:path';
 import test from 'node:test';
 import { getRecentPerfSamples, measurePerf } from '@/lib/perf';
 import {
+  isTransientDbError,
+  runWithDbRetry,
+} from '@/lib/server-after';
+import {
   hydrateAuthUserFromDbRow,
   invalidateAuthCache,
   loadAuthUserById,
@@ -315,4 +319,76 @@ test('Global performance optimizations: selective cache invalidation, cold/warm 
   assert.ok(read('features/tasks/components/MyDayPlannerClient.tsx').includes('upsertTasksInState'));
   assert.ok(read('features/business-analytics/components/AnalyticsPortalLayout.tsx').includes('prefetch={false}'));
   assert.ok(read('features/dashboard/components/OverviewClient.tsx').includes('prefetch={false}'));
+});
+
+test('Audit logs and notifications execute inline with leaf socket retry without P2024 amplification or outer batch retries', async () => {
+  const { runPostWriteDurably } = await import('@/lib/server-after');
+  const serverAfterSrc = fs.readFileSync(
+    path.join(process.cwd(), 'lib/server-after.ts'),
+    'utf8'
+  );
+  const auditSrc = fs.readFileSync(
+    path.join(process.cwd(), 'lib/audit.ts'),
+    'utf8'
+  );
+  const vaultAuditSrc = fs.readFileSync(
+    path.join(process.cwd(), 'features/passwords/lib/audit.ts'),
+    'utf8'
+  );
+
+  // Ensure no fire-and-forget Next.js after() deferral remains on notifications/audit logs
+  assert.equal(/from\s+['"]next\/server['"]/.test(serverAfterSrc), false);
+  assert.ok(serverAfterSrc.includes('runWithDbRetry'));
+  assert.ok(auditSrc.includes('runWithDbRetry'));
+  assert.ok(vaultAuditSrc.includes('runWithDbRetry'));
+
+  // Fast-fail dropped socket errors retry once; pool-timeout (P2024) and constraints do NOT amplify latency
+  assert.equal(isTransientDbError({ code: 'P1001', message: "Can't reach database server" }), true);
+  assert.equal(isTransientDbError({ code: 'P1017', message: 'Server has closed the connection' }), true);
+  assert.equal(isTransientDbError({ code: 'P2024', message: 'Timed out fetching a new connection' }), false);
+  assert.equal(isTransientDbError({ code: 'P2002', message: 'Unique constraint failed' }), false);
+
+  let socketAttempts = 0;
+  const recovered = await runWithDbRetry(
+    'test:socket-recovery',
+    async () => {
+      socketAttempts++;
+      if (socketAttempts === 1) {
+        const err = new Error('Server has closed the connection') as Error & { code: string };
+        err.code = 'P1017';
+        throw err;
+      }
+      return 'persisted';
+    },
+    { maxAttempts: 2, baseDelayMs: 10 }
+  );
+  assert.equal(recovered, 'persisted');
+  assert.equal(socketAttempts, 2);
+
+  let poolTimeoutAttempts = 0;
+  await assert.rejects(() =>
+    runWithDbRetry(
+      'test:no-p2024-amplification',
+      async () => {
+        poolTimeoutAttempts++;
+        const err = new Error('Timed out fetching a new connection from the connection pool') as Error & { code: string };
+        err.code = 'P2024';
+        throw err;
+      },
+      { maxAttempts: 2, baseDelayMs: 10 }
+    )
+  );
+  assert.equal(poolTimeoutAttempts, 1);
+
+  // Outer runPostWriteDurably never re-runs an entire multi-operation Promise.all batch on sibling failure
+  let siblingWrites = 0;
+  await runPostWriteDurably('test:no-outer-batch-retry', async () => {
+    await Promise.all([
+      Promise.resolve().then(() => {
+        siblingWrites++;
+      }),
+      Promise.reject(Object.assign(new Error('Dropped socket'), { code: 'P1017' })),
+    ]);
+  });
+  assert.equal(siblingWrites, 1);
 });

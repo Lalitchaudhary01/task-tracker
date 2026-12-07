@@ -56,7 +56,6 @@ export async function prepareProjectAndAssigneeForCreate(input: {
   requestedAssigneeId: string;
   canAssignOthers: boolean;
   todayYmd: string;
-  timestamp: string;
 }): Promise<
   | {
       ok: true;
@@ -73,14 +72,12 @@ export async function prepareProjectAndAssigneeForCreate(input: {
     requestedAssigneeId,
     canAssignOthers,
     todayYmd,
-    timestamp,
   } = input;
 
   if (requestedProjectId === '__personal__') {
     const personal = await findOrCreatePersonalProjectForUser(
       user,
-      todayYmd,
-      timestamp
+      todayYmd
     );
     if (personal.created) {
       invalidateAuthCache(user.id);

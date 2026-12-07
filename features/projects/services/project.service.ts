@@ -2,7 +2,7 @@ import { recordAuditLog } from '@/lib/audit';
 import { nowIsoLocal } from '@/lib/domain-helpers';
 import { measurePerf } from '@/lib/perf';
 import { prisma } from '@/lib/prisma';
-import { runAfterResponseSafely } from '@/lib/server-after';
+import { runAfterResponseSafely, runWithDbRetry } from '@/lib/server-after';
 import {
   canAccessProject,
   invalidateAuthCacheForUsers,
@@ -102,18 +102,20 @@ export async function createProjectService(
       await runAfterResponseSafely('projects:create:postWrite', async () => {
         await Promise.all([
           notifyTargets.length > 0
-            ? prisma.notification.createMany({
-                data: notifyTargets.map((targetUserId) => ({
-                  userId: targetUserId,
-                  title: `Added to project ${created.code}`,
-                  message: `${user.name} added you to "${created.name}".`,
-                  timestamp,
-                  read: false,
-                  link: `/dashboard/projects/${created.id}`,
-                  targetId: created.id,
-                  targetType: 'project',
-                })),
-              })
+            ? runWithDbRetry('projects:create:notification', () =>
+                prisma.notification.createMany({
+                  data: notifyTargets.map((targetUserId) => ({
+                    userId: targetUserId,
+                    title: `Added to project ${created.code}`,
+                    message: `${user.name} added you to "${created.name}".`,
+                    timestamp,
+                    read: false,
+                    link: `/dashboard/projects/${created.id}`,
+                    targetId: created.id,
+                    targetType: 'project',
+                  })),
+                })
+              )
             : Promise.resolve(),
           recordAuditLog({
             actor: user,

@@ -8,7 +8,6 @@ import {
 } from '@/lib/rbac';
 import { serializeAuthUser } from '@/lib/serializers';
 import { recordAuditLog } from '@/lib/audit';
-import { runAfterResponseSafely } from '@/lib/server-after';
 import type { ActionResult } from '@/types';
 import type { LoginActionData, LoginActionInput } from '../types/auth.types';
 import { loginInputSchema } from '../schemas/login.schema';
@@ -97,32 +96,34 @@ export async function loginWithCredentialsService(
     }
 
     // Run RBAC scope lookup (1 SQL query for non-admin, 0 for admin), token signing,
-    // and throttle reset together; persist audit log reliably post-response via after().
+    // throttle reset, and AUTH_LOGIN audit log in one parallel wave before setting cookie.
     const rbacStart = performance.now();
     const [scopeRelations, token] = await Promise.all([
       loadAuthScopeRelations(dbUser.id, isAdmin),
       createSessionToken(dbUser.id, dbUser.tokenVersion),
       clearLoginThrottle(email, fingerprint),
+      recordAuditLog({
+        actor: {
+          id: dbUser.id,
+          name: dbUser.name,
+          email: dbUser.email,
+          roleName: dbUser.role.name,
+        },
+        action: 'AUTH_LOGIN',
+        targetType: 'AUTH',
+        targetId: dbUser.id,
+        targetLabel: `${dbUser.name} (${dbUser.email})`,
+        metadata: {
+          loginRole: userLoginRole,
+          systemRole: dbUser.role.name,
+        },
+      }),
     ]);
     const rbacMs = performance.now() - rbacStart;
 
     const authUser = hydrateAuthUserFromDbRow(dbUser, scopeRelations);
     setAuthCache(authUser);
     await setAuthSessionCookie(token);
-
-    await runAfterResponseSafely('auth:login:audit', () =>
-      recordAuditLog({
-        actor: authUser,
-        action: 'AUTH_LOGIN',
-        targetType: 'AUTH',
-        targetId: authUser.id,
-        targetLabel: `${authUser.name} (${authUser.email})`,
-        metadata: {
-          loginRole: authUser.loginRole,
-          systemRole: authUser.roleName,
-        },
-      })
-    );
 
     recordPerfMetric('auth:login', performance.now() - start, {
       category: 'auth',

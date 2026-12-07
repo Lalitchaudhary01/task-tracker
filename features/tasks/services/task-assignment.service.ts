@@ -1,7 +1,7 @@
 import { recordAuditLog } from '@/lib/audit';
 import { nowIsoLocal } from '@/lib/domain-helpers';
 import { prisma } from '@/lib/prisma';
-import { runAfterResponseSafely } from '@/lib/server-after';
+import { runAfterResponseSafely, runWithDbRetry } from '@/lib/server-after';
 import {
   canAccessProject,
   canEditTaskDetails,
@@ -104,18 +104,20 @@ export async function reassignTaskService(
     await Promise.all([
       input.assigneeId !== user.id &&
       input.assigneeId !== access.task.assigneeId
-        ? prisma.notification.create({
-            data: {
-              userId: input.assigneeId,
-              title: `Task reassigned: ${updated.code}`,
-              message: `${user.name} assigned "${updated.title}" to you.`,
-              timestamp,
-              read: false,
-              link: '/dashboard/tasks',
-              targetId: updated.id,
-              targetType: 'task',
-            },
-          })
+        ? runWithDbRetry('tasks:reassign:notification', () =>
+            prisma.notification.create({
+              data: {
+                userId: input.assigneeId,
+                title: `Task reassigned: ${updated.code}`,
+                message: `${user.name} assigned "${updated.title}" to you.`,
+                timestamp,
+                read: false,
+                link: '/dashboard/tasks',
+                targetId: updated.id,
+                targetType: 'task',
+              },
+            })
+          )
         : Promise.resolve(),
       recordAuditLog({
         actor: user,

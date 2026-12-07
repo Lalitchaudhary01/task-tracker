@@ -200,8 +200,7 @@ async function resolvePersonalProjectCode(userId: string): Promise<string> {
 
 export async function findOrCreatePersonalProjectForUser(
   user: AuthUser,
-  todayYmd: string,
-  _timestamp?: string
+  todayYmd: string
 ): Promise<{ project: ProjectForTaskAccess; created: boolean }> {
   const existing = await prisma.project.findFirst({
     where: {
