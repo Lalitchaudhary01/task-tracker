@@ -67,7 +67,7 @@ export interface TaskScopeTarget {
   taskSource?: string | null;
 }
 
-const AUTH_CACHE_TTL_MS = 4000;
+const AUTH_CACHE_TTL_MS = 15000;
 
 const globalForAuthCache = globalThis as unknown as {
   __arthovistaAuthCache?: Map<string, { user: AuthUser; expiresAt: number }>;

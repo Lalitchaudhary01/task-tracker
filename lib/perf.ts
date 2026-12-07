@@ -36,12 +36,12 @@ function getPerfTraceStorage(): AsyncLocalStorage<PerfTraceContext> {
   return globalForPerfTrace.__arthovistaPerfTraceStorage;
 }
 
+let perfSeq = 0;
+
 export function createPerfRequestId(): string {
-  try {
-    return crypto.randomUUID().slice(0, 8);
-  } catch {
-    return Math.random().toString(36).slice(2, 10);
-  }
+  perfSeq = (perfSeq + 1) >>> 0;
+  const micros = Math.floor(performance.now() * 1000);
+  return `${micros.toString(36)}-${perfSeq.toString(36)}`.slice(-8).padStart(8, '0');
 }
 
 export function getPerfTraceContext(): PerfTraceContext | undefined {

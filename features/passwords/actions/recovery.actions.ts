@@ -415,7 +415,7 @@ export async function completeVaultRecoveryAction(
       });
 
       await revokeUserVaultDevicesInTx(tx, user.id);
-    });
+    }, { maxWait: 10000, timeout: 15000 });
 
     await Promise.all([
       clearZkVaultSessionCookie(),
@@ -465,9 +465,9 @@ export async function resetLockedOutVaultAction(
       return { ok: false, error: 'Vault account not found.' };
     }
 
-    await prisma.$transaction(async (tx) => {
-      // Delete user's personal vaults and any solo vaults they created (cascades items, versions, envelopes, shares).
-      await tx.vault.deleteMany({
+    // Execute as a single pipelined batch transaction to avoid 5s interactive transaction timeouts on serverless DBs.
+    await prisma.$transaction([
+      prisma.vault.deleteMany({
         where: {
           workspaceId,
           createdById: user.id,
@@ -476,45 +476,41 @@ export async function resetLockedOutVaultAction(
             { members: { none: { userId: { not: user.id } } } },
           ],
         },
-      });
-
-      // Remove membership & wrapped keys from any remaining shared vaults owned/shared with teammates.
-      await tx.vaultKeyEnvelope.deleteMany({
+      }),
+      prisma.vaultKeyEnvelope.deleteMany({
         where: { userId: user.id, vault: { workspaceId } },
-      });
-      await tx.vaultMember.deleteMany({
+      }),
+      prisma.vaultMember.deleteMany({
         where: { userId: user.id, vault: { workspaceId } },
-      });
-      await tx.vaultShareRecipient.deleteMany({
+      }),
+      prisma.vaultShareRecipient.deleteMany({
         where: { userId: user.id, share: { workspaceId } },
-      });
-      await tx.vaultShare.deleteMany({
+      }),
+      prisma.vaultShare.deleteMany({
         where: { createdById: user.id, workspaceId },
-      });
-
-      // Clear recovery keys, trusted devices, migration state, TOTP MFA & challenges, and VaultAccount.
-      await tx.vaultRecoveryKey.deleteMany({
+      }),
+      prisma.vaultRecoveryKey.deleteMany({
         where: { userId: user.id, workspaceId },
-      });
-      await tx.vaultDevice.deleteMany({
+      }),
+      prisma.vaultDevice.deleteMany({
         where: { userId: user.id, workspaceId },
-      });
-      await tx.vaultTotpChallenge.deleteMany({
+      }),
+      prisma.vaultTotpChallenge.deleteMany({
         where: { userId: user.id, workspaceId },
-      });
-      await tx.userTotpRecoveryCode.deleteMany({
+      }),
+      prisma.userTotpRecoveryCode.deleteMany({
         where: { userId: user.id, workspaceId },
-      });
-      await tx.userTotpSecurity.deleteMany({
+      }),
+      prisma.userTotpSecurity.deleteMany({
         where: { userId: user.id, workspaceId },
-      });
-      await tx.vaultMigrationState.deleteMany({
+      }),
+      prisma.vaultMigrationState.deleteMany({
         where: { userId: user.id },
-      });
-      await tx.vaultAccount.delete({
-        where: { userId: user.id },
-      });
-    });
+      }),
+      prisma.vaultAccount.deleteMany({
+        where: { userId: user.id, workspaceId },
+      }),
+    ]);
 
     await Promise.all([
       clearZkVaultSessionCookie(),

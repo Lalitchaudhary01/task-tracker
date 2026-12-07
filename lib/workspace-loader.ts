@@ -209,6 +209,55 @@ interface ConsolidatedWorkspaceMetaRow {
   financeActive: boolean;
 }
 
+function hydrateCatalogAndMeta(row: ConsolidatedWorkspaceMetaRow | undefined): {
+  departments: DepartmentItem[];
+  teams: TeamItem[];
+  roles: RoleDefinition[];
+  permissionsCatalog: PermissionDefinition[];
+  settings: WorkspaceSettings;
+  hasFinanceAccess: boolean;
+} {
+  const s = row?.settingsRow;
+  const settings: WorkspaceSettings = {
+    workspaceName: s?.workspaceName ?? DEFAULT_SETTINGS_DTO.workspaceName,
+    workspaceSlug: s?.workspaceSlug ?? DEFAULT_SETTINGS_DTO.workspaceSlug,
+    workspacePlan: s?.workspacePlan ?? DEFAULT_SETTINGS_DTO.workspacePlan,
+    timezone: s?.timezone ?? DEFAULT_SETTINGS_DTO.timezone,
+    dateFormat: s?.dateFormat ?? DEFAULT_SETTINGS_DTO.dateFormat,
+    workingDays: s?.workingDays ?? DEFAULT_SETTINGS_DTO.workingDays,
+    defaultTaskView: s?.defaultTaskView === 'kanban' ? 'kanban' : 'list',
+    density: s?.density === 'compact' ? 'compact' : 'comfortable',
+    emailNotifications: s?.emailNotifications ?? true,
+    deadlineReminders: s?.deadlineReminders ?? true,
+    commentMentions: s?.commentMentions ?? true,
+  };
+
+  const roles: RoleDefinition[] = (row?.roles ?? []).map((r) => ({
+    id: r.id,
+    name: r.name,
+    description: r.description,
+    isSystem: r.isSystem,
+    isAdmin: r.isAdmin,
+    userCount: Number(r.userCount ?? 0),
+    permissions: (r.permissions ?? []) as PermissionKey[],
+    createdAt:
+      r.createdAt instanceof Date
+        ? r.createdAt.toISOString()
+        : typeof r.createdAt === 'string'
+          ? r.createdAt
+          : new Date().toISOString(),
+  }));
+
+  return {
+    departments: row?.departments ?? [],
+    teams: row?.teams ?? [],
+    roles,
+    permissionsCatalog: row?.permissionsCatalog ?? [],
+    settings,
+    hasFinanceAccess: Boolean(row?.financeActive),
+  };
+}
+
 const loadWorkspaceCatalogAndMeta = cache(
   async (
     workspaceId: string,
@@ -329,45 +378,7 @@ const loadWorkspaceCatalogAndMeta = cache(
         END AS "financeActive"
     `;
 
-    const s = row?.settingsRow;
-    const settings: WorkspaceSettings = {
-      workspaceName: s?.workspaceName ?? DEFAULT_SETTINGS_DTO.workspaceName,
-      workspaceSlug: s?.workspaceSlug ?? DEFAULT_SETTINGS_DTO.workspaceSlug,
-      workspacePlan: s?.workspacePlan ?? DEFAULT_SETTINGS_DTO.workspacePlan,
-      timezone: s?.timezone ?? DEFAULT_SETTINGS_DTO.timezone,
-      dateFormat: s?.dateFormat ?? DEFAULT_SETTINGS_DTO.dateFormat,
-      workingDays: s?.workingDays ?? DEFAULT_SETTINGS_DTO.workingDays,
-      defaultTaskView: s?.defaultTaskView === 'kanban' ? 'kanban' : 'list',
-      density: s?.density === 'compact' ? 'compact' : 'comfortable',
-      emailNotifications: s?.emailNotifications ?? true,
-      deadlineReminders: s?.deadlineReminders ?? true,
-      commentMentions: s?.commentMentions ?? true,
-    };
-
-    const roles: RoleDefinition[] = (row?.roles ?? []).map((r) => ({
-      id: r.id,
-      name: r.name,
-      description: r.description,
-      isSystem: r.isSystem,
-      isAdmin: r.isAdmin,
-      userCount: Number(r.userCount ?? 0),
-      permissions: (r.permissions ?? []) as PermissionKey[],
-      createdAt:
-        r.createdAt instanceof Date
-          ? r.createdAt.toISOString()
-          : typeof r.createdAt === 'string'
-            ? r.createdAt
-            : new Date().toISOString(),
-    }));
-
-    return {
-      departments: row?.departments ?? [],
-      teams: row?.teams ?? [],
-      roles,
-      permissionsCatalog: row?.permissionsCatalog ?? [],
-      settings,
-      hasFinanceAccess: Boolean(row?.financeActive),
-    };
+    return hydrateCatalogAndMeta(row);
   }
 );
 
@@ -410,7 +421,7 @@ interface ConsolidatedUserFeedsRow {
   }>;
 }
 
-const loadWorkspaceUserFeeds = cache(
+export const loadWorkspaceUserFeeds = cache(
   async (
     workspaceId: string,
     userId: string,
@@ -563,7 +574,7 @@ function hydrateRawUsers(rows: RawWorkspaceUserRow[]): DbUserWithRelations[] {
   }));
 }
 
-async function loadWorkspaceCoreEntities(user: AuthUser): Promise<{
+export async function loadWorkspaceCoreEntities(user: AuthUser): Promise<{
   projects: DbProjectWithMembers[];
   tasks: DbSlimTaskRow[];
   users: DbUserWithRelations[];
@@ -783,6 +794,373 @@ async function loadWorkspaceUsersSingleQuery(
   return hydrateRawUsers(row?.users ?? []);
 }
 
+type ConsolidatedFullWorkspaceRow = ConsolidatedWorkspaceMetaRow &
+  ConsolidatedWorkspaceEntitiesRow &
+  ConsolidatedUserFeedsRow;
+
+function hydrateRawTasks(tasks: RawWorkspaceSlimTaskRow[]): DbSlimTaskRow[] {
+  return tasks.map((t) => ({
+    ...t,
+    completedAt:
+      t.completedAt instanceof Date
+        ? t.completedAt
+        : t.completedAt
+          ? new Date(t.completedAt)
+          : null,
+  }));
+}
+
+async function loadWorkspaceBundleSingleQuery(user: AuthUser): Promise<{
+  meta: ReturnType<typeof hydrateCatalogAndMeta>;
+  entities: {
+    projects: DbProjectWithMembers[];
+    tasks: DbSlimTaskRow[];
+    users: DbUserWithRelations[];
+  };
+  feeds: ConsolidatedUserFeedsRow;
+}> {
+  const workspaceId = user.workspaceId;
+  const userId = user.id;
+  const isAdmin = user.isAdmin || user.roleName === 'ADMIN';
+  const canViewTasks = isAdmin || hasPermission(user, 'tasks.view');
+  const isViewer = user.roleName === 'VIEWER';
+  const isManager = user.roleName === 'MANAGER';
+  const isEmployee = user.roleName === 'EMPLOYEE';
+  const isTeamLead = user.roleName === 'TEAM_LEAD';
+  const assignedProjArr = Array.from(user.assignedTaskProjectIds);
+  const leadReportsArr = Array.from(user.directLeadReportIds);
+  const mgrReportsArr = Array.from(user.directManagerReportIds);
+  const isDefaultWs = workspaceId === 'default';
+  const activityLimit = isAdmin ? 25 : 15;
+
+  const [row] = await prisma.$queryRaw<ConsolidatedFullWorkspaceRow[]>`
+    SELECT
+      COALESCE((
+        SELECT json_agg(row_to_json(d_row))
+        FROM (
+          SELECT
+            d."id",
+            d."workspaceId",
+            d."name",
+            d."description",
+            d."isActive",
+            d."headId",
+            h."name" AS "headName"
+          FROM "Department" d
+          LEFT JOIN "User" h ON h."id" = d."headId"
+          WHERE d."workspaceId" = ${workspaceId}
+          ORDER BY d."name" ASC
+        ) d_row
+      ), '[]'::json) AS "departments",
+      COALESCE((
+        SELECT json_agg(row_to_json(t_row))
+        FROM (
+          SELECT
+            t."id",
+            t."workspaceId",
+            t."name",
+            t."description",
+            t."isActive",
+            t."departmentId",
+            d."name" AS "departmentName",
+            t."leadId",
+            l."name" AS "leadName"
+          FROM "Team" t
+          JOIN "Department" d ON d."id" = t."departmentId"
+          LEFT JOIN "User" l ON l."id" = t."leadId"
+          WHERE t."workspaceId" = ${workspaceId}
+          ORDER BY t."name" ASC
+        ) t_row
+      ), '[]'::json) AS "teams",
+      COALESCE((
+        SELECT json_agg(row_to_json(r_row))
+        FROM (
+          SELECT
+            r."id",
+            r."name",
+            r."description",
+            r."isSystem",
+            r."isAdmin",
+            r."createdAt",
+            (SELECT COUNT(*)::int FROM "User" u WHERE u."roleId" = r."id") AS "userCount",
+            COALESCE((
+              SELECT array_agg(p."key")
+              FROM "RolePermission" rp
+              JOIN "Permission" p ON p."id" = rp."permissionId"
+              WHERE rp."roleId" = r."id"
+            ), ARRAY[]::text[]) AS "permissions"
+          FROM "Role" r
+          ORDER BY r."isSystem" DESC, r."name" ASC
+        ) r_row
+      ), '[]'::json) AS "roles",
+      COALESCE((
+        SELECT json_agg(row_to_json(p_row))
+        FROM (
+          SELECT
+            p."id",
+            p."key",
+            p."label",
+            p."description",
+            p."resource",
+            p."action",
+            p."isAdminOnly"
+          FROM "Permission" p
+          ORDER BY p."resource" ASC, p."key" ASC
+        ) p_row
+      ), '[]'::json) AS "permissionsCatalog",
+      (
+        SELECT row_to_json(s_row)
+        FROM (
+          SELECT
+            ws."workspaceName",
+            ws."workspaceSlug",
+            ws."workspacePlan",
+            ws."timezone",
+            ws."dateFormat",
+            ws."workingDays",
+            ws."defaultTaskView",
+            ws."density",
+            ws."emailNotifications",
+            ws."deadlineReminders",
+            ws."commentMentions"
+          FROM "WorkspaceSettings" ws
+          WHERE ws."id" IN (${workspaceId}, 'default')
+          ORDER BY (ws."id" = ${workspaceId}) DESC
+          LIMIT 1
+        ) s_row
+      ) AS "settingsRow",
+      CASE
+        WHEN ${isAdmin} THEN true
+        ELSE EXISTS(
+          SELECT 1 FROM "FinanceModuleAccess" fma
+          WHERE fma."workspaceId" = ${workspaceId}
+            AND fma."userId" = ${userId}
+            AND fma."isActive" = true
+        )
+      END AS "financeActive",
+      COALESCE((
+        SELECT json_agg(row_to_json(p_row))
+        FROM (
+          SELECT
+            pr."id",
+            pr."code",
+            pr."name",
+            pr."description",
+            pr."ownerId",
+            pr."departmentId",
+            json_build_object('name', d."name") AS "department",
+            pr."status",
+            pr."startDate",
+            pr."deadline",
+            COALESCE((
+              SELECT json_agg(json_build_object('userId', pm."userId", 'projectRole', pm."projectRole"))
+              FROM "ProjectMember" pm
+              WHERE pm."projectId" = pr."id"
+            ), '[]'::json) AS "members"
+          FROM "Project" pr
+          JOIN "Department" d ON d."id" = pr."departmentId"
+          WHERE d."workspaceId" = ${workspaceId}
+            AND (
+              ${isAdmin}
+              OR pr."ownerId" = ${userId}
+              OR EXISTS(SELECT 1 FROM "ProjectMember" pm WHERE pm."projectId" = pr."id" AND pm."userId" = ${userId})
+              OR (${isManager} AND pr."departmentId" = ${user.departmentId})
+              OR (${isEmployee && assignedProjArr.length > 0} AND pr."id" = ANY(${assignedProjArr}::text[]))
+            )
+          ORDER BY pr."createdAt" DESC
+        ) p_row
+      ), '[]'::json) AS "projects",
+      COALESCE((
+        SELECT json_agg(row_to_json(t_row))
+        FROM (
+          SELECT
+            t."id",
+            t."code",
+            t."title",
+            t."description",
+            t."projectId",
+            t."assignedById",
+            t."assigneeId",
+            t."priority",
+            t."status",
+            t."startDate",
+            t."dueDate",
+            t."plannedDate",
+            t."taskSource",
+            t."completedAt",
+            t."carriedForwardFromId",
+            t."estimatedMinutes",
+            t."plannerNotes",
+            t."createdAt",
+            json_build_object(
+              'attachments', (SELECT COUNT(*)::int FROM "TaskAttachment" ta WHERE ta."taskId" = t."id"),
+              'comments', (SELECT COUNT(*)::int FROM "TaskComment" tc WHERE tc."taskId" = t."id"),
+              'history', (SELECT COUNT(*)::int FROM "TaskHistory" th WHERE th."taskId" = t."id")
+            ) AS "_count"
+          FROM "Task" t
+          JOIN "Project" pr ON pr."id" = t."projectId"
+          WHERE ${canViewTasks}
+            AND (
+              ${isAdmin}
+              OR (
+                ${isViewer}
+                AND EXISTS(SELECT 1 FROM "ProjectMember" pm WHERE pm."projectId" = t."projectId" AND pm."userId" = ${userId})
+              )
+              OR (
+                ${isEmployee}
+                AND (t."assigneeId" = ${userId} OR t."assignedById" = ${userId})
+              )
+              OR (
+                NOT ${isViewer}
+                AND NOT ${isEmployee}
+                AND (
+                  t."assigneeId" = ${userId}
+                  OR t."assignedById" = ${userId}
+                  OR pr."ownerId" = ${userId}
+                  OR EXISTS(SELECT 1 FROM "ProjectMember" pm WHERE pm."projectId" = t."projectId" AND pm."userId" = ${userId})
+                  OR (${isTeamLead && leadReportsArr.length > 0} AND t."assigneeId" = ANY(${leadReportsArr}::text[]))
+                  OR (${isManager && mgrReportsArr.length > 0} AND t."assigneeId" = ANY(${mgrReportsArr}::text[]))
+                  OR (${isManager} AND pr."departmentId" = ${user.departmentId})
+                )
+              )
+            )
+          ORDER BY t."createdAt" DESC
+        ) t_row
+      ), '[]'::json) AS "tasks",
+      COALESCE((
+        SELECT json_agg(row_to_json(u_row))
+        FROM (
+          SELECT
+            u."id",
+            u."workspaceId",
+            u."name",
+            u."email",
+            u."loginRole",
+            u."roleTitle",
+            u."roleId",
+            json_build_object('id', r."id", 'name', r."name", 'isAdmin', r."isAdmin") AS "role",
+            u."departmentId",
+            json_build_object('id', d."id", 'name', d."name") AS "department",
+            u."teamId",
+            CASE WHEN tm."id" IS NULL THEN NULL ELSE json_build_object('id', tm."id", 'name', tm."name") END AS "team",
+            u."managerId",
+            CASE WHEN mgr."id" IS NULL THEN NULL ELSE json_build_object('id', mgr."id", 'name', mgr."name") END AS "manager",
+            u."teamLeadId",
+            CASE WHEN tl."id" IS NULL THEN NULL ELSE json_build_object('id', tl."id", 'name', tl."name") END AS "teamLead",
+            u."employeeCode",
+            u."employmentType",
+            u."phone",
+            u."onboardingStatus",
+            u."offboardedAt",
+            u."deletedAt",
+            u."tokenVersion",
+            u."status",
+            u."availability",
+            u."avatarColor",
+            u."initials",
+            u."location",
+            u."joinedDate",
+            u."bio"
+          FROM "User" u
+          JOIN "Role" r ON r."id" = u."roleId"
+          JOIN "Department" d ON d."id" = u."departmentId"
+          LEFT JOIN "Team" tm ON tm."id" = u."teamId"
+          LEFT JOIN "User" mgr ON mgr."id" = u."managerId"
+          LEFT JOIN "User" tl ON tl."id" = u."teamLeadId"
+          WHERE u."workspaceId" = ${workspaceId}
+          ORDER BY u."name" ASC
+        ) u_row
+      ), '[]'::json) AS "users",
+      COALESCE((
+        SELECT json_agg(row_to_json(n_row))
+        FROM (
+          SELECT
+            n."id",
+            n."userId",
+            n."title",
+            n."message",
+            n."timestamp",
+            n."read",
+            n."link",
+            n."targetId",
+            n."targetType"
+          FROM "Notification" n
+          WHERE n."userId" = ${userId}
+          ORDER BY n."createdAt" DESC
+          LIMIT 40
+        ) n_row
+      ), '[]'::json) AS "notifications",
+      COALESCE((
+        SELECT json_agg(row_to_json(wn_row))
+        FROM (
+          SELECT
+            wn."id",
+            wn."title",
+            wn."content",
+            wn."projectId",
+            wn."taskId",
+            wn."mentionedUserId",
+            wn."authorId",
+            u."loginRole" AS "authorLoginRole",
+            wn."pinned",
+            wn."updatedAt"
+          FROM "WorkspaceNote" wn
+          JOIN "User" u ON u."id" = wn."authorId"
+          WHERE (
+            ${isAdmin}
+            OR wn."authorId" = ${userId}
+            OR wn."mentionedUserId" = ${userId}
+            OR wn."taskId" IS NOT NULL
+          )
+          ORDER BY wn."updatedAt" DESC
+          LIMIT 150
+        ) wn_row
+      ), '[]'::json) AS "notes",
+      COALESCE((
+        SELECT json_agg(row_to_json(al_row))
+        FROM (
+          SELECT
+            al."id",
+            al."actorId",
+            al."actorName",
+            al."actorEmail",
+            al."actorRole",
+            al."action",
+            al."targetType",
+            al."targetId",
+            al."targetLabel",
+            al."metadata",
+            al."createdAt"
+          FROM "AuditLog" al
+          LEFT JOIN "User" au ON au."id" = al."actorId"
+          WHERE al."targetType" <> 'AUTH'
+            AND al."action" NOT IN ('AUTH_LOGIN', 'AUTH_LOGOUT')
+            AND (
+              au."workspaceId" = ${workspaceId}
+              OR (${isDefaultWs} AND al."actorId" IS NULL)
+            )
+            AND (${isAdmin} OR al."actorId" = ${userId})
+          ORDER BY al."createdAt" DESC
+          LIMIT ${activityLimit}
+        ) al_row
+      ), '[]'::json) AS "recentActivityLogs"
+  `;
+
+  return {
+    meta: hydrateCatalogAndMeta(row),
+    entities: {
+      projects: row?.projects ?? [],
+      tasks: hydrateRawTasks(row?.tasks ?? []),
+      users: hydrateRawUsers(row?.users ?? []),
+    },
+    feeds: {
+      notifications: row?.notifications ?? [],
+      notes: row?.notes ?? [],
+      recentActivityLogs: row?.recentActivityLogs ?? [],
+    },
+  };
+}
+
 export async function loadWorkspaceBundleForUser(
   user: AuthUser
 ): Promise<WorkspaceBundle> {
@@ -791,12 +1169,8 @@ export async function loadWorkspaceBundleForUser(
   let serializationDurationMs = 0;
   try {
     const qStart = performance.now();
-    // Consolidated 3 SQL round-trips total (catalog/meta CTE + core entities CTE + user feeds CTE)
-    const [meta, entities, feeds] = await Promise.all([
-      loadWorkspaceCatalogAndMeta(user.workspaceId, user.id, user.isAdmin),
-      loadWorkspaceCoreEntities(user),
-      loadWorkspaceUserFeeds(user.workspaceId, user.id, user.isAdmin),
-    ]);
+    // Single consolidated SQL CTE round-trip (eliminates 3x connection_limit=1 serialization)
+    const { meta, entities, feeds } = await loadWorkspaceBundleSingleQuery(user);
     const { projects: allProjects, tasks: allTasks, users: allUsers } = entities;
     const { notifications, notes, recentActivityLogs } = feeds;
     queryDurationMs = performance.now() - qStart;
@@ -952,7 +1326,7 @@ export async function loadWorkspaceBundleForUser(
       category: 'dashboard',
       ok: true,
       breakdown: {
-        queryCount: 3,
+        queryCount: 1,
         queryDurationMs,
         serializationDurationMs,
       },
@@ -1005,7 +1379,7 @@ export async function loadWorkspaceBundleForUser(
       category: 'dashboard',
       ok: false,
       breakdown: {
-        queryCount: 3,
+        queryCount: 1,
         queryDurationMs,
         serializationDurationMs,
       },

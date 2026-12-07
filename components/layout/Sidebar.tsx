@@ -308,12 +308,31 @@ export function SidebarContent({
     };
   }, [activeRole, currentMember, permissions, unreadCount]);
 
-  const isActiveRoute = (href: string) => {
-    if (href === '/dashboard' || href === '/admin/drive-management') {
-      return pathname === href;
+  const activeNavHref = useMemo(() => {
+    const candidates = [
+      ...primaryItems.map((i) => i.href),
+      ...adminItems.map((i) => i.href),
+      ...myDriveItems.map((i) => i.href),
+      '/finance/overview',
+      '/hr',
+      '/admin/drive-management',
+      '/analytics',
+    ];
+    let bestMatch = '';
+    for (const href of candidates) {
+      const isRootIndex =
+        href === '/dashboard' || href === '/admin/drive-management';
+      const matches = isRootIndex
+        ? pathname === href
+        : pathname === href || pathname.startsWith(`${href}/`);
+      if (matches && href.length > bestMatch.length) {
+        bestMatch = href;
+      }
     }
-    return pathname === href || pathname.startsWith(`${href}/`);
-  };
+    return bestMatch;
+  }, [primaryItems, adminItems, myDriveItems, pathname]);
+
+  const isActiveRoute = (href: string) => href === activeNavHref;
 
   const renderNavLink = (item: NavItem) => {
     const active = isActiveRoute(item.href);

@@ -415,6 +415,14 @@ test('Perf trace propagates traceId/requestId across async ops and route optimiz
   assert.ok(read('features/auth/services/login.service.ts').includes('findUserWithScopesForLoginByEmail'));
   assert.ok(read('features/auth/services/auth-session.service.ts').includes('ensureSystemCatalogWithUserProbe'));
   assert.ok(read('lib/workspace-loader.ts').includes('loadWorkspaceCoreEntities'));
+  assert.ok(read('lib/workspace-loader.ts').includes('loadWorkspaceBundleSingleQuery'));
   assert.ok(read('features/passwords/actions/vault.actions.ts').includes('ConsolidatedVaultBootstrapRow'));
   assert.ok(read('proxy.ts').includes('x-trace-id'));
+
+  const perfSrc = read('lib/perf.ts');
+  assert.equal(perfSrc.includes('crypto.randomUUID'), false);
+  assert.equal(perfSrc.includes('Math.random'), false);
+
+  const recoveryActionsSrc = read('features/passwords/actions/recovery.actions.ts');
+  assert.ok(recoveryActionsSrc.includes('prisma.$transaction(['));
 });
