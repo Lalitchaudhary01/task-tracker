@@ -1172,7 +1172,7 @@ export function VaultUnlockCard({
           onClick={() => void handleOpenRecoveryMode()}
           className="w-full text-center text-xs font-medium text-[#635BDB] hover:underline"
         >
-          Forgot Master Password or Secret Key? Use Recovery Key
+          Forgot Master Password or Secret Key? Recover or Reset Vault
         </button>
       </form>
       )}
