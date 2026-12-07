@@ -117,6 +117,7 @@ export function ProjectDetailClient({ projectId }: { projectId: string }) {
           action={
             <Link
               href="/dashboard/projects"
+              prefetch={false}
               className="inline-flex h-9 items-center gap-1.5 rounded-[10px] bg-[#635BDB] px-4 text-xs font-medium text-white"
             >
               Back to Projects
@@ -135,6 +136,7 @@ export function ProjectDetailClient({ projectId }: { projectId: string }) {
         <div>
           <Link
             href="/dashboard/projects"
+            prefetch={false}
             className="mb-2 inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-900"
           >
             <ArrowLeft className="h-3.5 w-3.5" />

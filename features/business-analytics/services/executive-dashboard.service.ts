@@ -1,3 +1,4 @@
+import { measurePerf } from '@/lib/perf';
 import { prisma } from '@/lib/prisma';
 import { AuthError } from '@/lib/rbac';
 import type {
@@ -525,7 +526,10 @@ export async function queryExecutiveDashboardBundle(
   upcomingDueDays = 7,
   preloadedDefaults?: AnalyticsWorkspaceDefaults
 ): Promise<ExecutiveDashboardBundleDTO> {
-  const [defaults, hasFinancePortalAccess] = await Promise.all([
+  return measurePerf(
+    'ba:executiveDashboard',
+    async () => {
+      const [defaults, hasFinancePortalAccess] = await Promise.all([
     preloadedDefaults
       ? Promise.resolve(preloadedDefaults)
       : resolveAnalyticsWorkspaceDefaults(context.workspaceId),
@@ -626,4 +630,8 @@ export async function queryExecutiveDashboardBundle(
     alerts,
     readiness,
   };
+    },
+    'dashboard',
+    { route: '/analytics' }
+  );
 }

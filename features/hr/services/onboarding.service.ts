@@ -263,44 +263,46 @@ export async function ensureDefaultOnboardingTemplates(
       depts.map((d) => [d.name.trim().toLowerCase(), d.id])
     );
 
-    for (const preset of DEFAULT_ONBOARDING_TEMPLATE_PRESETS) {
-      const deptId = preset.departmentNameHint
-        ? deptByName.get(preset.departmentNameHint.toLowerCase()) ?? null
-        : null;
-      const mergedItems = [
-        ...DEFAULT_ONBOARDING_CHECKLIST_ITEMS,
-        ...(preset.extraItems ?? []),
-      ];
+    await Promise.all(
+      DEFAULT_ONBOARDING_TEMPLATE_PRESETS.map((preset) => {
+        const deptId = preset.departmentNameHint
+          ? deptByName.get(preset.departmentNameHint.toLowerCase()) ?? null
+          : null;
+        const mergedItems = [
+          ...DEFAULT_ONBOARDING_CHECKLIST_ITEMS,
+          ...(preset.extraItems ?? []),
+        ];
 
-      await prisma.onboardingTemplate.create({
-        data: {
-          workspaceId,
-          name: preset.name,
-          description: preset.description,
-          departmentId: deptId,
-          employmentType: preset.employmentType ?? null,
-          requiredDocCategories: DEFAULT_REQUIRED_DOC_CATEGORIES.join(','),
-          isDefault: preset.isDefault,
-          isActive: true,
-          isArchived: false,
-          createdById: actorId ?? null,
-          items: {
-            create: mergedItems.map((item, idx) => ({
-              workspaceId,
-              phase: item.phase,
-              title: item.title,
-              description: item.description,
-              ownerType: item.ownerType,
-              dueDaysOffset: item.dueDaysOffset,
-              isMandatory: item.isMandatory,
-              requiresDocument: item.requiresDocument,
-              documentCategory: item.documentCategory ?? null,
-              sortOrder: idx,
-            })),
+        return prisma.onboardingTemplate.create({
+          data: {
+            workspaceId,
+            name: preset.name,
+            description: preset.description,
+            departmentId: deptId,
+            employmentType: preset.employmentType ?? null,
+            requiredDocCategories: DEFAULT_REQUIRED_DOC_CATEGORIES.join(','),
+            isDefault: preset.isDefault,
+            isActive: true,
+            isArchived: false,
+            createdById: actorId ?? null,
+            items: {
+              create: mergedItems.map((item, idx) => ({
+                workspaceId,
+                phase: item.phase,
+                title: item.title,
+                description: item.description,
+                ownerType: item.ownerType,
+                dueDaysOffset: item.dueDaysOffset,
+                isMandatory: item.isMandatory,
+                requiresDocument: item.requiresDocument,
+                documentCategory: item.documentCategory ?? null,
+                sortOrder: idx,
+              })),
+            },
           },
-        },
-      });
-    }
+        });
+      })
+    );
   }
 
   const templates = await prisma.onboardingTemplate.findMany({
@@ -316,17 +318,12 @@ export async function listOnboardingTemplates(
   workspaceId: string,
   options?: { includeArchived?: boolean; activeOnly?: boolean }
 ): Promise<OnboardingTemplateDTO[]> {
-  await ensureDefaultOnboardingTemplates(workspaceId);
-  const rows = await prisma.onboardingTemplate.findMany({
-    where: {
-      workspaceId,
-      ...(options?.includeArchived ? {} : { isArchived: false }),
-      ...(options?.activeOnly ? { isActive: true, isArchived: false } : {}),
-    },
-    orderBy: [{ isDefault: 'desc' }, { isArchived: 'asc' }, { name: 'asc' }],
-    include: TEMPLATE_INCLUDE,
+  const all = await ensureDefaultOnboardingTemplates(workspaceId);
+  return all.filter((tpl) => {
+    if (!options?.includeArchived && tpl.isArchived) return false;
+    if (options?.activeOnly && (!tpl.isActive || tpl.isArchived)) return false;
+    return true;
   });
-  return rows.map(mapTemplateRow);
 }
 
 export async function createOnboardingTemplate(

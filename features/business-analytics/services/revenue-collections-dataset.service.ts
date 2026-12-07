@@ -1,3 +1,4 @@
+import { cache } from 'react';
 import { prisma } from '@/lib/prisma';
 import type { AuthUser } from '@/lib/rbac';
 import { resolveFinanceAuthorizationForUser } from '@/features/finance/lib/authorization';
@@ -7,24 +8,48 @@ import {
 } from './executive-calculations.service';
 import type { Phase3DatasetInput } from './revenue-collections-calculations.service';
 
+const checkUserFinancePortalAccessCached = cache(
+  async (
+    userId: string,
+    workspaceId: string,
+    isAdmin: boolean,
+    roleName: string,
+    status: string
+  ): Promise<boolean> => {
+    if (status !== 'ACTIVE') return false;
+    if (isAdmin || roleName === 'ADMIN') return true;
+
+    const accessRecord = await prisma.financeModuleAccess.findUnique({
+      where: {
+        workspaceId_userId: {
+          workspaceId,
+          userId,
+        },
+      },
+      select: {
+        financeRole: true,
+        isActive: true,
+      },
+    });
+
+    const decision = resolveFinanceAuthorizationForUser(
+      { id: userId, isAdmin, roleName, status },
+      accessRecord
+    );
+    return decision.authorized;
+  }
+);
+
 export async function checkUserFinancePortalAccess(
   user: Pick<AuthUser, 'id' | 'workspaceId' | 'isAdmin' | 'roleName' | 'status'>
 ): Promise<boolean> {
-  const accessRecord = await prisma.financeModuleAccess.findUnique({
-    where: {
-      workspaceId_userId: {
-        workspaceId: user.workspaceId,
-        userId: user.id,
-      },
-    },
-    select: {
-      financeRole: true,
-      isActive: true,
-    },
-  });
-
-  const decision = resolveFinanceAuthorizationForUser(user, accessRecord);
-  return decision.authorized;
+  return checkUserFinancePortalAccessCached(
+    user.id,
+    user.workspaceId,
+    user.isAdmin,
+    user.roleName,
+    user.status
+  );
 }
 
 /**

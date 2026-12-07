@@ -9,7 +9,9 @@ export const TEAM_USER_INCLUDE = {
       id: true,
       name: true,
       isAdmin: true,
-      rolePermissions: { include: { permission: true } },
+      rolePermissions: {
+        select: { permission: { select: { key: true } } },
+      },
     },
   },
   department: { select: { id: true, name: true } },
@@ -54,7 +56,11 @@ export async function findTeamRoleByIdOrName(
     where: {
       OR: [{ id: roleLookup }, { name: roleLookup }],
     },
-    include: { rolePermissions: { include: { permission: true } } },
+    include: {
+      rolePermissions: {
+        select: { permission: { select: { key: true, isAdminOnly: true } } },
+      },
+    },
   });
 }
 

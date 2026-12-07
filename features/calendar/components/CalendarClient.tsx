@@ -15,7 +15,7 @@ import { StatusBadge } from '@/components/common/StatusBadge';
 import { PriorityBadge } from '@/components/common/PriorityBadge';
 import { UserAvatar } from '@/components/common/UserAvatar';
 import { Priority, type ProjectStatus, type TaskStatus } from '@/types';
-import { todayYmdLocal } from '@/lib/domain-helpers';
+import { isPersonalDailyPlanProject, todayYmdLocal } from '@/lib/domain-helpers';
 import { cn, formatShortDate } from '@/lib/utils';
 
 type CalendarView = 'month' | 'week' | 'day';
@@ -87,6 +87,11 @@ export function CalendarClient() {
   const [projectFilter, setProjectFilter] = useState('all');
   const [typeFilter, setTypeFilter] = useState<'all' | 'task' | 'milestone'>('all');
 
+  const assignedProjects = useMemo(
+    () => projects.filter((p) => !isPersonalDailyPlanProject(p)),
+    [projects]
+  );
+
   const cursorDate = useMemo(() => parseUtcDate(cursorYmd), [cursorYmd]);
 
   const events = useMemo(() => {
@@ -110,7 +115,7 @@ export function CalendarClient() {
     }
 
     if (typeFilter !== 'task') {
-      for (const p of projects) {
+      for (const p of assignedProjects) {
         if (projectFilter !== 'all' && p.id !== projectFilter) continue;
         list.push({
           id: p.id,
@@ -126,7 +131,7 @@ export function CalendarClient() {
     }
 
     return list;
-  }, [tasks, projects, projectFilter, typeFilter]);
+  }, [tasks, assignedProjects, projectFilter, typeFilter]);
 
   const eventsByDate = useMemo(() => {
     const map = new Map<string, CalendarEvent[]>();
@@ -246,7 +251,7 @@ export function CalendarClient() {
             onChange={setProjectFilter}
             options={[
               { label: 'All', value: 'all' },
-              ...projects.map((p) => ({ label: p.name, value: p.id })),
+              ...assignedProjects.map((p) => ({ label: p.name, value: p.id })),
             ]}
           />
           <FilterDropdown

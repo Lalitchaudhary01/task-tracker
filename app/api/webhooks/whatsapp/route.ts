@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { measurePerf } from '@/lib/perf';
 import { processWhatsAppWebhookRequest } from '@/features/finance/services/whatsapp.service';
 
 export async function GET(request: NextRequest) {
@@ -28,26 +29,33 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  try {
-    const rawBody = await request.text();
-    const signatureHeader = request.headers.get('x-hub-signature-256');
-    const result = await processWhatsAppWebhookRequest({
-      rawBody,
-      signatureHeader,
-    });
-    return NextResponse.json(
-      {
-        ok: result.ok,
-        updatedCount: result.updatedCount,
-        duplicateCount: result.duplicateCount,
-        message: result.message,
-      },
-      { status: result.httpStatus }
-    );
-  } catch {
-    return NextResponse.json(
-      { ok: false, message: 'Unable to process WhatsApp webhook payload.' },
-      { status: 500 }
-    );
-  }
+  return measurePerf(
+    'api:webhook:whatsapp',
+    async () => {
+      try {
+        const rawBody = await request.text();
+        const signatureHeader = request.headers.get('x-hub-signature-256');
+        const result = await processWhatsAppWebhookRequest({
+          rawBody,
+          signatureHeader,
+        });
+        return NextResponse.json(
+          {
+            ok: result.ok,
+            updatedCount: result.updatedCount,
+            duplicateCount: result.duplicateCount,
+            message: result.message,
+          },
+          { status: result.httpStatus }
+        );
+      } catch {
+        return NextResponse.json(
+          { ok: false, message: 'Unable to process WhatsApp webhook payload.' },
+          { status: 500 }
+        );
+      }
+    },
+    'api',
+    { route: '/api/webhooks/whatsapp' }
+  );
 }

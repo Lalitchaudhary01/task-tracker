@@ -1,6 +1,8 @@
 import { recordAuditLog } from '@/lib/audit';
 import { computeInitials } from '@/lib/domain-helpers';
 import { hashPassword, verifyPassword } from '@/lib/password';
+import { measurePerf } from '@/lib/perf';
+import { runAfterResponseSafely } from '@/lib/server-after';
 import type { AuthUser } from '@/lib/rbac';
 import { invalidateAuthCache } from '@/lib/rbac';
 import { serializeUser } from '@/lib/serializers';
@@ -20,43 +22,63 @@ export async function updateWorkspaceSettingsService(
   user: AuthUser,
   safeUpdates: WorkspaceSettingsUpdateInput
 ): Promise<WorkspaceSettings> {
-  const row = await upsertWorkspaceSettingsRecord(user.workspaceId, safeUpdates);
+  return measurePerf(
+    'workspace:updateSettings',
+    async () => {
+      const row = await upsertWorkspaceSettingsRecord(user.workspaceId, safeUpdates);
 
-  await recordAuditLog({
-    actor: user,
-    action: 'SETTINGS_UPDATED',
-    targetType: 'SETTINGS',
-    targetId: row.id,
-    targetLabel: row.workspaceName,
-    metadata: { ...safeUpdates },
-  });
+      await runAfterResponseSafely('workspace:updateSettings:postWrite', () =>
+        recordAuditLog({
+          actor: user,
+          action: 'SETTINGS_UPDATED',
+          targetType: 'SETTINGS',
+          targetId: row.id,
+          targetLabel: row.workspaceName,
+          metadata: { ...safeUpdates },
+        })
+      );
 
-  return {
-    workspaceName: row.workspaceName,
-    workspaceSlug: row.workspaceSlug,
-    workspacePlan: row.workspacePlan,
-    timezone: row.timezone,
-    dateFormat: row.dateFormat,
-    workingDays: row.workingDays,
-    defaultTaskView: row.defaultTaskView === 'kanban' ? 'kanban' : 'list',
-    density: row.density === 'compact' ? 'compact' : 'comfortable',
-    emailNotifications: row.emailNotifications,
-    deadlineReminders: row.deadlineReminders,
-    commentMentions: row.commentMentions,
-  };
+      return {
+        workspaceName: row.workspaceName,
+        workspaceSlug: row.workspaceSlug,
+        workspacePlan: row.workspacePlan,
+        timezone: row.timezone,
+        dateFormat: row.dateFormat,
+        workingDays: row.workingDays,
+        defaultTaskView: row.defaultTaskView === 'kanban' ? 'kanban' : 'list',
+        density: row.density === 'compact' ? 'compact' : 'comfortable',
+        emailNotifications: row.emailNotifications,
+        deadlineReminders: row.deadlineReminders,
+        commentMentions: row.commentMentions,
+      };
+    },
+    'action'
+  );
 }
 
 export async function markNotificationReadService(
   user: AuthUser,
   notificationId: string
 ): Promise<void> {
-  await markUserNotificationRead(user.id, notificationId);
+  await measurePerf(
+    'notifications:markRead',
+    async () => {
+      await markUserNotificationRead(user.id, notificationId);
+    },
+    'action'
+  );
 }
 
 export async function markAllNotificationsReadService(
   user: AuthUser
 ): Promise<void> {
-  await markAllUserNotificationsRead(user.id);
+  await measurePerf(
+    'notifications:markAllRead',
+    async () => {
+      await markAllUserNotificationsRead(user.id);
+    },
+    'action'
+  );
 }
 
 export interface UpdateMyProfileServiceInput {
@@ -108,19 +130,21 @@ export async function updateMyProfileService(
     }),
   });
 
-  await recordAuditLog({
-    actor: user,
-    action: 'PROFILE_UPDATED',
-    targetType: 'USER',
-    targetId: updated.id,
-    targetLabel: updated.name,
-  });
-
   invalidateAuthCache(user.id);
   if (nextPasswordHash) {
     const nextToken = await createSessionToken(updated.id, updated.tokenVersion);
     await setAuthSessionCookie(nextToken);
   }
+
+  await runAfterResponseSafely('profile:update:postWrite', () =>
+    recordAuditLog({
+      actor: user,
+      action: 'PROFILE_UPDATED',
+      targetType: 'USER',
+      targetId: updated.id,
+      targetLabel: updated.name,
+    })
+  );
 
   return { ok: true, data: serializeUser(updated) };
 }

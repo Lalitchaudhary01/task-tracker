@@ -1,10 +1,11 @@
 import { recordAuditLog } from '@/lib/audit';
 import { nowIsoLocal } from '@/lib/domain-helpers';
 import { prisma } from '@/lib/prisma';
+import { runAfterResponseSafely } from '@/lib/server-after';
 import {
   canAccessProject,
   canEditTaskDetails,
-  invalidateAuthCache,
+  invalidateAuthCacheForUsers,
   isUserAssignable,
   type AuthUser,
 } from '@/lib/rbac';
@@ -97,37 +98,40 @@ export async function reassignTaskService(
     },
   });
 
-  await Promise.all([
-    input.assigneeId !== user.id &&
-    input.assigneeId !== access.task.assigneeId
-      ? prisma.notification.create({
-          data: {
-            userId: input.assigneeId,
-            title: `Task reassigned: ${updated.code}`,
-            message: `${user.name} assigned "${updated.title}" to you.`,
-            timestamp,
-            read: false,
-            link: '/dashboard/tasks',
-            targetId: updated.id,
-            targetType: 'task',
-          },
-        })
-      : Promise.resolve(),
-    recordAuditLog({
-      actor: user,
-      action: 'TASK_REASSIGNED',
-      targetType: 'TASK',
-      targetId: updated.id,
-      targetLabel: `${updated.code} · ${updated.title}`,
-      metadata: {
-        workspaceId: user.workspaceId,
-        fromAssigneeId: access.task.assigneeId,
-        toAssigneeId: input.assigneeId,
-        projectId: effectiveProject.id,
-      },
-    }),
-  ]);
+  invalidateAuthCacheForUsers([access.task.assigneeId, input.assigneeId]);
 
-  invalidateAuthCache();
+  await runAfterResponseSafely('tasks:reassign:postWrite', async () => {
+    await Promise.all([
+      input.assigneeId !== user.id &&
+      input.assigneeId !== access.task.assigneeId
+        ? prisma.notification.create({
+            data: {
+              userId: input.assigneeId,
+              title: `Task reassigned: ${updated.code}`,
+              message: `${user.name} assigned "${updated.title}" to you.`,
+              timestamp,
+              read: false,
+              link: '/dashboard/tasks',
+              targetId: updated.id,
+              targetType: 'task',
+            },
+          })
+        : Promise.resolve(),
+      recordAuditLog({
+        actor: user,
+        action: 'TASK_REASSIGNED',
+        targetType: 'TASK',
+        targetId: updated.id,
+        targetLabel: `${updated.code} · ${updated.title}`,
+        metadata: {
+          workspaceId: user.workspaceId,
+          fromAssigneeId: access.task.assigneeId,
+          toAssigneeId: input.assigneeId,
+          projectId: effectiveProject.id,
+        },
+      }),
+    ]);
+  });
+
   return { ok: true, data: serializeTask(updated) };
 }

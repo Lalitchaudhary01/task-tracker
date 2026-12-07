@@ -85,3 +85,18 @@ export function isUserAdminLike(member: Pick<TeamMember, 'isAdminRole' | 'system
       member.loginRole === 'Admin'
   );
 }
+
+/**
+ * Returns true for auto-created per-user "My Daily Plan" container projects
+ * (`DAILY-*`) used internally to back self-assigned daily tasks.
+ */
+export function isPersonalDailyPlanProject(
+  project: { code?: string | null; name?: string | null } | null | undefined
+): boolean {
+  if (!project) return false;
+  return (
+    project.name === 'My Daily Plan' &&
+    typeof project.code === 'string' &&
+    project.code.startsWith('DAILY-')
+  );
+}

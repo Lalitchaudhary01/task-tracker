@@ -46,6 +46,7 @@ export const ProjectCard = memo(function ProjectCard({
             </div>
             <Link
               href={`/dashboard/projects/${project.id}`}
+              prefetch={false}
               className="mt-1.5 block text-sm font-semibold text-slate-900 hover:text-[#635BDB]"
             >
               {project.name}
@@ -132,6 +133,7 @@ export const ProjectCard = memo(function ProjectCard({
           </span>
           <Link
             href={`/dashboard/projects/${project.id}`}
+            prefetch={false}
             className="font-medium text-[#635BDB] hover:underline"
           >
             Open project

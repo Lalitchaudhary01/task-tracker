@@ -76,7 +76,7 @@ export function TaskDetailsDrawer() {
     deleteTask,
     openEditTaskModal,
     ensureTaskDetailsLoaded,
-    refreshWorkspace,
+    upsertTasksInState,
     pushToast,
   } = useWorkspace();
 
@@ -158,7 +158,13 @@ export function TaskDetailsDrawer() {
         });
         return;
       }
-      await refreshWorkspace();
+      const payload = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        data?: import('@/types').Task;
+      } | null;
+      if (payload?.ok && payload.data) {
+        upsertTasksInState([{ ...payload.data, detailsLoaded: true }]);
+      }
       pushToast({ title: `Attached ${file.name}`, variant: 'success' });
     } finally {
       setUploadingAttachment(false);
@@ -360,6 +366,7 @@ export function TaskDetailsDrawer() {
                 {project ? (
                   <Link
                     href={`/dashboard/projects/${project.id}`}
+                    prefetch={false}
                     onClick={() => openTaskDrawer(null)}
                     className="inline-flex items-center gap-1.5 text-xs font-medium text-[#635BDB] hover:underline"
                   >

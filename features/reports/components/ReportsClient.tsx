@@ -10,6 +10,7 @@ import { DataTable, type ColumnDef } from '@/components/common/DataTable';
 import { PaginationBar } from '@/components/common/PaginationBar';
 import { EmptyState } from '@/components/common/EmptyState';
 import { buildProjectTaskStatsMap, getStatsFromMap } from '@/features/projects/utils/project.utils';
+import { isPersonalDailyPlanProject } from '@/lib/domain-helpers';
 import { exportTasksReportAction } from '../actions/reports.actions';
 import {
   formatShortDate,
@@ -43,6 +44,11 @@ export function ReportsClient() {
 
   const canView = permissions.canViewAnalytics || permissions.canViewTeamAnalytics;
 
+  const assignedProjects = useMemo(
+    () => projects.filter((p) => !isPersonalDailyPlanProject(p)),
+    [projects]
+  );
+
   const projectReports = useMemo<ProjectReportRow[]>(() => {
     const statsByProject = buildProjectTaskStatsMap(tasks);
     const overdueByProject = new Map<string, number>();
@@ -52,7 +58,7 @@ export function ReportsClient() {
       }
     }
 
-    return projects.map((p) => {
+    return assignedProjects.map((p) => {
       const s = getStatsFromMap(statsByProject, p.id);
       return {
         project: p,
@@ -63,7 +69,7 @@ export function ReportsClient() {
         pct: s.pct,
       };
     });
-  }, [projects, tasks, getMemberById]);
+  }, [assignedProjects, tasks, getMemberById]);
 
   const columns = useMemo<ColumnDef<ProjectReportRow>[]>(
     () => [
@@ -194,7 +200,7 @@ export function ReportsClient() {
         <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-600">
           <Lock className="h-3.5 w-3.5 text-slate-400 shrink-0" />
           <span>
-            Viewer mode is active. Only explicitly authorized projects ({projects.length}) and their tasks ({tasks.length}) are visible in this report.
+            Viewer mode is active. Only explicitly authorized projects ({assignedProjects.length}) and their tasks ({tasks.length}) are visible in this report.
           </span>
         </div>
       )}

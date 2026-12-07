@@ -1,5 +1,6 @@
 'use server';
 
+import { measurePerf } from '@/lib/perf';
 import {
   getActionErrorMessage,
   invalidateAuthCache,
@@ -37,15 +38,21 @@ export type CreateTeamMemberInputAction = CreateTeamMemberInputData;
 export async function createTeamMemberAction(
   input: CreateTeamMemberInputAction
 ): Promise<ActionResult<TeamMember>> {
-  try {
-    const actor = await requirePermission('users.create');
-    return await createTeamMemberService(actor, input);
-  } catch (err) {
-    return {
-      ok: false,
-      error: getActionErrorMessage(err, 'Failed to create team member.'),
-    };
-  }
+  return measurePerf(
+    'team:createMember',
+    async () => {
+      try {
+        const actor = await requirePermission('users.create');
+        return await createTeamMemberService(actor, input);
+      } catch (err) {
+        return {
+          ok: false,
+          error: getActionErrorMessage(err, 'Failed to create team member.'),
+        };
+      }
+    },
+    'action'
+  );
 }
 
 export async function updateTeamMemberAction(
@@ -75,12 +82,18 @@ export async function updateTeamMemberAction(
   }>
 ): Promise<ActionResult<TeamMember>> {
   try {
-    const actor = await requirePermission('users.edit');
-    const result = await updateTeamMemberService(actor, userId, updates);
-    if (result.ok) {
-      invalidateAuthCache(userId);
-    }
-    return result;
+    return await measurePerf(
+      'team:updateMember',
+      async () => {
+        const actor = await requirePermission('users.edit');
+        const result = await updateTeamMemberService(actor, userId, updates);
+        if (result.ok) {
+          invalidateAuthCache(userId);
+        }
+        return result;
+      },
+      'action'
+    );
   } catch (err) {
     return {
       ok: false,

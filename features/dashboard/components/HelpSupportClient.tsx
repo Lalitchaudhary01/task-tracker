@@ -51,6 +51,7 @@ export function HelpSupportClient() {
           </p>
           <Link
             href="/dashboard/tasks"
+            prefetch={false}
             className="mt-3 inline-block text-xs font-medium text-[#635BDB] hover:underline"
           >
             Open All Tasks
@@ -69,6 +70,7 @@ export function HelpSupportClient() {
           </p>
           <Link
             href="/dashboard/profile"
+            prefetch={false}
             className="mt-3 inline-block text-xs font-medium text-[#635BDB] hover:underline"
           >
             View My Permissions
@@ -154,24 +156,28 @@ export function HelpSupportClient() {
           <div className="space-y-2 text-xs">
             <Link
               href="/dashboard/tasks"
+              prefetch={false}
               className="block rounded-lg border border-slate-100 bg-slate-50/70 px-3 py-2 font-medium text-slate-700 hover:border-slate-200"
             >
               All Tasks (Table, Kanban &amp; List views)
             </Link>
             <Link
               href="/dashboard/projects"
+              prefetch={false}
               className="block rounded-lg border border-slate-100 bg-slate-50/70 px-3 py-2 font-medium text-slate-700 hover:border-slate-200"
             >
               Projects &amp; Member Management
             </Link>
             <Link
               href="/dashboard/calendar"
+              prefetch={false}
               className="block rounded-lg border border-slate-100 bg-slate-50/70 px-3 py-2 font-medium text-slate-700 hover:border-slate-200"
             >
               Deadlines &amp; Milestone Calendar
             </Link>
             <Link
               href="/dashboard/team"
+              prefetch={false}
               className="block rounded-lg border border-slate-100 bg-slate-50/70 px-3 py-2 font-medium text-slate-700 hover:border-slate-200"
             >
               Team Members &amp; Availability

@@ -6,6 +6,7 @@ import {
   updateMyProfileSchema,
   updateWorkspaceSettingsSchema,
 } from '../schemas/workspace.schemas';
+import { measurePerf } from '@/lib/perf';
 import {
   getActionErrorMessage,
   requireAdmin,
@@ -34,16 +35,22 @@ import type {
 } from '@/types';
 
 export async function getWorkspaceDataAction(): Promise<ActionResult<WorkspaceBundle>> {
-  try {
-    const user = await requireAuth();
-    const data = await loadWorkspaceBundleForUser(user);
-    return { ok: true, data };
-  } catch (err) {
-    return {
-      ok: false,
-      error: getActionErrorMessage(err, 'Failed to load workspace data.'),
-    };
-  }
+  return measurePerf(
+    'action:workspace:getData',
+    async () => {
+      try {
+        const user = await requireAuth();
+        const data = await loadWorkspaceBundleForUser(user);
+        return { ok: true, data };
+      } catch (err) {
+        return {
+          ok: false,
+          error: getActionErrorMessage(err, 'Failed to load workspace data.'),
+        };
+      }
+    },
+    'dashboard'
+  );
 }
 
 export async function updateWorkspaceSettingsAction(

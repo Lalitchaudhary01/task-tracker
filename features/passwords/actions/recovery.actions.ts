@@ -394,17 +394,19 @@ export async function completeVaultRecoveryAction(
         },
       });
 
-      for (const env of input.rewrappedVaultEnvelopes) {
-        await tx.vaultKeyEnvelope.updateMany({
-          where: { vaultId: env.vaultId, userId: user.id },
-          data: {
-            wrappedKey: env.wrappedKey,
-            keyIv: env.keyIv,
-            keyTag: env.keyTag,
-            wrappingAlg: env.wrappingAlg,
-          },
-        });
-      }
+      await Promise.all(
+        input.rewrappedVaultEnvelopes.map((env) =>
+          tx.vaultKeyEnvelope.updateMany({
+            where: { vaultId: env.vaultId, userId: user.id },
+            data: {
+              wrappedKey: env.wrappedKey,
+              keyIv: env.keyIv,
+              keyTag: env.keyTag,
+              wrappingAlg: env.wrappingAlg,
+            },
+          })
+        )
+      );
 
       await tx.vaultRecoveryKey.update({
         where: { id: recoveryRow.id },

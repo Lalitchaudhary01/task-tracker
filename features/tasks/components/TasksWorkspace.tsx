@@ -22,12 +22,13 @@ import {
   Sun,
 } from 'lucide-react';
 import { useWorkspace } from '@/features/providers';
+import { AccessDenied } from '@/components/common/AccessDenied';
 import {
   canDeleteTaskItem,
   canEditTaskItem,
   isSelfAssignedTask,
 } from '@/lib/auth-client';
-import { todayYmdLocal } from '@/lib/domain-helpers';
+import { isPersonalDailyPlanProject, todayYmdLocal } from '@/lib/domain-helpers';
 import { PageHeader } from '@/components/common/PageHeader';
 import { SearchInput } from '@/components/common/SearchInput';
 import { FilterDropdown } from '@/components/common/FilterDropdown';
@@ -186,6 +187,16 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
     return tasks.filter((t) => t.assigneeId === currentUserId);
   }, [tasks, onlyMine, currentUserId]);
 
+  const selectableProjects = useMemo(
+    () => projects.filter((p) => !isPersonalDailyPlanProject(p)),
+    [projects]
+  );
+
+  const hasPersonalDailyPlan = useMemo(
+    () => projects.some((p) => isPersonalDailyPlanProject(p)),
+    [projects]
+  );
+
   const projectNameById = useMemo(() => {
     const map = new Map<string, string>();
     for (const p of projects) {
@@ -221,8 +232,14 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
         if (priorityFilter !== 'all' && t.priority !== priorityFilter) {
           return false;
         }
-        if (projectFilter !== 'all' && t.projectId !== projectFilter) {
-          return false;
+        if (projectFilter !== 'all') {
+          if (projectFilter === '__personal__') {
+            if (!isPersonalDailyPlanProject(getProjectById(t.projectId))) {
+              return false;
+            }
+          } else if (t.projectId !== projectFilter) {
+            return false;
+          }
         }
         if (
           !onlyMine &&
@@ -283,6 +300,7 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
     onlyMine,
     todayYmd,
     projectNameById,
+    getProjectById,
   ]);
 
   // Single-pass grouping by status prevents scanning filteredTasks once per status column
@@ -343,7 +361,7 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
   }, []);
 
   const canCreateHere = permissions.canCreateTask || permissions.canCreateSelfTask;
-  const resolvedQuickProjectId = quickProjectId || projects[0]?.id || '__personal__';
+  const resolvedQuickProjectId = quickProjectId || '__personal__';
 
   const { todaysPlanCount, todaysCompletedCount } = useMemo(() => {
     let planned = 0;
@@ -436,6 +454,17 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
       activeRole === 'TEAM_LEAD') &&
     employeeDailyRows.length > 0;
 
+  if (onlyMine && permissions.isReadOnly) {
+    return (
+      <AccessDenied
+        title="Personal Task Queue Unavailable"
+        description="Viewer accounts have read-only access to authorized project tasks via Authorized Tasks."
+        backHref="/dashboard/tasks"
+        backLabel="Go to Authorized Tasks"
+      />
+    );
+  }
+
   return (
     <div className="mx-auto max-w-[1400px] space-y-5">
       <PageHeader
@@ -457,6 +486,7 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
             {onlyMine && !permissions.isReadOnly && (
               <Link
                 href="/dashboard/my-day"
+                prefetch={false}
                 className="inline-flex h-9 items-center gap-1.5 rounded-[10px] border border-indigo-200 bg-indigo-50 px-3 text-xs font-medium text-[#5249C9] hover:bg-indigo-100"
               >
                 <Sun className="h-3.5 w-3.5" />
@@ -530,14 +560,15 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
               placeholder="What will you complete today? (e.g., Audit weekly client checklist)"
               className="h-9 min-w-[220px] flex-1 rounded-[10px] border border-slate-200 bg-white px-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#635BDB] focus:outline-none focus:ring-2 focus:ring-[#635BDB]/15"
             />
-            {projects.length > 1 && (
+            {selectableProjects.length > 0 && (
               <select
                 aria-label="Project for daily task"
                 value={resolvedQuickProjectId}
                 onChange={(e) => setQuickProjectId(e.target.value)}
                 className="h-9 rounded-[10px] border border-slate-200 bg-white px-2.5 text-xs text-slate-700 focus:border-[#635BDB] focus:outline-none"
               >
-                {projects.map((p) => (
+                <option value="__personal__">My Daily Plan</option>
+                {selectableProjects.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
                   </option>
@@ -664,7 +695,10 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
             onChange={setProjectFilter}
             options={[
               { label: 'All', value: 'all' },
-              ...projects.map((p) => ({ label: p.name, value: p.id })),
+              ...(hasPersonalDailyPlan
+                ? [{ label: 'My Daily Plan', value: '__personal__' }]
+                : []),
+              ...selectableProjects.map((p) => ({ label: p.name, value: p.id })),
             ]}
           />
           {!onlyMine && (

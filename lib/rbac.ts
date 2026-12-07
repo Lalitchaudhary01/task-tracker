@@ -89,6 +89,17 @@ export function invalidateAuthCache(userId?: string): void {
   }
 }
 
+export function invalidateAuthCacheForUsers(
+  userIds: Iterable<string | null | undefined>
+): void {
+  const cache = getAuthCache();
+  for (const userId of userIds) {
+    if (userId) {
+      cache.delete(userId);
+    }
+  }
+}
+
 export function setAuthCache(user: AuthUser): void {
   const authCache = getAuthCache();
   authCache.set(user.id, {

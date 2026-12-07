@@ -1,6 +1,6 @@
 'use server';
 
-import { prisma } from '@/lib/prisma';
+import { measurePerf } from '@/lib/perf';
 import { getActionErrorMessage } from '@/lib/rbac';
 import {
   buildAnalyticsPortalAccessContext,
@@ -70,13 +70,7 @@ async function resolveWorkspaceAndRange(
   dateRangeInput?: MarketingQueryInput['dateRange'],
   defaultPreset: AnalyticsDateRangePreset = 'THIS_MONTH'
 ): Promise<{ workspaceName: string; dateRange: AnalyticsDateRange }> {
-  const [ws, defaults] = await Promise.all([
-    prisma.workspaceSettings.findUnique({
-      where: { id: workspaceId },
-      select: { workspaceName: true },
-    }),
-    resolveAnalyticsWorkspaceDefaults(workspaceId),
-  ]);
+  const defaults = await resolveAnalyticsWorkspaceDefaults(workspaceId);
 
   const dateRange = resolveAnalyticsDateRange({
     preset: dateRangeInput?.preset ?? defaultPreset,
@@ -88,7 +82,7 @@ async function resolveWorkspaceAndRange(
   });
 
   return {
-    workspaceName: ws?.workspaceName || 'ArthoVista Workspace',
+    workspaceName: defaults.workspaceName,
     dateRange,
   };
 }
@@ -123,12 +117,18 @@ export async function getMarketingAnalyticsAction(
       workspaceName
     );
 
-    const data = await queryMarketingAnalytics({
-      user,
-      context,
-      dateRange,
-      granularity: parsed.data.granularity,
-    });
+    const data = await measurePerf(
+      'ba:marketingAnalytics',
+      () =>
+        queryMarketingAnalytics({
+          user,
+          context,
+          dateRange,
+          granularity: parsed.data.granularity,
+        }),
+      'dashboard',
+      { route: '/analytics/marketing' }
+    );
 
     await recordAnalyticsAuditEvent({
       actor: user,

@@ -1,3 +1,4 @@
+import { measurePerf } from '@/lib/perf';
 import { prisma } from '@/lib/prisma';
 import {
   getGoogleDriveIntegrationStatus,
@@ -61,26 +62,14 @@ function mapActivityRow(row: {
 export async function loadDriveOverviewData(
   workspaceId = 'default'
 ): Promise<DriveOverviewDataDTO> {
-  const now = new Date();
+  return measurePerf(
+    'drive:overview',
+    async () => {
+      const now = new Date();
   const soonCutoff = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
   const envFallback = getGoogleDriveIntegrationStatus();
-  const conn = await resolveWorkspaceGoogleConnectionDetails(workspaceId);
-  const integration =
-    conn.connected
-      ? {
-          connected: true,
-          mode: (conn.authMethod === 'OAUTH' ? 'OAUTH' : 'SERVICE_ACCOUNT') as
-            | 'OAUTH'
-            | 'SERVICE_ACCOUNT',
-          providerLabel:
-            conn.authMethod === 'OAUTH'
-              ? 'Google Drive API (OAuth 2.0)'
-              : 'Google Drive API (Service Account)',
-          notice: envFallback.notice,
-        }
-      : envFallback;
-
   const [
+    conn,
     totalClients,
     totalFolders,
     totalDocuments,
@@ -92,6 +81,7 @@ export async function loadDriveOverviewData(
     openFindings,
     folderRows,
   ] = await Promise.all([
+    resolveWorkspaceGoogleConnectionDetails(workspaceId),
     prisma.driveClient.count({
       where: { workspaceId, status: 'ACTIVE' },
     }),
@@ -157,6 +147,21 @@ export async function loadDriveOverviewData(
     }),
   ]);
 
+  const integration =
+    conn.connected
+      ? {
+          connected: true,
+          mode: (conn.authMethod === 'OAUTH' ? 'OAUTH' : 'SERVICE_ACCOUNT') as
+            | 'OAUTH'
+            | 'SERVICE_ACCOUNT',
+          providerLabel:
+            conn.authMethod === 'OAUTH'
+              ? 'Google Drive API (OAuth 2.0)'
+              : 'Google Drive API (Service Account)',
+          notice: envFallback.notice,
+        }
+      : envFallback;
+
   const securityWarnings: DriveSecurityWarningDTO[] = openFindings.map((f) => ({
     id: f.id,
     findingType: f.findingType,
@@ -205,4 +210,8 @@ export async function loadDriveOverviewData(
     securityWarnings,
     folderAccessSummary,
   };
+    },
+    'dashboard',
+    { route: '/admin/drive-management' }
+  );
 }

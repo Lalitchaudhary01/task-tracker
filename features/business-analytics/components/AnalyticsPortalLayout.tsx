@@ -85,6 +85,7 @@ function AnalyticsSidebarContent({
       <div className="flex h-16 shrink-0 items-center justify-between border-b border-slate-200 px-4">
         <Link
           href="/analytics"
+          prefetch={false}
           onClick={onNavigate}
           className="flex items-center gap-2.5"
         >
@@ -132,6 +133,7 @@ function AnalyticsSidebarContent({
                     <Link
                       key={item.href}
                       href={item.href}
+                      prefetch={false}
                       onClick={onNavigate}
                       className={cn(
                         'flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors',
@@ -171,6 +173,7 @@ function AnalyticsSidebarContent({
 
         <Link
           href="/dashboard"
+          prefetch={false}
           onClick={onNavigate}
           className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900"
         >

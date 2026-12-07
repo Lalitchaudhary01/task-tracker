@@ -16,6 +16,7 @@ import {
   resolveValidatedProjectAssigneesFromRows,
 } from '../services/project-validation.service';
 import type { AssignableProjectUserRow } from '../repositories/project.repository';
+import { isPersonalDailyPlanProject } from '@/lib/domain-helpers';
 import {
   buildOperationalMemberList,
   buildProjectScopeTarget,
@@ -366,4 +367,40 @@ test('Projects UI reuses shared ProgressBar, splits heavy modals/panels via next
   ]) {
     assert.ok(read(rel).includes('ProgressBar'), `${rel} should reuse ProgressBar`);
   }
+});
+
+test('Personal My Daily Plan container projects are excluded from project lists and dashboards', () => {
+  assert.equal(
+    isPersonalDailyPlanProject({ code: 'DAILY-HP1Q', name: 'My Daily Plan' }),
+    true
+  );
+  assert.equal(
+    isPersonalDailyPlanProject({ code: 'STBU', name: 'Security Tech Build Up' }),
+    false
+  );
+  assert.equal(
+    isPersonalDailyPlanProject({ code: 'DAILY-OPS', name: 'Daily Operations' }),
+    false
+  );
+
+  const read = (rel: string) =>
+    fs.readFileSync(path.join(ROOT, rel), 'utf8');
+
+  for (const rel of [
+    'features/projects/components/ProjectsClient.tsx',
+    'features/dashboard/components/OverviewClient.tsx',
+    'features/reports/components/ReportsClient.tsx',
+    'features/calendar/components/CalendarClient.tsx',
+    'features/tasks/components/CreateTaskDialog.tsx',
+    'features/tasks/components/MyDayPlannerClient.tsx',
+    'features/tasks/components/TasksWorkspace.tsx',
+  ]) {
+    assert.ok(
+      read(rel).includes('isPersonalDailyPlanProject'),
+      `${rel} must exclude personal daily plan projects from project lists`
+    );
+  }
+
+  const projectRepoSrc = read('features/projects/repositories/project.repository.ts');
+  assert.ok(projectRepoSrc.includes('EXCLUDE_PERSONAL_DAILY_PROJECT'));
 });

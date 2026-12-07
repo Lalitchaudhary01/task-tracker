@@ -83,6 +83,28 @@ export async function findTaskAccessById(
   });
 }
 
+export async function findTaskDtoWithAccessById(
+  taskId: string,
+  workspaceId: string
+): Promise<{
+  dto: DbTaskWithRelations;
+  projectAccess: ProjectForTaskAccess;
+} | null> {
+  const row = await prisma.task.findFirst({
+    where: {
+      id: taskId,
+      project: { department: { workspaceId } },
+    },
+    include: {
+      ...TASK_DTO_INCLUDE,
+      project: { select: PROJECT_TASK_ACCESS_SELECT },
+    },
+  });
+  if (!row) return null;
+  const { project: projectAccess, ...dto } = row;
+  return { dto, projectAccess };
+}
+
 export async function findTaskDtoById(
   taskId: string,
   workspaceId: string
@@ -591,6 +613,7 @@ export async function findPlannerSummaryData(
         createdAt: true,
       },
       orderBy: [{ createdAt: 'desc' }],
+      take: 400,
     }),
   ]);
 

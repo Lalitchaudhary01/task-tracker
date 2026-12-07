@@ -317,6 +317,7 @@ export function SettingsClient() {
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <Link
                   href="/dashboard/users"
+                  prefetch={false}
                   className="flex flex-col justify-between rounded-xl border border-slate-200 p-4 hover:border-[#635BDB]"
                 >
                   <div>
@@ -334,6 +335,7 @@ export function SettingsClient() {
 
                 <Link
                   href="/dashboard/roles"
+                  prefetch={false}
                   className="flex flex-col justify-between rounded-xl border border-slate-200 p-4 hover:border-[#635BDB]"
                 >
                   <div>
@@ -351,6 +353,7 @@ export function SettingsClient() {
 
                 <Link
                   href="/dashboard/audit-logs"
+                  prefetch={false}
                   className="flex flex-col justify-between rounded-xl border border-slate-200 p-4 hover:border-[#635BDB]"
                 >
                   <div>

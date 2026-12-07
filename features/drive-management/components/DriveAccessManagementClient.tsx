@@ -75,21 +75,17 @@ export function DriveAccessManagementClient() {
   const [revokingTarget, setRevokingTarget] = useState<DriveAccessAssignmentDTO | null>(null);
 
   const loadData = useCallback(async () => {
-    const [accessRes, overviewRes] = await Promise.all([
-      listAccessManagementDataAction({
-        searchEmployee: deferredSearchEmployee,
-        searchClient: deferredSearchClient,
-        departmentId,
-        roleName,
-        status,
-        clientId,
-        folderId,
-        sortBy,
-      }),
-      getDriveOverviewAction(),
-    ]);
+    const accessRes = await listAccessManagementDataAction({
+      searchEmployee: deferredSearchEmployee,
+      searchClient: deferredSearchClient,
+      departmentId,
+      roleName,
+      status,
+      clientId,
+      folderId,
+      sortBy,
+    });
     setLoading(false);
-    if (overviewRes.ok) setIntegration(overviewRes.data.integration);
     if (!accessRes.ok) {
       pushToast({ title: accessRes.error, variant: 'danger' });
       return;
@@ -106,6 +102,18 @@ export function DriveAccessManagementClient() {
     sortBy,
     pushToast,
   ]);
+
+  useEffect(() => {
+    let active = true;
+    void getDriveOverviewAction().then((overviewRes) => {
+      if (active && overviewRes.ok) {
+        setIntegration(overviewRes.data.integration);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {

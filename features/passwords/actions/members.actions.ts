@@ -135,28 +135,35 @@ export async function createSharedVaultAction(
         },
       });
 
-      for (const m of input.members) {
-        if (m.userId === user.id) continue;
-        await tx.vaultMember.create({
-          data: {
-            vaultId: vault.id,
-            userId: m.userId,
-            role: m.role,
-            canCopySecrets: m.role === 'VIEWER' ? m.canCopySecrets : true,
-            canDeleteItems: m.role === 'MANAGER' ? true : m.role === 'EDITOR' ? m.canDeleteItems : false,
-          },
-        });
-        await tx.vaultKeyEnvelope.create({
-          data: {
-            vaultId: vault.id,
-            userId: m.userId,
-            wrappedKey: m.wrappedKey,
-            keyIv: '',
-            keyTag: '',
-            wrappingAlg: 'RSA-OAEP-256',
-            keyVersion: 1,
-          },
-        });
+      const otherMembers = input.members.filter((m) => m.userId !== user.id);
+      if (otherMembers.length > 0) {
+        await Promise.all([
+          tx.vaultMember.createMany({
+            data: otherMembers.map((m) => ({
+              vaultId: vault.id,
+              userId: m.userId,
+              role: m.role,
+              canCopySecrets: m.role === 'VIEWER' ? m.canCopySecrets : true,
+              canDeleteItems:
+                m.role === 'MANAGER'
+                  ? true
+                  : m.role === 'EDITOR'
+                    ? m.canDeleteItems
+                    : false,
+            })),
+          }),
+          tx.vaultKeyEnvelope.createMany({
+            data: otherMembers.map((m) => ({
+              vaultId: vault.id,
+              userId: m.userId,
+              wrappedKey: m.wrappedKey,
+              keyIv: '',
+              keyTag: '',
+              wrappingAlg: 'RSA-OAEP-256',
+              keyVersion: 1,
+            })),
+          }),
+        ]);
       }
 
       return { vault, creatorMember, creatorEnvelope };

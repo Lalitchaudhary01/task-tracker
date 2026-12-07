@@ -6,7 +6,9 @@ export type RoleDbClient = Prisma.TransactionClient | typeof prisma;
 
 export const ROLE_DEFINITION_INCLUDE = {
   _count: { select: { users: true } },
-  rolePermissions: { include: { permission: true } },
+  rolePermissions: {
+    select: { permission: { select: { key: true } } },
+  },
 } satisfies Prisma.RoleInclude;
 
 export type RoleWithPermissionsRow = Prisma.RoleGetPayload<{

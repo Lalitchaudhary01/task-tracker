@@ -69,19 +69,28 @@ export function usePermissionMatrix(initialViewMode?: MatrixViewMode) {
   const fetchMatrix = useCallback(async (activeFilters: MatrixFilterState) => {
     setLoading(true);
     setError(null);
-    const [matrixRes, overviewRes] = await Promise.all([
-      getPermissionMatrixAction({ workspaceId: 'default', ...activeFilters }),
-      getDriveOverviewAction(),
-    ]);
+    const matrixRes = await getPermissionMatrixAction({
+      workspaceId: 'default',
+      ...activeFilters,
+    });
     if (matrixRes.ok) {
       setData(matrixRes.data);
     } else {
       setError(matrixRes.error);
     }
-    if (overviewRes.ok) {
-      setIntegration(overviewRes.data.integration);
-    }
     setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void getDriveOverviewAction().then((overviewRes) => {
+      if (active && overviewRes.ok) {
+        setIntegration(overviewRes.data.integration);
+      }
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {

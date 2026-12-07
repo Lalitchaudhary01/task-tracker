@@ -1,5 +1,5 @@
 import { cache } from 'react';
-import { measurePerf, recordPerfMetric } from '@/lib/perf';
+import { recordPerfMetric } from '@/lib/perf';
 import { prisma } from '@/lib/prisma';
 import {
   buildProjectScopeWhere,
@@ -15,7 +15,6 @@ import {
   serializeSlimTask,
   serializeUser,
 } from '@/lib/serializers';
-import { buildAuditLogWorkspaceWhere } from '@/features/audit/repositories/audit.repository';
 import type {
   ActivityLogItem,
   AuditLogEntry,
@@ -410,6 +409,137 @@ const loadWorkspaceCatalogAndMeta = cache(
   }
 );
 
+interface ConsolidatedUserFeedsRow {
+  notifications: Array<{
+    id: string;
+    userId: string;
+    title: string;
+    message: string;
+    timestamp: string;
+    read: boolean;
+    link: string;
+    targetId: string | null;
+    targetType: string | null;
+  }>;
+  notes: Array<{
+    id: string;
+    title: string;
+    content: string;
+    projectId: string | null;
+    taskId: string | null;
+    mentionedUserId: string | null;
+    authorId: string;
+    authorLoginRole: string;
+    pinned: boolean;
+    updatedAt: string;
+  }>;
+  recentActivityLogs: Array<{
+    id: string;
+    actorId: string | null;
+    actorName: string;
+    actorEmail: string;
+    actorRole: string;
+    action: string;
+    targetType: string;
+    targetId: string;
+    targetLabel: string;
+    metadata: string;
+    createdAt: string | Date;
+  }>;
+}
+
+const loadWorkspaceUserFeeds = cache(
+  async (
+    workspaceId: string,
+    userId: string,
+    isAdmin: boolean
+  ): Promise<ConsolidatedUserFeedsRow> => {
+    const isDefaultWs = workspaceId === 'default';
+    const activityLimit = isAdmin ? 25 : 15;
+    const [row] = await prisma.$queryRaw<ConsolidatedUserFeedsRow[]>`
+      SELECT
+        COALESCE((
+          SELECT json_agg(row_to_json(n_row))
+          FROM (
+            SELECT
+              n."id",
+              n."userId",
+              n."title",
+              n."message",
+              n."timestamp",
+              n."read",
+              n."link",
+              n."targetId",
+              n."targetType"
+            FROM "Notification" n
+            WHERE n."userId" = ${userId}
+            ORDER BY n."createdAt" DESC
+            LIMIT 40
+          ) n_row
+        ), '[]'::json) AS "notifications",
+        COALESCE((
+          SELECT json_agg(row_to_json(wn_row))
+          FROM (
+            SELECT
+              wn."id",
+              wn."title",
+              wn."content",
+              wn."projectId",
+              wn."taskId",
+              wn."mentionedUserId",
+              wn."authorId",
+              u."loginRole" AS "authorLoginRole",
+              wn."pinned",
+              wn."updatedAt"
+            FROM "WorkspaceNote" wn
+            JOIN "User" u ON u."id" = wn."authorId"
+            WHERE (
+              ${isAdmin}
+              OR wn."authorId" = ${userId}
+              OR wn."mentionedUserId" = ${userId}
+              OR wn."taskId" IS NOT NULL
+            )
+            ORDER BY wn."updatedAt" DESC
+            LIMIT 150
+          ) wn_row
+        ), '[]'::json) AS "notes",
+        COALESCE((
+          SELECT json_agg(row_to_json(al_row))
+          FROM (
+            SELECT
+              al."id",
+              al."actorId",
+              al."actorName",
+              al."actorEmail",
+              al."actorRole",
+              al."action",
+              al."targetType",
+              al."targetId",
+              al."targetLabel",
+              al."metadata",
+              al."createdAt"
+            FROM "AuditLog" al
+            LEFT JOIN "User" au ON au."id" = al."actorId"
+            WHERE al."targetType" <> 'AUTH'
+              AND al."action" NOT IN ('AUTH_LOGIN', 'AUTH_LOGOUT')
+              AND (
+                au."workspaceId" = ${workspaceId}
+                OR (${isDefaultWs} AND al."actorId" IS NULL)
+              )
+              AND (${isAdmin} OR al."actorId" = ${userId})
+            ORDER BY al."createdAt" DESC
+            LIMIT ${activityLimit}
+          ) al_row
+        ), '[]'::json) AS "recentActivityLogs"
+    `;
+    return {
+      notifications: row?.notifications ?? [],
+      notes: row?.notes ?? [],
+      recentActivityLogs: row?.recentActivityLogs ?? [],
+    };
+  }
+);
+
 export async function loadWorkspaceBundleForUser(
   user: AuthUser
 ): Promise<WorkspaceBundle> {
@@ -418,8 +548,8 @@ export async function loadWorkspaceBundleForUser(
   let serializationDurationMs = 0;
   try {
     const qStart = performance.now();
-    // Batch 1 (4 lightweight queries: metadata CTE + projects + slim tasks + workspace users)
-    const [meta, allProjects, allTasks, allUsers] = await Promise.all([
+    // Single parallel wave (5 lightweight queries: metadata CTE + projects + slim tasks + users + user feeds CTE)
+    const [meta, allProjects, allTasks, allUsers, feeds] = await Promise.all([
       loadWorkspaceCatalogAndMeta(user.workspaceId, user.id, user.isAdmin),
       prisma.project.findMany({
         where: buildProjectScopeWhere(user),
@@ -465,66 +595,9 @@ export async function loadWorkspaceBundleForUser(
         select: WORKSPACE_USER_SELECT,
         orderBy: { name: 'asc' },
       }),
+      loadWorkspaceUserFeeds(user.workspaceId, user.id, user.isAdmin),
     ]);
-
-    // Batch 2 (3 secondary feed queries: notifications, notes, activity logs)
-    const [notifications, notes, recentActivityLogs] = await Promise.all([
-      prisma.notification.findMany({
-        where: { userId: user.id },
-        select: {
-          id: true,
-          userId: true,
-          title: true,
-          message: true,
-          timestamp: true,
-          read: true,
-          link: true,
-          targetId: true,
-          targetType: true,
-        },
-        orderBy: { createdAt: 'desc' },
-        take: 40,
-      }),
-      prisma.workspaceNote.findMany({
-        where: user.isAdmin
-          ? {}
-          : {
-              OR: [
-                { authorId: user.id },
-                { mentionedUserId: user.id },
-                { taskId: { not: null } },
-              ],
-            },
-        include: {
-          author: { select: { loginRole: true } },
-        },
-        orderBy: { updatedAt: 'desc' },
-        take: 150,
-      }),
-      prisma.auditLog.findMany({
-        where: {
-          targetType: { not: 'AUTH' },
-          action: { notIn: ['AUTH_LOGIN', 'AUTH_LOGOUT'] },
-          ...buildAuditLogWorkspaceWhere(user.workspaceId),
-          ...(user.isAdmin ? {} : { actorId: user.id }),
-        },
-        select: {
-          id: true,
-          actorId: true,
-          actorName: true,
-          actorEmail: true,
-          actorRole: true,
-          action: true,
-          targetType: true,
-          targetId: true,
-          targetLabel: true,
-          metadata: true,
-          createdAt: true,
-        },
-        orderBy: { createdAt: 'desc' },
-        take: user.isAdmin ? 25 : 15,
-      }),
-    ]);
+    const { notifications, notes, recentActivityLogs } = feeds;
     queryDurationMs = performance.now() - qStart;
 
     const serStart = performance.now();
@@ -644,7 +717,12 @@ export async function loadWorkspaceBundleForUser(
         targetId: log.targetId,
         targetLabel: log.targetLabel,
         metadata,
-        createdAt: log.createdAt.toISOString(),
+        createdAt:
+          log.createdAt instanceof Date
+            ? log.createdAt.toISOString()
+            : typeof log.createdAt === 'string'
+              ? log.createdAt
+              : new Date().toISOString(),
       };
     };
 
@@ -673,7 +751,7 @@ export async function loadWorkspaceBundleForUser(
       category: 'dashboard',
       ok: true,
       breakdown: {
-        queryCount: 7,
+        queryCount: 5,
         queryDurationMs,
         serializationDurationMs,
       },
@@ -704,7 +782,7 @@ export async function loadWorkspaceBundleForUser(
         taskId: n.taskId ?? undefined,
         mentionedUserId: n.mentionedUserId ?? undefined,
         authorId: n.authorId,
-        authorRole: n.author.loginRole,
+        authorRole: n.authorLoginRole,
         pinned: n.pinned,
         updatedAt: n.updatedAt,
       })),
@@ -726,7 +804,7 @@ export async function loadWorkspaceBundleForUser(
       category: 'dashboard',
       ok: false,
       breakdown: {
-        queryCount: 7,
+        queryCount: 5,
         queryDurationMs,
         serializationDurationMs,
       },
@@ -737,66 +815,87 @@ export async function loadWorkspaceBundleForUser(
 
 /**
  * Lightweight SSR reference bundle for HR & Admin access routes:
- * omits heavy task comments/attachments/history, notes, and audit logs.
+ * consolidates metadata via loadWorkspaceCatalogAndMeta (2 queries total).
  */
 export async function loadHrWorkspaceReferenceBundle(
   user: AuthUser
 ): Promise<WorkspaceBundle> {
-  return measurePerf(
-    'workspace:loadHrReferenceBundle',
-    async () => {
-      const [
-        allUsers,
-        departments,
-        teams,
-        roles,
-        permissionsCatalog,
-        serializedSettings,
-      ] = await Promise.all([
-        prisma.user.findMany({
-          where: { workspaceId: user.workspaceId, deletedAt: null },
-          select: WORKSPACE_USER_SELECT,
-          orderBy: { name: 'asc' },
-        }),
-        loadDepartmentsForRequest(user.workspaceId),
-        loadTeamsForRequest(user.workspaceId),
-        loadRolesForRequest(),
-        loadPermissionsForRequest(),
-        loadWorkspaceSettingsForRequest(user.workspaceId),
-      ]);
+  const start = performance.now();
+  let queryDurationMs = 0;
+  let serializationDurationMs = 0;
+  try {
+    const qStart = performance.now();
+    const [allUsers, meta] = await Promise.all([
+      prisma.user.findMany({
+        where: { workspaceId: user.workspaceId, deletedAt: null },
+        select: WORKSPACE_USER_SELECT,
+        orderBy: { name: 'asc' },
+      }),
+      loadWorkspaceCatalogAndMeta(user.workspaceId, user.id, user.isAdmin),
+    ]);
+    queryDurationMs = performance.now() - qStart;
 
-      const rolePermsByRoleId = new Map<string, PermissionKey[]>(
-        roles.map((r) => [r.id, r.permissions])
-      );
-      const visibleUsers = allUsers.map((u) => {
-        const serialized = serializeUser(u);
-        serialized.permissions = rolePermsByRoleId.get(u.roleId) ?? [];
-        return serialized;
-      });
+    const serStart = performance.now();
+    const {
+      departments,
+      teams,
+      roles,
+      permissionsCatalog,
+      settings: serializedSettings,
+    } = meta;
 
-      return {
-        currentUser: serializeAuthUser(user),
-        hasFinanceAccess: user.isAdmin,
-        workspace: {
-          id: serializedSettings.workspaceSlug,
-          name: serializedSettings.workspaceName,
-          plan: serializedSettings.workspacePlan,
-          memberCount: allUsers.length,
-        },
-        settings: serializedSettings,
-        projects: [],
-        tasks: [],
-        teamMembers: visibleUsers,
-        departments,
-        teams,
-        roles,
-        permissionsCatalog,
-        notes: [],
-        notifications: [],
-        activities: [],
-        auditLogs: [],
-      };
-    },
-    'dashboard'
-  );
+    const rolePermsByRoleId = new Map<string, PermissionKey[]>(
+      roles.map((r) => [r.id, r.permissions])
+    );
+    const visibleUsers = allUsers.map((u) => {
+      const serialized = serializeUser(u);
+      serialized.permissions = rolePermsByRoleId.get(u.roleId) ?? [];
+      return serialized;
+    });
+    serializationDurationMs = performance.now() - serStart;
+
+    recordPerfMetric('workspace:loadHrReferenceBundle', performance.now() - start, {
+      category: 'dashboard',
+      ok: true,
+      breakdown: {
+        queryCount: 2,
+        queryDurationMs,
+        serializationDurationMs,
+      },
+    });
+
+    return {
+      currentUser: serializeAuthUser(user),
+      hasFinanceAccess: meta.hasFinanceAccess,
+      workspace: {
+        id: serializedSettings.workspaceSlug,
+        name: serializedSettings.workspaceName,
+        plan: serializedSettings.workspacePlan,
+        memberCount: allUsers.length,
+      },
+      settings: serializedSettings,
+      projects: [],
+      tasks: [],
+      teamMembers: visibleUsers,
+      departments,
+      teams,
+      roles,
+      permissionsCatalog,
+      notes: [],
+      notifications: [],
+      activities: [],
+      auditLogs: [],
+    };
+  } catch (err) {
+    recordPerfMetric('workspace:loadHrReferenceBundle', performance.now() - start, {
+      category: 'dashboard',
+      ok: false,
+      breakdown: {
+        queryCount: 2,
+        queryDurationMs,
+        serializationDurationMs,
+      },
+    });
+    throw err;
+  }
 }

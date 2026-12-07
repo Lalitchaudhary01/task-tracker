@@ -1,4 +1,5 @@
 import { recordAuditLog } from '@/lib/audit';
+import { runAfterResponseSafely } from '@/lib/server-after';
 import type { AuthUser } from '@/lib/rbac';
 import type { AnalyticsPortalPermissionKey } from '../types';
 
@@ -60,18 +61,20 @@ export interface AnalyticsAuditInput {
 export async function recordAnalyticsAuditEvent(
   input: AnalyticsAuditInput
 ): Promise<void> {
-  await recordAuditLog({
-    actor: input.actor,
-    action: input.action,
-    targetType: 'BUSINESS_ANALYTICS',
-    targetId: input.targetId ?? input.workspaceId,
-    targetLabel: input.targetLabel ?? input.action,
-    metadata: {
-      workspaceId: input.workspaceId,
-      ...(input.requiredPermission
-        ? { requiredPermission: input.requiredPermission }
-        : {}),
-      ...(input.details ?? {}),
-    },
-  });
+  await runAfterResponseSafely(`ba:audit:${input.action}`, () =>
+    recordAuditLog({
+      actor: input.actor,
+      action: input.action,
+      targetType: 'BUSINESS_ANALYTICS',
+      targetId: input.targetId ?? input.workspaceId,
+      targetLabel: input.targetLabel ?? input.action,
+      metadata: {
+        workspaceId: input.workspaceId,
+        ...(input.requiredPermission
+          ? { requiredPermission: input.requiredPermission }
+          : {}),
+        ...(input.details ?? {}),
+      },
+    })
+  );
 }

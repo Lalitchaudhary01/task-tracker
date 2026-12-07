@@ -80,6 +80,7 @@ export function ProjectMilestonesReadOnlyPanel({ projectId }: { projectId: strin
         {data?.hasFinanceAccess && (
           <Link
             href="/finance/milestones"
+            prefetch={false}
             className="inline-flex items-center rounded-md border border-[#e4e3de] bg-[#fafaf8] px-3 py-1.5 text-xs font-medium text-[#18181b] hover:bg-[#f1f0ec]"
           >
             Manage in Finance

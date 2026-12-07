@@ -202,25 +202,31 @@ export function VaultItemDetailsDrawer({
 
     const vKey = getVaultKey(item.vaultId);
     if (!vKey) return;
-    const decrypted: Array<{
-      id: string;
-      versionNumber: number;
-      createdAt: string;
-      payload: DecryptedVaultPayload;
-    }> = [];
-    for (const v of res.data.versions) {
-      try {
-        const vp = await decryptVaultItemEnvelope(v, vKey);
-        decrypted.push({
-          id: v.id,
-          versionNumber: v.versionNumber,
-          createdAt: v.createdAt,
-          payload: vp,
-        });
-      } catch {
-        // Ignore unverified historical version
-      }
-    }
+    const decryptedMaybe = await Promise.all(
+      res.data.versions.map(async (v) => {
+        try {
+          const vp = await decryptVaultItemEnvelope(v, vKey);
+          return {
+            id: v.id,
+            versionNumber: v.versionNumber,
+            createdAt: v.createdAt,
+            payload: vp,
+          };
+        } catch {
+          return null;
+        }
+      })
+    );
+    const decrypted = decryptedMaybe.filter(
+      (
+        entry
+      ): entry is {
+        id: string;
+        versionNumber: number;
+        createdAt: string;
+        payload: DecryptedVaultPayload;
+      } => entry !== null
+    );
     setVersionsState({ itemId: targetItemId, open: true, items: decrypted });
   };
 

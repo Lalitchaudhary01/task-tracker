@@ -312,37 +312,37 @@ export async function runComprehensiveSecurityScan(input: {
     policy,
   });
 
+  const existingOpen = await prisma.driveSecurityFinding.findMany({
+    where: { workspaceId, status: 'OPEN' },
+    select: { findingType: true, resourceId: true },
+  });
+  const openKeys = new Set(
+    existingOpen.map((f) => `${f.findingType}::${f.resourceId}`)
+  );
+  const toCreate = localCandidates.filter(
+    (cand) => !openKeys.has(`${cand.findingType}::${cand.resourceId}`)
+  );
+
   let newFindingsCount = 0;
-  for (const cand of localCandidates) {
-    const exists = await prisma.driveSecurityFinding.findFirst({
-      where: {
+  if (toCreate.length > 0) {
+    const inserted = await prisma.driveSecurityFinding.createMany({
+      data: toCreate.map((cand) => ({
         workspaceId,
         findingType: cand.findingType,
+        severity: cand.severity,
+        resourceType: cand.resourceType,
         resourceId: cand.resourceId,
+        resourceLabel: cand.resourceLabel,
+        clientId: cand.clientId ?? null,
+        folderId: cand.folderId ?? null,
+        affectedUserId: cand.affectedUserId ?? null,
+        googleResourceId: cand.googleResourceId ?? null,
+        description: cand.description,
+        recommendedAction: cand.recommendedAction,
         status: 'OPEN',
-      },
-      select: { id: true },
+      })),
     });
-    if (!exists) {
-      await prisma.driveSecurityFinding.create({
-        data: {
-          workspaceId,
-          findingType: cand.findingType,
-          severity: cand.severity,
-          resourceType: cand.resourceType,
-          resourceId: cand.resourceId,
-          resourceLabel: cand.resourceLabel,
-          clientId: cand.clientId ?? null,
-          folderId: cand.folderId ?? null,
-          affectedUserId: cand.affectedUserId ?? null,
-          googleResourceId: cand.googleResourceId ?? null,
-          description: cand.description,
-          recommendedAction: cand.recommendedAction,
-          status: 'OPEN',
-        },
-      });
-      newFindingsCount += 1;
-    }
+    newFindingsCount = inserted.count;
   }
 
   let checkedGoogleFolders = 0;

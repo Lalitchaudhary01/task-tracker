@@ -228,6 +228,14 @@ export function assertNotSelfOffboardingAction(
   }
 }
 
+const loadWorkspaceNameCached = cache(async (workspaceId: string) => {
+  const ws = await prisma.workspaceSettings.findUnique({
+    where: { id: workspaceId },
+    select: { workspaceName: true },
+  });
+  return ws?.workspaceName || 'ArthoVista Workspace';
+});
+
 export async function requireHrContext(
   requiredPermission?: HrPermissionKey | HrPermissionKey[],
   workspaceId = DEFAULT_HR_WORKSPACE_ID
@@ -259,10 +267,7 @@ export async function requireHrContext(
     }
   }
 
-  const workspaceSettings = await prisma.workspaceSettings.findUnique({
-    where: { id: workspaceId },
-    select: { workspaceName: true },
-  });
+  const workspaceName = await loadWorkspaceNameCached(workspaceId);
 
   return {
     user,
@@ -270,7 +275,7 @@ export async function requireHrContext(
       user,
       decision.grantedPermissions,
       workspaceId,
-      workspaceSettings?.workspaceName || 'ArthoVista Workspace'
+      workspaceName
     ),
   };
 }

@@ -240,3 +240,79 @@ test('Workspace SSR bundle uses slim task list, lazy detail hydration, and Sideb
   assert.ok(provider.includes('ensureTaskDetailsLoaded'));
   assert.ok(provider.includes('getTaskByIdAction'));
 });
+
+test('Global performance optimizations: selective cache invalidation, cold/warm telemetry, targeted UI updates, and prefetch guards hold', async () => {
+  const { withPerf, getRecentPerfSamples } = await import('@/lib/perf');
+  const { invalidateAuthCacheForUsers, setAuthCache, loadAuthUserById, invalidateAuthCache } =
+    await import('@/lib/rbac');
+
+  const uniqueOp = `test:cold_warm_${Date.now()}`;
+  await withPerf(uniqueOp, async () => 1, 'action', { serviceDurationMs: 0.5 });
+  await withPerf(uniqueOp, async () => 2, 'action', { serviceDurationMs: 0.5 });
+  const runs = getRecentPerfSamples().filter((s) => s.operation === uniqueOp);
+  assert.equal(runs.length, 2);
+  assert.equal(runs[0].coldWarm, 'cold');
+  assert.equal(runs[1].coldWarm, 'warm');
+
+  const baseStub = hydrateAuthUserFromDbRow(
+    {
+      id: 'u-cache-keep',
+      workspaceId: 'ws-1',
+      name: 'Keep User',
+      email: 'keep@arthovista.in',
+      loginRole: 'IT',
+      roleTitle: 'Engineer',
+      roleId: 'role-emp',
+      departmentId: 'dept-it',
+      teamId: null,
+      managerId: null,
+      teamLeadId: null,
+      employeeCode: null,
+      employmentType: 'FULL_TIME',
+      phone: '',
+      onboardingStatus: 'COMPLETED',
+      offboardedAt: null,
+      deletedAt: null,
+      tokenVersion: 1,
+      status: 'ACTIVE',
+      availability: 'Available',
+      avatarColor: '#635BDB',
+      initials: 'KU',
+      location: 'India',
+      joinedDate: '2026-01-01',
+      bio: '',
+      role: {
+        name: 'EMPLOYEE',
+        isAdmin: false,
+        isSystem: true,
+        rolePermissions: [],
+      },
+      department: { name: 'IT' },
+    },
+    {
+      memberProjectIds: new Set(),
+      ownedProjectIds: new Set(),
+      assignedTaskProjectIds: new Set(),
+      directLeadReportIds: new Set(),
+      directManagerReportIds: new Set(),
+    }
+  );
+  const evictedStub = { ...baseStub, id: 'u-cache-evict', email: 'evict@arthovista.in' };
+  setAuthCache(baseStub);
+  setAuthCache(evictedStub);
+  invalidateAuthCacheForUsers([evictedStub.id]);
+
+  // Kept user still resolves from warm cache cleanly without hitting DB
+  const kept = await loadAuthUserById(baseStub.id);
+  assert.equal(kept?.id, baseStub.id);
+  invalidateAuthCache();
+
+  const read = (rel: string) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+  assert.ok(read('lib/workspace-loader.ts').includes('loadWorkspaceUserFeeds'));
+  assert.equal(read('app/dashboard/my-tasks/page.tsx').includes("'use client'"), false);
+  assert.ok(read('features/tasks/components/TaskDetailsDrawer.tsx').includes('upsertTasksInState'));
+  assert.equal(read('features/tasks/components/TaskDetailsDrawer.tsx').includes('refreshWorkspace()'), false);
+  assert.ok(read('features/tasks/components/MyDayPlannerClient.tsx').includes('upsertTasksInState'));
+  assert.ok(read('features/business-analytics/components/AnalyticsPortalLayout.tsx').includes('prefetch={false}'));
+  assert.ok(read('features/dashboard/components/OverviewClient.tsx').includes('prefetch={false}'));
+});

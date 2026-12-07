@@ -1,3 +1,4 @@
+import { measurePerf } from '@/lib/perf';
 import { prisma } from '@/lib/prisma';
 import type { EmploymentType, OnboardingStatus, UserStatus } from '@/types';
 import type { HrOverviewMetricsDTO } from '../types';
@@ -12,7 +13,10 @@ const EMPLOYMENT_LABELS: Record<EmploymentType, string> = {
 export async function getHrOverviewMetrics(
   workspaceId: string
 ): Promise<HrOverviewMetricsDTO> {
-  const [users, departments, teams] = await Promise.all([
+  return measurePerf(
+    'hr:overview',
+    async () => {
+      const [users, departments, teams] = await Promise.all([
     prisma.user.findMany({
       where: { workspaceId },
       select: {
@@ -177,4 +181,8 @@ export async function getHrOverviewMetrics(
     employeesByEmploymentType,
     recentEmployees,
   };
+    },
+    'dashboard',
+    { route: '/hr' }
+  );
 }

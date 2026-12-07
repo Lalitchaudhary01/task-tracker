@@ -9,22 +9,32 @@ export interface PerfBreakdown {
   queryCount?: number;
   authVerificationDurationMs?: number;
   rbacDurationMs?: number;
+  serviceDurationMs?: number;
   serializationDurationMs?: number;
   cacheHit?: boolean;
+  coldWarm?: 'cold' | 'warm';
 }
 
 export interface PerfSample extends PerfBreakdown {
   operation: string;
   durationMs: number;
   ok: boolean;
-  category: 'auth' | 'dashboard' | 'action' | 'query' | 'cache' | 'external';
+  category:
+    | 'auth'
+    | 'dashboard'
+    | 'action'
+    | 'query'
+    | 'cache'
+    | 'external'
+    | 'api';
   timestamp: string;
 }
 
-const MAX_PERF_SAMPLES = 100;
+const MAX_PERF_SAMPLES = 200;
 
 const globalForPerf = globalThis as unknown as {
   __arthovistaPerfSamples?: PerfSample[];
+  __arthovistaPerfSeenOps?: Set<string>;
 };
 
 function getPerfBuffer(): PerfSample[] {
@@ -32,6 +42,30 @@ function getPerfBuffer(): PerfSample[] {
     globalForPerf.__arthovistaPerfSamples = [];
   }
   return globalForPerf.__arthovistaPerfSamples;
+}
+
+function classifyColdWarm(
+  operation: string,
+  explicit?: 'cold' | 'warm'
+): 'cold' | 'warm' {
+  if (explicit) return explicit;
+  if (!globalForPerf.__arthovistaPerfSeenOps) {
+    globalForPerf.__arthovistaPerfSeenOps = new Set();
+  }
+  const seen = globalForPerf.__arthovistaPerfSeenOps;
+  if (!seen.has(operation)) {
+    seen.add(operation);
+    return 'cold';
+  }
+  return 'warm';
+}
+
+export function createPerfRequestId(): string {
+  try {
+    return crypto.randomUUID().slice(0, 8);
+  } catch {
+    return Math.random().toString(36).slice(2, 10);
+  }
 }
 
 function roundMs(value: number | undefined): number | undefined {
@@ -42,6 +76,7 @@ function roundMs(value: number | undefined): number | undefined {
 function formatBreakdownSummary(breakdown?: PerfBreakdown): string {
   if (!breakdown) return '';
   const parts: string[] = [];
+  if (breakdown.coldWarm) parts.push(`state=${breakdown.coldWarm}`);
   if (breakdown.requestId) parts.push(`req=${breakdown.requestId}`);
   if (breakdown.route) parts.push(`route=${breakdown.route}`);
   if (typeof breakdown.queryCount === 'number') parts.push(`queries=${breakdown.queryCount}`);
@@ -56,6 +91,9 @@ function formatBreakdownSummary(breakdown?: PerfBreakdown): string {
   }
   if (typeof breakdown.rbacDurationMs === 'number') {
     parts.push(`rbacMs=${roundMs(breakdown.rbacDurationMs)}`);
+  }
+  if (typeof breakdown.serviceDurationMs === 'number') {
+    parts.push(`svcMs=${roundMs(breakdown.serviceDurationMs)}`);
   }
   if (typeof breakdown.serializationDurationMs === 'number') {
     parts.push(`serMs=${roundMs(breakdown.serializationDurationMs)}`);
@@ -87,12 +125,14 @@ export function recordPerfMetric(
   const ok = options.ok ?? true;
   const roundedMs = Math.round(durationMs * 10) / 10;
   const b = options.breakdown;
+  const coldWarm = classifyColdWarm(operation, b?.coldWarm);
 
   const sample: PerfSample = {
     operation,
     durationMs: roundedMs,
     ok,
     category,
+    coldWarm,
     timestamp: new Date().toISOString(),
     ...(b?.requestId ? { requestId: b.requestId } : {}),
     ...(b?.route ? { route: b.route } : {}),
@@ -109,6 +149,9 @@ export function recordPerfMetric(
     ...(typeof b?.rbacDurationMs === 'number'
       ? { rbacDurationMs: roundMs(b.rbacDurationMs) }
       : {}),
+    ...(typeof b?.serviceDurationMs === 'number'
+      ? { serviceDurationMs: roundMs(b.serviceDurationMs) }
+      : {}),
     ...(typeof b?.serializationDurationMs === 'number'
       ? { serializationDurationMs: roundMs(b.serializationDurationMs) }
       : {}),
@@ -123,7 +166,7 @@ export function recordPerfMetric(
 
   const threshold = getSlowThresholdMs(category);
   const debugEnabled = process.env.PERF_LOGS === 'true';
-  const detail = formatBreakdownSummary(b);
+  const detail = formatBreakdownSummary({ ...b, coldWarm });
 
   if (roundedMs >= threshold) {
     console.warn(
@@ -159,6 +202,8 @@ export async function measurePerf<T>(
     });
   }
 }
+
+export const withPerf = measurePerf;
 
 export function getRecentPerfSamples(): PerfSample[] {
   return [...getPerfBuffer()];

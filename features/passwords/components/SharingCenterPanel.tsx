@@ -82,36 +82,39 @@ export function SharingCenterPanel({
     const privKey = getPrivateKey();
     if (!privKey) return;
 
-    const decryptedList: DecryptedSharedItem[] = [];
-    for (const entry of inRes.data.items) {
-      try {
-        const payload = await decryptInternallySharedItem(
-          entry.item,
-          entry.wrappedItemKey,
-          privKey
-        );
-        decryptedList.push({
-          shareId: entry.shareId,
-          permission: entry.permission,
-          expiresAt: entry.expiresAt,
-          sharedByName: entry.sharedByName,
-          sharedByEmail: entry.sharedByEmail,
-          wrappedItemKey: entry.wrappedItemKey,
-          rawDto: entry.item,
-          item: {
-            id: entry.item.id,
-            vaultId: entry.item.vaultId,
-            favorite: entry.item.favorite,
-            createdAt: entry.item.createdAt,
-            updatedAt: entry.item.updatedAt,
-            payload,
-          },
-        });
-      } catch {
-        // Skip items whose wrapped key cannot be decrypted
-      }
-    }
-    setSharedWithMe(decryptedList);
+    const decryptedMaybe = await Promise.all(
+      inRes.data.items.map(async (entry): Promise<DecryptedSharedItem | null> => {
+        try {
+          const payload = await decryptInternallySharedItem(
+            entry.item,
+            entry.wrappedItemKey,
+            privKey
+          );
+          return {
+            shareId: entry.shareId,
+            permission: entry.permission,
+            expiresAt: entry.expiresAt,
+            sharedByName: entry.sharedByName,
+            sharedByEmail: entry.sharedByEmail,
+            wrappedItemKey: entry.wrappedItemKey,
+            rawDto: entry.item,
+            item: {
+              id: entry.item.id,
+              vaultId: entry.item.vaultId,
+              favorite: entry.item.favorite,
+              createdAt: entry.item.createdAt,
+              updatedAt: entry.item.updatedAt,
+              payload,
+            },
+          };
+        } catch {
+          return null;
+        }
+      })
+    );
+    setSharedWithMe(
+      decryptedMaybe.filter((item): item is DecryptedSharedItem => item !== null)
+    );
   }, [getPrivateKey, onNotify, onVaultLocked]);
 
   useEffect(() => {

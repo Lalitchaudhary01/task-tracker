@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import { ArrowRight, Mail, UserPlus } from 'lucide-react';
@@ -55,6 +55,13 @@ export function LoginClient({
     Boolean(initialStatus && initialStatus.dbReady && !initialStatus.hasAnyUsers)
   );
   const [dbError, setDbError] = useState(() => initialStatus?.dbError ?? '');
+  const didRedirectRef = useRef(false);
+
+  const navigatePostAuth = useCallback(() => {
+    if (didRedirectRef.current) return;
+    didRedirectRef.current = true;
+    router.replace(getSafeNextPath());
+  }, [router]);
 
   const supportsSelfSignUp = selectedRole !== 'Admin';
   const isDepartmentSignUp =
@@ -62,9 +69,9 @@ export function LoginClient({
 
   useEffect(() => {
     if (authReady && isAuthenticated) {
-      router.replace(getSafeNextPath());
+      navigatePostAuth();
     }
-  }, [authReady, isAuthenticated, router]);
+  }, [authReady, isAuthenticated, navigatePostAuth]);
 
   useEffect(() => {
     if (initialStatus) return;
@@ -129,6 +136,7 @@ export function LoginClient({
           return;
         }
         router.replace(getSafeNextPath());
+        didRedirectRef.current = true;
         return;
       }
 
@@ -167,7 +175,7 @@ export function LoginClient({
         setError(res.error ?? 'Invalid login credentials.');
         return;
       }
-      router.replace(getSafeNextPath());
+      navigatePostAuth();
     } finally {
       setSubmitting(false);
     }

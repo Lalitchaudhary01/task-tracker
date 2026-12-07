@@ -7,7 +7,7 @@ import { OverlayLoadingFallback } from '@/components/common/LazyFallback';
 import { Modal } from '@/components/common/Modal';
 import { useWorkspace } from '@/features/providers';
 import { isAdminMember } from '@/lib/auth-client';
-import { todayYmdLocal } from '@/lib/domain-helpers';
+import { isPersonalDailyPlanProject, todayYmdLocal } from '@/lib/domain-helpers';
 import { Attachment, Priority, Task, TaskStatus } from '@/types';
 import {
   formatAttachmentSize,
@@ -69,14 +69,29 @@ function TaskFormBody({
   } = useWorkspace();
 
   const todayYmd = todayYmdLocal();
+  const selectableProjects = useMemo(
+    () => projects.filter((p) => !isPersonalDailyPlanProject(p)),
+    [projects]
+  );
+  const editingTaskProject = editingTask
+    ? projects.find((p) => p.id === editingTask.projectId)
+    : undefined;
+  const editingPersonalTask = isPersonalDailyPlanProject(editingTaskProject);
+
   const [title, setTitle] = useState(editingTask?.title ?? '');
   const [description, setDescription] = useState(editingTask?.description ?? '');
   const initialProjectId =
-    editingTask?.projectId ?? defaultProjectId ?? projects[0]?.id ?? '__personal__';
+    (editingPersonalTask &&
+    (!permissions.canAssignTask || selectableProjects.length === 0)
+      ? '__personal__'
+      : editingTask?.projectId) ??
+    defaultProjectId ??
+    selectableProjects[0]?.id ??
+    '__personal__';
   const [projectId, setProjectId] = useState(initialProjectId);
 
   const getProjectMembers = (targetProjectId: string) => {
-    const proj = projects.find((p) => p.id === targetProjectId);
+    const proj = selectableProjects.find((p) => p.id === targetProjectId);
     if (!proj) {
       return teamMembers.filter(
         (m) => m.status === 'ACTIVE' && !isAdminMember(m)
@@ -99,8 +114,8 @@ function TaskFormBody({
   });
 
   const selectedProject = useMemo(
-    () => projects.find((p) => p.id === projectId),
-    [projects, projectId]
+    () => selectableProjects.find((p) => p.id === projectId),
+    [selectableProjects, projectId]
   );
 
   const projectAssignableMembers = useMemo(() => {
@@ -315,15 +330,23 @@ function TaskFormBody({
             {!permissions.canAssignTask && (
               <option value="__personal__">My Daily Plan (Personal)</option>
             )}
-            {projects.length === 0 && permissions.canAssignTask ? (
+            {selectableProjects.length === 0 && permissions.canAssignTask ? (
               <option value="__personal__">My Daily Plan</option>
             ) : (
-              projects.map((p) => (
+              selectableProjects.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
                 </option>
               ))
             )}
+            {editingPersonalTask &&
+              permissions.canAssignTask &&
+              selectableProjects.length > 0 &&
+              editingTaskProject && (
+                <option value={editingTaskProject.id}>
+                  {editingTaskProject.name}
+                </option>
+              )}
           </select>
         </div>
 

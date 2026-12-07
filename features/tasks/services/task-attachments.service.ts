@@ -1,5 +1,6 @@
 import { recordAuditLog } from '@/lib/audit';
 import { nowIsoLocal } from '@/lib/domain-helpers';
+import { runAfterResponseSafely } from '@/lib/server-after';
 import { canEditTaskDetails, type AuthUser } from '@/lib/rbac';
 import { serializeTask } from '@/lib/serializers';
 import type { ActionResult, Task } from '@/types';
@@ -74,14 +75,16 @@ export async function addTaskAttachmentService(
     },
   });
 
-  await recordAuditLog({
-    actor: user,
-    action: 'TASK_ATTACHMENT_ADDED',
-    targetType: 'TASK',
-    targetId: updated.id,
-    targetLabel: `${updated.code} · ${parsedBytes.cleanName}`,
-    metadata: { workspaceId: user.workspaceId },
-  });
+  await runAfterResponseSafely('tasks:attachmentAdd:postWrite', () =>
+    recordAuditLog({
+      actor: user,
+      action: 'TASK_ATTACHMENT_ADDED',
+      targetType: 'TASK',
+      targetId: updated.id,
+      targetLabel: `${updated.code} · ${parsedBytes.cleanName}`,
+      metadata: { workspaceId: user.workspaceId },
+    })
+  );
 
   return { ok: true, data: serializeTask(updated) };
 }
@@ -118,17 +121,19 @@ export async function deleteTaskAttachmentService(
     timestamp,
   });
 
-  await recordAuditLog({
-    actor: user,
-    action: 'TASK_ATTACHMENT_REMOVED',
-    targetType: 'TASK',
-    targetId: updated.id,
-    targetLabel: `${updated.code} · ${attachmentMeta.name}`,
-    metadata: {
-      workspaceId: user.workspaceId,
-      attachmentId: attachmentMeta.id,
-    },
-  });
+  await runAfterResponseSafely('tasks:attachmentRemove:postWrite', () =>
+    recordAuditLog({
+      actor: user,
+      action: 'TASK_ATTACHMENT_REMOVED',
+      targetType: 'TASK',
+      targetId: updated.id,
+      targetLabel: `${updated.code} · ${attachmentMeta.name}`,
+      metadata: {
+        workspaceId: user.workspaceId,
+        attachmentId: attachmentMeta.id,
+      },
+    })
+  );
 
   return { ok: true, data: serializeTask(updated) };
 }

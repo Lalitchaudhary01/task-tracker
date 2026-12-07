@@ -1,6 +1,6 @@
 'use server';
 
-import { prisma } from '@/lib/prisma';
+import { measurePerf } from '@/lib/perf';
 import { getActionErrorMessage } from '@/lib/rbac';
 import {
   buildAnalyticsPortalAccessContext,
@@ -77,13 +77,7 @@ async function resolveWorkspaceAndRange(
   dateRangeInput?: ServiceQueryInput['dateRange'],
   defaultPreset: AnalyticsDateRangePreset = 'THIS_MONTH'
 ): Promise<{ workspaceName: string; dateRange: AnalyticsDateRange }> {
-  const [ws, defaults] = await Promise.all([
-    prisma.workspaceSettings.findUnique({
-      where: { id: workspaceId },
-      select: { workspaceName: true },
-    }),
-    resolveAnalyticsWorkspaceDefaults(workspaceId),
-  ]);
+  const defaults = await resolveAnalyticsWorkspaceDefaults(workspaceId);
 
   const dateRange = resolveAnalyticsDateRange({
     preset: dateRangeInput?.preset ?? defaultPreset,
@@ -95,7 +89,7 @@ async function resolveWorkspaceAndRange(
   });
 
   return {
-    workspaceName: ws?.workspaceName || 'ArthoVista Workspace',
+    workspaceName: defaults.workspaceName,
     dateRange,
   };
 }
@@ -129,13 +123,19 @@ export async function getServiceAnalyticsAction(
       workspaceName
     );
 
-    const data = await queryServiceDeliveryAnalytics({
-      user,
-      context,
-      dateRange,
-      clientId: parsed.data.clientId,
-      departmentId: parsed.data.departmentId,
-    });
+    const data = await measurePerf(
+      'ba:serviceAnalytics',
+      () =>
+        queryServiceDeliveryAnalytics({
+          user,
+          context,
+          dateRange,
+          clientId: parsed.data.clientId,
+          departmentId: parsed.data.departmentId,
+        }),
+      'dashboard',
+      { route: '/analytics/services' }
+    );
 
     await recordAnalyticsAuditEvent({
       actor: user,

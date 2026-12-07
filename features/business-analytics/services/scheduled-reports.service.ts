@@ -521,19 +521,39 @@ async function normalizeAndAuthorizeRecipients(params: {
     displayName: string;
   }> = [];
 
+  const uniqueUserIds: string[] = [];
+  const seenUid = new Set<string>();
   for (const r of params.recipients) {
     if (r.recipientType === 'WORKSPACE_USER') {
       const uid = r.userId?.trim() ?? '';
-      if (!uid || seenKeys.has(`U:${uid}`)) continue;
+      if (uid && !seenUid.has(uid)) {
+        seenUid.add(uid);
+        uniqueUserIds.push(uid);
+      }
+    }
+  }
 
+  const revalidatedEntries = await Promise.all(
+    uniqueUserIds.map(async (uid) => {
       const check = await revalidateWorkspaceRecipientAccess({
         recipientUserId: uid,
         workspaceId: params.workspaceId,
         requirements: params.requirements,
       });
-      if (!check.authorized || !check.user) {
+      return [uid, check] as const;
+    })
+  );
+  const revalidatedById = new Map(revalidatedEntries);
+
+  for (const r of params.recipients) {
+    if (r.recipientType === 'WORKSPACE_USER') {
+      const uid = r.userId?.trim() ?? '';
+      if (!uid || seenKeys.has(`U:${uid}`)) continue;
+
+      const check = revalidatedById.get(uid);
+      if (!check || !check.authorized || !check.user) {
         throw new AuthError(
-          `Recipient cannot receive this report: ${check.reason ?? 'Unauthorized workspace user.'}`,
+          `Recipient cannot receive this report: ${check?.reason ?? 'Unauthorized workspace user.'}`,
           403
         );
       }

@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { recordAuditLog } from '@/lib/audit';
+import { measurePerf } from '@/lib/perf';
+import { runAfterResponseSafely } from '@/lib/server-after';
 import { AuthError, requireAuth } from '@/lib/rbac';
 import { PREVIEWABLE_DOCUMENT_MIMES } from '@/features/drive-management/constants';
 import { canUserReadEmployeeDocument } from '@/features/hr/lib/authorization';
@@ -97,10 +99,16 @@ export async function GET(
       );
     }
 
-    const fileBytes = await readVerifiedEmployeeDocumentBytes({
-      storageKey: resolvedStorageKey,
-      expectedChecksum: resolvedChecksum,
-    });
+    const fileBytes = await measurePerf(
+      'api:hrDocumentDownload',
+      () =>
+        readVerifiedEmployeeDocumentBytes({
+          storageKey: resolvedStorageKey,
+          expectedChecksum: resolvedChecksum,
+        }),
+      'api',
+      { route: '/api/hr/documents/[id]' }
+    );
 
     const safeFileName = resolvedFileName.replace(/["\r\n]/g, '_');
     const disposition =
@@ -108,22 +116,24 @@ export async function GET(
         ? 'inline'
         : 'attachment';
 
-    await recordAuditLog({
-      actor: user,
-      action:
-        mode === 'preview'
-          ? 'EMPLOYEE_DOC_PREVIEWED'
-          : 'EMPLOYEE_DOC_DOWNLOADED',
-      targetType: 'EMPLOYEE_DOCUMENT',
-      targetId: doc.id,
-      targetLabel: `${doc.title} (v${resolvedVersionNumber})`,
-      metadata: {
-        employeeId: doc.employeeId,
-        category: doc.category,
-        versionNumber: resolvedVersionNumber,
-        mode,
-      },
-    });
+    await runAfterResponseSafely('api:hrDocumentDownload:audit', () =>
+      recordAuditLog({
+        actor: user,
+        action:
+          mode === 'preview'
+            ? 'EMPLOYEE_DOC_PREVIEWED'
+            : 'EMPLOYEE_DOC_DOWNLOADED',
+        targetType: 'EMPLOYEE_DOCUMENT',
+        targetId: doc.id,
+        targetLabel: `${doc.title} (v${resolvedVersionNumber})`,
+        metadata: {
+          employeeId: doc.employeeId,
+          category: doc.category,
+          versionNumber: resolvedVersionNumber,
+          mode,
+        },
+      })
+    );
 
     return new NextResponse(new Uint8Array(fileBytes), {
       status: 200,

@@ -71,6 +71,9 @@ export function UserDetailsDrawer({
 
   useEffect(() => {
     if (!user) return;
+    if (user.permissions !== undefined && user.teamName !== undefined) {
+      return;
+    }
     let active = true;
     getUserByIdAction(user.id)
       .then((res) => {

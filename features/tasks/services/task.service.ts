@@ -10,6 +10,7 @@ import {
   canEditTaskDetails,
   hasPermission,
   invalidateAuthCache,
+  invalidateAuthCacheForUsers,
   isUserAssignable,
   type AuthUser,
 } from '@/lib/rbac';
@@ -23,7 +24,7 @@ import {
   findOrCreatePersonalProjectForUser,
   findProjectForTaskAccess,
   findTaskAttachmentIds,
-  findTaskDtoById,
+  findTaskDtoWithAccessById,
   searchScopedTasks,
   updateTaskWithOptionalAttachments,
 } from '../repositories/task.repository';
@@ -473,34 +474,36 @@ export async function updateTaskService(
         assigneeChanged && updates.assigneeId && updates.assigneeId !== user.id
       );
 
-      await Promise.all([
-        reassignedOther && updates.assigneeId
-          ? prisma.notification.create({
-              data: {
-                userId: updates.assigneeId,
-                title: `Task reassigned: ${updated.code}`,
-                message: `${user.name} assigned "${updated.title}" to you.`,
-                timestamp,
-                read: false,
-                link: '/dashboard/tasks',
-                targetId: updated.id,
-                targetType: 'task',
-              },
-            })
-          : Promise.resolve(),
-        recordAuditLog({
-          actor: user,
-          action: 'TASK_UPDATED',
-          targetType: 'TASK',
-          targetId: updated.id,
-          targetLabel: `${updated.code} · ${updated.title}`,
-          metadata: { workspaceId: user.workspaceId },
-        }),
-      ]);
-
       if (assigneeChanged) {
-        invalidateAuthCache();
+        invalidateAuthCacheForUsers([existing.assigneeId, updates.assigneeId]);
       }
+
+      await runAfterResponseSafely('tasks:update:postWrite', async () => {
+        await Promise.all([
+          reassignedOther && updates.assigneeId
+            ? prisma.notification.create({
+                data: {
+                  userId: updates.assigneeId,
+                  title: `Task reassigned: ${updated.code}`,
+                  message: `${user.name} assigned "${updated.title}" to you.`,
+                  timestamp,
+                  read: false,
+                  link: '/dashboard/tasks',
+                  targetId: updated.id,
+                  targetType: 'task',
+                },
+              })
+            : Promise.resolve(),
+          recordAuditLog({
+            actor: user,
+            action: 'TASK_UPDATED',
+            targetType: 'TASK',
+            targetId: updated.id,
+            targetLabel: `${updated.code} · ${updated.title}`,
+            metadata: { workspaceId: user.workspaceId },
+          }),
+        ]);
+      });
 
       return { ok: true, data: serializeTask(updated) };
     },
@@ -539,8 +542,8 @@ export async function deleteTaskService(
         };
       }
 
-      await Promise.all([
-        deleteTaskById(taskId),
+      await deleteTaskById(taskId);
+      await runAfterResponseSafely('tasks:delete:postWrite', () =>
         recordAuditLog({
           actor: user,
           action: 'TASK_DELETED',
@@ -548,8 +551,8 @@ export async function deleteTaskService(
           targetId: access.task.id,
           targetLabel: `${access.task.code} · ${access.task.title}`,
           metadata: { workspaceId: user.workspaceId },
-        }),
-      ]);
+        })
+      );
 
       return { ok: true, data: undefined };
     },
@@ -561,27 +564,35 @@ export async function getTaskByIdService(
   user: AuthUser,
   taskId: string
 ): Promise<TaskByIdResult> {
-  const access = await authorizeTaskAccess(user, taskId);
-  if (!access.ok) {
-    return { ok: false, status: access.status, error: access.error };
-  }
+  return measurePerf(
+    'tasks:getById',
+    async () => {
+      const result = await findTaskDtoWithAccessById(taskId, user.workspaceId);
+      if (!result) {
+        return { ok: false, status: 404, error: 'Task not found.' };
+      }
 
-  const dto = await findTaskDtoById(taskId, user.workspaceId);
-  if (!dto) {
-    return { ok: false, status: 404, error: 'Task not found.' };
-  }
+      const { dto, projectAccess } = result;
+      if (
+        !canAccessTask(
+          user,
+          {
+            id: dto.id,
+            projectId: dto.projectId,
+            assigneeId: dto.assigneeId,
+            assignedById: dto.assignedById,
+            taskSource: dto.taskSource,
+          },
+          buildTaskProjectScopeTarget(projectAccess)
+        )
+      ) {
+        return { ok: false, status: 403, error: 'Task access denied.' };
+      }
 
-  if (
-    !canAccessTask(
-      user,
-      buildTaskScopeTarget(access.task),
-      buildTaskProjectScopeTarget(access.task.project)
-    )
-  ) {
-    return { ok: false, status: 403, error: 'Task access denied.' };
-  }
-
-  return { ok: true, data: serializeTask(dto) };
+      return { ok: true, data: serializeTask(dto) };
+    },
+    'action'
+  );
 }
 
 export async function listTasksService(

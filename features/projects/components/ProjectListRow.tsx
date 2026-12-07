@@ -34,6 +34,7 @@ export const ProjectListRow = memo(function ProjectListRow({
           </span>
           <Link
             href={`/dashboard/projects/${project.id}`}
+            prefetch={false}
             className="text-sm font-semibold text-slate-900 hover:text-[#635BDB]"
           >
             {project.name}

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { ArrowUpRight, IndianRupee, Info, Lock } from 'lucide-react';
 import { EmptyState } from '@/components/common/EmptyState';
@@ -20,6 +20,17 @@ export function RevenueTrendChart({
 }: RevenueTrendChartProps) {
   const [hovered, setHovered] = useState<RevenueTrendPointDTO | null>(null);
 
+  const { maxPaise, hasAnyValues } = useMemo(() => {
+    let max = 1;
+    let hasValues = false;
+    for (const p of trend?.points ?? []) {
+      if (p.bookedPaise > 0 || p.collectedNetPaise > 0) hasValues = true;
+      const pointMax = Math.max(p.bookedPaise, p.collectedNetPaise);
+      if (pointMax > max) max = pointMax;
+    }
+    return { maxPaise: max, hasAnyValues: hasValues };
+  }, [trend]);
+
   if (!trend) {
     return (
       <div className="rounded-xl border border-slate-200 bg-white p-5">
@@ -36,14 +47,6 @@ export function RevenueTrendChart({
       </div>
     );
   }
-
-  const maxPaise = Math.max(
-    1,
-    ...trend.points.map((p) => Math.max(p.bookedPaise, p.collectedNetPaise))
-  );
-  const hasAnyValues = trend.points.some(
-    (p) => p.bookedPaise > 0 || p.collectedNetPaise > 0
-  );
 
   return (
     <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">

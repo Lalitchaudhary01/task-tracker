@@ -15,6 +15,7 @@ import { PageHeader } from '@/components/common/PageHeader';
 import { PaginationBar } from '@/components/common/PaginationBar';
 import { SearchInput } from '@/components/common/SearchInput';
 import { useWorkspace } from '@/features/providers';
+import { isPersonalDailyPlanProject } from '@/lib/domain-helpers';
 import { cn } from '@/lib/utils';
 import type { Project, ProjectStatus } from '@/types';
 import {
@@ -59,6 +60,11 @@ export function ProjectsClient() {
   const [editingProject, setEditingProject] = useState<Project | null>(null);
   const [projectToDelete, setProjectToDelete] = useState<Project | null>(null);
 
+  const assignedProjects = useMemo(
+    () => projects.filter((p) => !isPersonalDailyPlanProject(p)),
+    [projects]
+  );
+
   // Single O(T) index built only when tasks change — avoids O(P * T) filtering on search/filter keystrokes.
   const taskStatsByProject = useMemo(
     () => buildProjectTaskStatsMap(tasks),
@@ -71,16 +77,17 @@ export function ProjectsClient() {
       ...departments
         .filter(
           (d) =>
-            d.name !== 'Admin' || projects.some((p) => p.departmentId === d.id)
+            d.name !== 'Admin' ||
+            assignedProjects.some((p) => p.departmentId === d.id)
         )
         .map((d) => ({ label: d.name, value: d.name })),
     ],
-    [departments, projects]
+    [departments, assignedProjects]
   );
 
   const filteredProjects = useMemo(() => {
     const q = deferredSearch.trim().toLowerCase();
-    return projects.filter((p) => {
+    return assignedProjects.filter((p) => {
       if (q) {
         const match =
           p.name.toLowerCase().includes(q) ||
@@ -92,7 +99,7 @@ export function ProjectsClient() {
       if (deptFilter !== 'all' && p.department !== deptFilter) return false;
       return true;
     });
-  }, [projects, deferredSearch, statusFilter, deptFilter]);
+  }, [assignedProjects, deferredSearch, statusFilter, deptFilter]);
 
   const totalPages = Math.max(1, Math.ceil(filteredProjects.length / pageSize));
   const currentPage = Math.min(page, totalPages);

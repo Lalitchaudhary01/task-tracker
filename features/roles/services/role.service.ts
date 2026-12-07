@@ -2,8 +2,10 @@ import {
   ADMIN_ONLY_PERMISSION_KEYS,
   DEFAULT_ADMIN_PERMISSION_KEYS,
 } from '@/lib/permissions-catalog';
+import { measurePerf } from '@/lib/perf';
 import { invalidateAuthCache, type AuthUser } from '@/lib/rbac';
 import { recordAuditLog } from '@/lib/audit';
+import { runAfterResponseSafely } from '@/lib/server-after';
 import type { ActionResult, PermissionKey, RoleDefinition } from '@/types';
 import {
   createRoleSchema,
@@ -81,26 +83,32 @@ export async function createRoleService(
   }
 
   const permissionRows = await findPermissionRowsByKeys(requestedKeys, false);
-  const created = await createRoleWithPermissions(
-    {
-      name: cleanName,
-      description: parsed.data.description?.trim() ?? '',
-    },
-    permissionRows.map((p) => p.id)
+  const created = await measurePerf(
+    'roles:create',
+    () =>
+      createRoleWithPermissions(
+        {
+          name: cleanName,
+          description: parsed.data.description?.trim() ?? '',
+        },
+        permissionRows.map((p) => p.id)
+      ),
+    'action'
   );
 
-  await recordAuditLog({
-    actor,
-    action: 'ROLE_CREATED',
-    targetType: 'ROLE',
-    targetId: created.id,
-    targetLabel: created.name,
-    metadata: {
-      permissions: created.rolePermissions.map((rp) => rp.permission.key),
-    },
-  });
+  await runAfterResponseSafely('roles:create:postWrite', () =>
+    recordAuditLog({
+      actor,
+      action: 'ROLE_CREATED',
+      targetType: 'ROLE',
+      targetId: created.id,
+      targetLabel: created.name,
+      metadata: {
+        permissions: created.rolePermissions.map((rp) => rp.permission.key),
+      },
+    })
+  );
 
-  invalidateAuthCache();
   return { ok: true, data: serializeRoleDefinition(created) };
 }
 
@@ -139,24 +147,33 @@ export async function updateRolePermissionsService(
       ...Array.from(requestedHrKeys),
     ];
     const permissionRows = await findPermissionRowsByKeys(effectiveKeys, true);
-    const updated = await replaceRolePermissionsInTx(
-      safeRoleId,
-      permissionRows.map((p) => p.id),
-      safeDesc
+    const updated = await measurePerf(
+      'roles:updateAdminHrPermissions',
+      () =>
+        replaceRolePermissionsInTx(
+          safeRoleId,
+          permissionRows.map((p) => p.id),
+          safeDesc
+        ),
+      'action'
     );
 
-    await recordAuditLog({
-      actor,
-      action: 'ROLE_PERMISSIONS_UPDATED',
-      targetType: 'ROLE',
-      targetId: updated.id,
-      targetLabel: updated.name,
-      metadata: {
-        hrPermissions: Array.from(requestedHrKeys),
-      },
-    });
+    if (updated._count.users > 0) {
+      invalidateAuthCache();
+    }
+    await runAfterResponseSafely('roles:updateAdminHr:postWrite', () =>
+      recordAuditLog({
+        actor,
+        action: 'ROLE_PERMISSIONS_UPDATED',
+        targetType: 'ROLE',
+        targetId: updated.id,
+        targetLabel: updated.name,
+        metadata: {
+          hrPermissions: Array.from(requestedHrKeys),
+        },
+      })
+    );
 
-    invalidateAuthCache();
     return { ok: true, data: serializeRoleDefinition(updated) };
   }
 
@@ -171,22 +188,31 @@ export async function updateRolePermissionsService(
   }
 
   const permissionRows = await findPermissionRowsByKeys(safePerms, false);
-  const updated = await replaceRolePermissionsInTx(
-    safeRoleId,
-    permissionRows.map((p) => p.id),
-    safeDesc
+  const updated = await measurePerf(
+    'roles:updatePermissions',
+    () =>
+      replaceRolePermissionsInTx(
+        safeRoleId,
+        permissionRows.map((p) => p.id),
+        safeDesc
+      ),
+    'action'
   );
 
-  await recordAuditLog({
-    actor,
-    action: 'ROLE_PERMISSIONS_UPDATED',
-    targetType: 'ROLE',
-    targetId: updated.id,
-    targetLabel: updated.name,
-    metadata: { permissions: safePerms },
-  });
+  if (updated._count.users > 0) {
+    invalidateAuthCache();
+  }
+  await runAfterResponseSafely('roles:updatePermissions:postWrite', () =>
+    recordAuditLog({
+      actor,
+      action: 'ROLE_PERMISSIONS_UPDATED',
+      targetType: 'ROLE',
+      targetId: updated.id,
+      targetLabel: updated.name,
+      metadata: { permissions: safePerms },
+    })
+  );
 
-  invalidateAuthCache();
   return { ok: true, data: serializeRoleDefinition(updated) };
 }
 
@@ -217,16 +243,21 @@ export async function deleteRoleService(
     };
   }
 
-  await deleteRoleById(safeRoleId);
+  await measurePerf(
+    'roles:delete',
+    () => deleteRoleById(safeRoleId),
+    'action'
+  );
 
-  await recordAuditLog({
-    actor,
-    action: 'ROLE_DELETED',
-    targetType: 'ROLE',
-    targetId: role.id,
-    targetLabel: role.name,
-  });
+  await runAfterResponseSafely('roles:delete:postWrite', () =>
+    recordAuditLog({
+      actor,
+      action: 'ROLE_DELETED',
+      targetType: 'ROLE',
+      targetId: role.id,
+      targetLabel: role.name,
+    })
+  );
 
-  invalidateAuthCache();
   return { ok: true, data: undefined };
 }

@@ -21,7 +21,9 @@ const USER_PROFILE_INCLUDE = {
       id: true,
       name: true,
       isAdmin: true,
-      rolePermissions: { include: { permission: true } },
+      rolePermissions: {
+        select: { permission: { select: { key: true } } },
+      },
     },
   },
   department: { select: { id: true, name: true } },

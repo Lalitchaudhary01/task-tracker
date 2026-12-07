@@ -91,29 +91,35 @@ export function AccessRequestsClient() {
 
   const loadData = useCallback(async () => {
     setLoading(true);
-    const [reqRes, overviewRes] = await Promise.all([
-      listAdminAccessRequestsAction({
-        workspaceId: 'default',
-        employeeId,
-        clientId,
-        folderId,
-        departmentId,
-        status,
-        dateFrom,
-        dateTo,
-      }),
-      getDriveOverviewAction(),
-    ]);
+    const reqRes = await listAdminAccessRequestsAction({
+      workspaceId: 'default',
+      employeeId,
+      clientId,
+      folderId,
+      departmentId,
+      status,
+      dateFrom,
+      dateTo,
+    });
     setLoading(false);
     if (!reqRes.ok) {
       setError(reqRes.error);
       return;
     }
     setData(reqRes.data);
-    if (overviewRes.ok) {
-      setIntegration(overviewRes.data.integration);
-    }
   }, [clientId, dateFrom, dateTo, departmentId, employeeId, folderId, status]);
+
+  useEffect(() => {
+    let active = true;
+    void getDriveOverviewAction().then((overviewRes) => {
+      if (active && overviewRes.ok) {
+        setIntegration(overviewRes.data.integration);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     const t = window.setTimeout(() => {

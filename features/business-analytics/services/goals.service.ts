@@ -694,42 +694,53 @@ export async function createAnalyticsGoal(params: {
     }
   }
 
-  // Verify foreign references inside workspace
-  if (input.departmentId) {
-    const dept = await prisma.department.findFirst({
-      where: { id: input.departmentId, workspaceId: context.workspaceId },
-      select: { id: true },
-    });
-    if (!dept) throw new AuthError('Invalid workspace department.', 400);
+  // Verify foreign references inside workspace concurrently
+  const [dept, owner, cli, prj] = await Promise.all([
+    input.departmentId
+      ? prisma.department.findFirst({
+          where: { id: input.departmentId, workspaceId: context.workspaceId },
+          select: { id: true },
+        })
+      : Promise.resolve(null),
+    input.ownerId
+      ? prisma.user.findFirst({
+          where: {
+            id: input.ownerId,
+            workspaceId: context.workspaceId,
+            deletedAt: null,
+            status: 'ACTIVE',
+          },
+          select: { id: true },
+        })
+      : Promise.resolve(null),
+    input.clientId
+      ? prisma.driveClient.findFirst({
+          where: { id: input.clientId, workspaceId: context.workspaceId },
+          select: { id: true },
+        })
+      : Promise.resolve(null),
+    input.projectId
+      ? prisma.project.findFirst({
+          where: {
+            id: input.projectId,
+            department: { workspaceId: context.workspaceId },
+          },
+          select: { id: true },
+        })
+      : Promise.resolve(null),
+  ]);
+
+  if (input.departmentId && !dept) {
+    throw new AuthError('Invalid workspace department.', 400);
   }
-  if (input.ownerId) {
-    const owner = await prisma.user.findFirst({
-      where: {
-        id: input.ownerId,
-        workspaceId: context.workspaceId,
-        deletedAt: null,
-        status: 'ACTIVE',
-      },
-      select: { id: true },
-    });
-    if (!owner) throw new AuthError('Invalid or inactive goal owner.', 400);
+  if (input.ownerId && !owner) {
+    throw new AuthError('Invalid or inactive goal owner.', 400);
   }
-  if (input.clientId) {
-    const cli = await prisma.driveClient.findFirst({
-      where: { id: input.clientId, workspaceId: context.workspaceId },
-      select: { id: true },
-    });
-    if (!cli) throw new AuthError('Invalid workspace client.', 400);
+  if (input.clientId && !cli) {
+    throw new AuthError('Invalid workspace client.', 400);
   }
-  if (input.projectId) {
-    const prj = await prisma.project.findFirst({
-      where: {
-        id: input.projectId,
-        department: { workspaceId: context.workspaceId },
-      },
-      select: { id: true },
-    });
-    if (!prj) throw new AuthError('Invalid workspace project.', 400);
+  if (input.projectId && !prj) {
+    throw new AuthError('Invalid workspace project.', 400);
   }
 
   const created = await prisma.$transaction(async (tx) => {

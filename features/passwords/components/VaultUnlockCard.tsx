@@ -204,24 +204,27 @@ export function VaultUnlockCard({
         privateKey = pair.privateKeyCryptoKey;
       }
 
-      const vaultKeys = new Map<string, CryptoKey>();
-      for (const vault of [...unlockData.vaults, ...unlockData.archivedVaults]) {
-        const canExtract = vault.role === 'MANAGER';
-        const unwrapped =
-          vault.envelope.wrappingAlg === 'RSA-OAEP-256'
-            ? await unwrapAesKeyWithPrivateKey(
-                vault.envelope.wrappedKey,
-                privateKey,
-                canExtract
-              )
-            : await unwrapVaultKey(
-                vault.envelope,
-                aukKey,
-                getVaultEnvelopeAad(vault.envelope.wrappingAlg, userId),
-                canExtract
-              );
-        vaultKeys.set(vault.id, unwrapped);
-      }
+      const allVaults = [...unlockData.vaults, ...unlockData.archivedVaults];
+      const unwrappedEntries = await Promise.all(
+        allVaults.map(async (vault) => {
+          const canExtract = vault.role === 'MANAGER';
+          const unwrapped =
+            vault.envelope.wrappingAlg === 'RSA-OAEP-256'
+              ? await unwrapAesKeyWithPrivateKey(
+                  vault.envelope.wrappedKey,
+                  privateKey,
+                  canExtract
+                )
+              : await unwrapVaultKey(
+                  vault.envelope,
+                  aukKey,
+                  getVaultEnvelopeAad(vault.envelope.wrappingAlg, userId),
+                  canExtract
+                );
+          return [vault.id, unwrapped] as const;
+        })
+      );
+      const vaultKeys = new Map<string, CryptoKey>(unwrappedEntries);
 
       pendingAukRef.current = null;
       setMasterPassword('');

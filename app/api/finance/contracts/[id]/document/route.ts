@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { recordAuditLog } from '@/lib/audit';
+import { measurePerf } from '@/lib/perf';
+import { runAfterResponseSafely } from '@/lib/server-after';
 import { AuthError } from '@/lib/rbac';
 import { requireFinanceContext } from '@/features/finance/lib/authorization';
 import { loadContractPdfDownloadBytes } from '@/features/finance/services/contract-document.service';
@@ -20,19 +22,26 @@ export async function GET(
       ? Number.parseInt(versionParam, 10)
       : null;
 
-    const contract = await prisma.financeContract.findFirst({
-      where: {
-        id,
-        workspaceId: context.workspaceId,
-      },
-      include: {
-        client: { select: { name: true } },
-        project: { select: { name: true } },
-        versions: {
-          orderBy: { versionNumber: 'desc' },
+    const [contract, profile] = await Promise.all([
+      prisma.financeContract.findFirst({
+        where: {
+          id,
+          workspaceId: context.workspaceId,
         },
-      },
-    });
+        include: {
+          client: { select: { name: true } },
+          project: { select: { name: true } },
+          versions: {
+            ...(requestedVersionNum
+              ? { where: { versionNumber: requestedVersionNum } }
+              : {}),
+            orderBy: { versionNumber: 'desc' },
+            take: 1,
+          },
+        },
+      }),
+      getOrInitializeFinanceProfile(context.workspaceId),
+    ]);
 
     if (!contract) {
       return NextResponse.json(
@@ -41,10 +50,7 @@ export async function GET(
       );
     }
 
-    const targetVersion = requestedVersionNum
-      ? contract.versions.find((v) => v.versionNumber === requestedVersionNum) ??
-        null
-      : contract.versions[0] ?? null;
+    const targetVersion = contract.versions[0] ?? null;
 
     if (requestedVersionNum && !targetVersion) {
       return NextResponse.json(
@@ -53,30 +59,37 @@ export async function GET(
       );
     }
 
-    const profile = await getOrInitializeFinanceProfile(context.workspaceId);
-    const pdfBytes = await loadContractPdfDownloadBytes({
-      contract,
-      version: targetVersion,
-      companyName: profile.legalBusinessName || 'ArthoVista Workspace',
-    });
+    const pdfBytes = await measurePerf(
+      'api:financeContractDownload',
+      () =>
+        loadContractPdfDownloadBytes({
+          contract,
+          version: targetVersion,
+          companyName: profile.legalBusinessName || 'ArthoVista Workspace',
+        }),
+      'api',
+      { route: '/api/finance/contracts/[id]/document' }
+    );
 
     const versionNumber =
       targetVersion?.versionNumber ?? contract.currentVersionNumber;
     const safeRef = contract.contractReference.replace(/[^a-zA-Z0-9_-]/g, '-');
     const fileName = `${safeRef}-v${versionNumber}.pdf`;
 
-    await recordAuditLog({
-      actor: user,
-      action: 'FINANCE_CONTRACT_DOCUMENT_DOWNLOADED',
-      targetType: 'FINANCE_CONTRACT',
-      targetId: contract.id,
-      targetLabel: fileName,
-      metadata: {
-        workspaceId: context.workspaceId,
-        versionNumber,
-        status: contract.status,
-      },
-    });
+    await runAfterResponseSafely('api:financeContractDownload:audit', () =>
+      recordAuditLog({
+        actor: user,
+        action: 'FINANCE_CONTRACT_DOCUMENT_DOWNLOADED',
+        targetType: 'FINANCE_CONTRACT',
+        targetId: contract.id,
+        targetLabel: fileName,
+        metadata: {
+          workspaceId: context.workspaceId,
+          versionNumber,
+          status: contract.status,
+        },
+      })
+    );
 
     return new NextResponse(new Uint8Array(pdfBytes), {
       status: 200,

@@ -50,6 +50,7 @@ import {
   addProjectMemberAction,
   createProjectAction,
   deleteProjectAction,
+  getProjectByIdAction,
   removeProjectMemberAction,
   updateProjectAction,
 } from '@/features/projects/actions';
@@ -329,6 +330,7 @@ interface WorkspaceContextValue {
   selectedTaskId: string | null;
   openTaskDrawer: (taskId: string | null) => void;
   ensureTaskDetailsLoaded: (taskId: string) => Promise<void>;
+  upsertTasksInState: (items: Task[]) => void;
   createTaskModalOpen: boolean;
   createTaskDefaultProjectId: string | undefined;
   openCreateTaskModal: (defaultProjectId?: string) => void;
@@ -789,7 +791,17 @@ export function WorkspaceProvider({
         setTasks((prev) => prev.map((t) => (t.id === tempId ? res.data : t)));
         setSelectedTaskId((cur) => (cur === tempId ? res.data.id : cur));
         if (!proj && res.data.projectId) {
-          void refreshWorkspace();
+          void getProjectByIdAction(res.data.projectId).then((projRes) => {
+            if (projRes.ok) {
+              setProjects((prev) =>
+                prev.some((p) => p.id === projRes.data.id)
+                  ? prev
+                  : [projRes.data, ...prev]
+              );
+            } else {
+              void refreshWorkspace();
+            }
+          });
         }
       });
 
@@ -1364,7 +1376,13 @@ export function WorkspaceProvider({
       }
       setTeamMembers((prev) => prev.map((m) => (m.id === id ? res.data : m)));
       if (currentMemberRef.current?.id === id) {
-        await refreshWorkspace();
+        if (updates.roleId && updates.roleId !== currentMemberRef.current.roleId) {
+          await refreshWorkspace();
+        } else {
+          setCurrentMember((prev) =>
+            prev ? { ...res.data, permissions: res.data.permissions ?? prev.permissions } : res.data
+          );
+        }
       }
       pushToast({ title: 'User updated', variant: 'success' });
       return res.data;
@@ -1444,12 +1462,14 @@ export function WorkspaceProvider({
       }
       setRoles((prev) => prev.map((r) => (r.id === id ? res.data : r)));
       if (currentMemberRef.current?.roleId === id) {
-        await refreshWorkspace();
+        setCurrentMember((prev) =>
+          prev ? { ...prev, permissions: res.data.permissions } : null
+        );
       }
       pushToast({ title: `Role "${res.data.name}" saved`, variant: 'success' });
       return res.data;
     },
-    [pushToast, refreshWorkspace]
+    [pushToast]
   );
 
   const deleteRole = useCallback(
@@ -1546,6 +1566,18 @@ export function WorkspaceProvider({
 
     taskDetailsInFlightRef.current.set(taskId, promise);
     return promise;
+  }, []);
+
+  const upsertTasksInState = useCallback((items: Task[]) => {
+    if (items.length === 0) return;
+    const byId = new Map(items.map((item) => [item.id, item]));
+    setTasks((prev) => {
+      const updated = prev.map((existing) => byId.get(existing.id) ?? existing);
+      const existingIds = new Set(prev.map((t) => t.id));
+      const newOnes = items.filter((item) => !existingIds.has(item.id));
+      return newOnes.length > 0 ? [...newOnes, ...updated] : updated;
+    });
+    setEditingTask((prev) => (prev ? (byId.get(prev.id) ?? prev) : null));
   }, []);
 
   const openTaskDrawer = useCallback(
@@ -1647,6 +1679,7 @@ export function WorkspaceProvider({
       selectedTaskId,
       openTaskDrawer,
       ensureTaskDetailsLoaded,
+      upsertTasksInState,
       createTaskModalOpen,
       createTaskDefaultProjectId,
       openCreateTaskModal,
@@ -1716,6 +1749,7 @@ export function WorkspaceProvider({
       selectedTaskId,
       openTaskDrawer,
       ensureTaskDetailsLoaded,
+      upsertTasksInState,
       createTaskModalOpen,
       createTaskDefaultProjectId,
       openCreateTaskModal,

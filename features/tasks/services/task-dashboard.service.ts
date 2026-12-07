@@ -1,6 +1,7 @@
 import { recordAuditLog } from '@/lib/audit';
 import { nowIsoLocal, todayYmdLocal } from '@/lib/domain-helpers';
 import { measurePerf } from '@/lib/perf';
+import { runAfterResponseSafely } from '@/lib/server-after';
 import { invalidateAuthCache, isSelfAssignedTask, type AuthUser } from '@/lib/rbac';
 import { serializeTask } from '@/lib/serializers';
 import type { ActionResult, Task } from '@/types';
@@ -118,21 +119,23 @@ export async function carryForwardTasksService(
         batchPayload
       );
 
-      await recordAuditLog({
-        actor: user,
-        action: 'TASK_CARRIED_FORWARD',
-        targetType: 'TASK',
-        targetId: createdRows[0]?.id ?? user.id,
-        targetLabel: `Carried ${createdRows.length} task(s) to ${targetDate}`,
-        metadata: {
-          workspaceId: user.workspaceId,
-          targetDate,
-          sourceIds: toCarry.map((t) => t.id),
-          newIds: createdRows.map((t) => t.id),
-        },
-      });
-
       invalidateAuthCache(user.id);
+      await runAfterResponseSafely('tasks:carryForward:postWrite', () =>
+        recordAuditLog({
+          actor: user,
+          action: 'TASK_CARRIED_FORWARD',
+          targetType: 'TASK',
+          targetId: createdRows[0]?.id ?? user.id,
+          targetLabel: `Carried ${createdRows.length} task(s) to ${targetDate}`,
+          metadata: {
+            workspaceId: user.workspaceId,
+            targetDate,
+            sourceIds: toCarry.map((t) => t.id),
+            newIds: createdRows.map((t) => t.id),
+          },
+        })
+      );
+
       return {
         ok: true,
         data: {

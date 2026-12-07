@@ -1,3 +1,4 @@
+import { measurePerf } from '@/lib/perf';
 import { prisma } from '@/lib/prisma';
 import type {
   FinanceAccessContextDTO,
@@ -121,7 +122,10 @@ export function buildOverviewSummaryCards(
 export async function loadFinanceOverviewData(
   context: FinanceAccessContextDTO
 ): Promise<FinanceOverviewDTO> {
-  const profile = await getOrInitializeFinanceProfile(context.workspaceId);
+  return measurePerf(
+    'finance:overview',
+    async () => {
+      const profile = await getOrInitializeFinanceProfile(context.workspaceId);
   const razorpayStatus = inspectRazorpayConfig();
   const todayDate = getTodayIsoDateInTimezone(profile.timezone);
   const monthStart = new Date(
@@ -482,4 +486,8 @@ export async function loadFinanceOverviewData(
     recentSchedules,
     recentEvents,
   };
+    },
+    'dashboard',
+    { route: '/finance/overview' }
+  );
 }

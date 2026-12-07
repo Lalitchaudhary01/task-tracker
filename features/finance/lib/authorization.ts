@@ -344,6 +344,30 @@ export function buildFinanceAccessContext(
   };
 }
 
+const loadFinanceContextMetaCached = cache(
+  async (resolvedWorkspaceId: string, userId: string) => {
+    const [accessRecord, workspaceSettings] = await Promise.all([
+      prisma.financeModuleAccess.findUnique({
+        where: {
+          workspaceId_userId: {
+            workspaceId: resolvedWorkspaceId,
+            userId,
+          },
+        },
+        select: {
+          financeRole: true,
+          isActive: true,
+        },
+      }),
+      prisma.workspaceSettings.findUnique({
+        where: { id: resolvedWorkspaceId },
+        select: { workspaceName: true },
+      }),
+    ]);
+    return { accessRecord, workspaceSettings };
+  }
+);
+
 export async function requireFinanceContext(
   requiredCapability?: FinanceCapability,
   workspaceId?: string
@@ -362,24 +386,8 @@ export async function requireFinanceContext(
     );
   }
 
-  const [accessRecord, workspaceSettings] = await Promise.all([
-    prisma.financeModuleAccess.findUnique({
-      where: {
-        workspaceId_userId: {
-          workspaceId: resolvedWorkspaceId,
-          userId: user.id,
-        },
-      },
-      select: {
-        financeRole: true,
-        isActive: true,
-      },
-    }),
-    prisma.workspaceSettings.findUnique({
-      where: { id: resolvedWorkspaceId },
-      select: { workspaceName: true },
-    }),
-  ]);
+  const { accessRecord, workspaceSettings } =
+    await loadFinanceContextMetaCached(resolvedWorkspaceId, user.id);
 
   const decision = resolveFinanceAuthorizationForUser(user, accessRecord);
   if (!decision.authorized) {

@@ -294,16 +294,15 @@ export function BackupRecoveryPanel({
         userId
       );
 
-      const vaultKeysExported: Array<{ vaultId: string; rawKeyB64: string }> = [];
-      for (const v of vaults) {
-        if (v.role !== 'MANAGER') continue;
-        const vk = getVaultKey(v.id);
-        if (!vk) continue;
-        vaultKeysExported.push({
-          vaultId: v.id,
-          rawKeyB64: await exportVaultKeyBase64(vk),
-        });
-      }
+      const managerVaults = vaults
+        .map((v) => ({ vault: v, key: v.role === 'MANAGER' ? getVaultKey(v.id) : null }))
+        .filter((entry): entry is { vault: (typeof vaults)[number]; key: CryptoKey } => Boolean(entry.key));
+      const vaultKeysExported = await Promise.all(
+        managerVaults.map(async ({ vault, key }) => ({
+          vaultId: vault.id,
+          rawKeyB64: await exportVaultKeyBase64(key),
+        }))
+      );
 
       const recKey = generateRecoveryKey();
       const recoverySalt = bytesToBase64(generateRandomBytes(16));

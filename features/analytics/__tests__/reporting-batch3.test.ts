@@ -32,7 +32,11 @@ test('workspace.actions delegates audit & analytics to feature services and work
   assert.ok(workspaceActionsSrc.includes('getAuditLogsService'));
   assert.ok(workspaceActionsSrc.includes('getAnalyticsSummaryService'));
   assert.equal(workspaceActionsSrc.includes('prisma.auditLog.findMany'), false);
-  assert.ok(loaderSrc.includes('buildAuditLogWorkspaceWhere'));
+  assert.ok(
+    loaderSrc.includes('buildAuditLogWorkspaceWhere') ||
+      (loaderSrc.includes('FROM "AuditLog"') &&
+        loaderSrc.includes('au."workspaceId" = ${workspaceId}'))
+  );
 });
 
 test('analytics, reports, and business-analytics enforce Zod validation, O(T) aggregation, timeouts, and dynamic imports', () => {

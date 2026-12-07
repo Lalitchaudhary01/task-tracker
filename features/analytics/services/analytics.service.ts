@@ -1,5 +1,6 @@
 import { canAccessProject, canAccessTask, type AuthUser } from '@/lib/rbac';
 import { todayYmdLocal } from '@/lib/domain-helpers';
+import { measurePerf } from '@/lib/perf';
 import { findAnalyticsWorkspaceSnapshot } from '../repositories/analytics.repository';
 
 export interface AnalyticsActionPayload {
@@ -44,38 +45,41 @@ const TRACKED_PRIORITIES = ['Urgent', 'High', 'Medium', 'Low'] as const;
 export async function getAnalyticsSummaryService(
   user: AuthUser
 ): Promise<AnalyticsActionPayload> {
-  const [allProjects, allTasks, allUsers] = await findAnalyticsWorkspaceSnapshot(user);
+  return measurePerf(
+    'analytics:summary',
+    async () => {
+      const [allProjects, allTasks, allUsers] = await findAnalyticsWorkspaceSnapshot(user);
 
-  const visibleProjects = allProjects.filter((p) =>
-    canAccessProject(user, {
-      id: p.id,
-      ownerId: p.ownerId,
-      departmentId: p.departmentId,
-      memberIds: p.members.map((m) => m.userId),
-    })
-  );
-  const projectMap = new Map(visibleProjects.map((p) => [p.id, p]));
+      const visibleProjects = allProjects.filter((p) =>
+        canAccessProject(user, {
+          id: p.id,
+          ownerId: p.ownerId,
+          departmentId: p.departmentId,
+          memberIds: p.members.map((m) => m.userId),
+        })
+      );
+      const projectMap = new Map(visibleProjects.map((p) => [p.id, p]));
 
-  const visibleTasks = allTasks.filter((t) => {
-    const proj = projectMap.get(t.projectId);
-    return canAccessTask(
-      user,
-      {
-        id: t.id,
-        projectId: t.projectId,
-        assigneeId: t.assigneeId,
-        assignedById: t.assignedById,
-      },
-      proj
-        ? {
-            id: proj.id,
-            ownerId: proj.ownerId,
-            departmentId: proj.departmentId,
-            memberIds: proj.members.map((m) => m.userId),
-          }
-        : undefined
-    );
-  });
+      const visibleTasks = allTasks.filter((t) => {
+        const proj = projectMap.get(t.projectId);
+        return canAccessTask(
+          user,
+          {
+            id: t.id,
+            projectId: t.projectId,
+            assigneeId: t.assigneeId,
+            assignedById: t.assignedById,
+          },
+          proj
+            ? {
+                id: proj.id,
+                ownerId: proj.ownerId,
+                departmentId: proj.departmentId,
+                memberIds: proj.members.map((m) => m.userId),
+              }
+            : undefined
+        );
+      });
 
   const today = todayYmdLocal();
   const statusCounts = new Map<string, number>();
@@ -170,4 +174,7 @@ export async function getAnalyticsSummaryService(
     projectHealth,
     teamPerformance,
   };
+    },
+    'action'
+  );
 }

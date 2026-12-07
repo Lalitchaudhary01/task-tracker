@@ -2,9 +2,10 @@ import { recordAuditLog } from '@/lib/audit';
 import { nowIsoLocal } from '@/lib/domain-helpers';
 import { measurePerf } from '@/lib/perf';
 import { prisma } from '@/lib/prisma';
+import { runAfterResponseSafely } from '@/lib/server-after';
 import {
   canAccessProject,
-  invalidateAuthCache,
+  invalidateAuthCacheForUsers,
   type AuthUser,
 } from '@/lib/rbac';
 import { serializeProject } from '@/lib/serializers';
@@ -97,36 +98,38 @@ export async function createProjectService(
       const timestamp = nowIsoLocal();
       const notifyTargets = assignees.memberIds.filter((id) => id !== user.id);
 
-      await Promise.all([
-        notifyTargets.length > 0
-          ? prisma.notification.createMany({
-              data: notifyTargets.map((targetUserId) => ({
-                userId: targetUserId,
-                title: `Added to project ${created.code}`,
-                message: `${user.name} added you to "${created.name}".`,
-                timestamp,
-                read: false,
-                link: `/dashboard/projects/${created.id}`,
-                targetId: created.id,
-                targetType: 'project',
-              })),
-            })
-          : Promise.resolve(),
-        recordAuditLog({
-          actor: user,
-          action: 'PROJECT_CREATED',
-          targetType: 'PROJECT',
-          targetId: created.id,
-          targetLabel: `${created.code} · ${created.name}`,
-          metadata: {
-            workspaceId: user.workspaceId,
-            department: dept.name,
-            memberCount: assignees.memberIds.length,
-          },
-        }),
-      ]);
+      invalidateAuthCacheForUsers(assignees.memberIds);
+      await runAfterResponseSafely('projects:create:postWrite', async () => {
+        await Promise.all([
+          notifyTargets.length > 0
+            ? prisma.notification.createMany({
+                data: notifyTargets.map((targetUserId) => ({
+                  userId: targetUserId,
+                  title: `Added to project ${created.code}`,
+                  message: `${user.name} added you to "${created.name}".`,
+                  timestamp,
+                  read: false,
+                  link: `/dashboard/projects/${created.id}`,
+                  targetId: created.id,
+                  targetType: 'project',
+                })),
+              })
+            : Promise.resolve(),
+          recordAuditLog({
+            actor: user,
+            action: 'PROJECT_CREATED',
+            targetType: 'PROJECT',
+            targetId: created.id,
+            targetLabel: `${created.code} · ${created.name}`,
+            metadata: {
+              workspaceId: user.workspaceId,
+              department: dept.name,
+              memberCount: assignees.memberIds.length,
+            },
+          }),
+        ]);
+      });
 
-      invalidateAuthCache();
       return { ok: true, data: serializeProject(created) };
     },
     'action'
@@ -251,16 +254,24 @@ export async function updateProjectService(
         },
       });
 
-      await recordAuditLog({
-        actor: user,
-        action: 'PROJECT_UPDATED',
-        targetType: 'PROJECT',
-        targetId: updated.id,
-        targetLabel: `${updated.code} · ${updated.name}`,
-        metadata: { workspaceId: user.workspaceId },
-      });
+      invalidateAuthCacheForUsers([
+        access.project.ownerId,
+        ...access.project.members.map((m) => m.userId),
+        updated.ownerId,
+        ...updated.members.map((m) => m.userId),
+      ]);
 
-      invalidateAuthCache();
+      await runAfterResponseSafely('projects:update:postWrite', () =>
+        recordAuditLog({
+          actor: user,
+          action: 'PROJECT_UPDATED',
+          targetType: 'PROJECT',
+          targetId: updated.id,
+          targetLabel: `${updated.code} · ${updated.name}`,
+          metadata: { workspaceId: user.workspaceId },
+        })
+      );
+
       return { ok: true, data: serializeProject(updated) };
     },
     'action'
@@ -285,8 +296,13 @@ export async function deleteProjectService(
         };
       }
 
-      await Promise.all([
-        deleteProjectById(projectId),
+      await deleteProjectById(projectId);
+      invalidateAuthCacheForUsers([
+        access.project.ownerId,
+        ...access.project.members.map((m) => m.userId),
+      ]);
+
+      await runAfterResponseSafely('projects:delete:postWrite', () =>
         recordAuditLog({
           actor: user,
           action: 'PROJECT_DELETED',
@@ -294,10 +310,9 @@ export async function deleteProjectService(
           targetId: access.project.id,
           targetLabel: `${access.project.code} · ${access.project.name}`,
           metadata: { workspaceId: user.workspaceId },
-        }),
-      ]);
+        })
+      );
 
-      invalidateAuthCache();
       return { ok: true, data: undefined };
     },
     'action'

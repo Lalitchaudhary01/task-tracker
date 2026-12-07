@@ -53,6 +53,14 @@ export function AuditLogsClient() {
     };
   }, [permissions.canViewAuditLogs, deferredSearch, targetFilter]);
 
+  const metadataTextById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const row of logs) {
+      map.set(row.id, JSON.stringify(row.metadata));
+    }
+    return map;
+  }, [logs]);
+
   const columns = useMemo<ColumnDef<AuditLogEntry>[]>(
     () => [
       {
@@ -107,12 +115,12 @@ export function AuditLogsClient() {
         header: 'Metadata',
         render: (row) => (
           <code className="block max-w-[260px] truncate rounded bg-slate-50 px-2 py-1 font-mono text-[10px] text-slate-600">
-            {JSON.stringify(row.metadata)}
+            {metadataTextById.get(row.id) ?? '{}'}
           </code>
         ),
       },
     ],
-    []
+    [metadataTextById]
   );
 
   if (!permissions.canViewAuditLogs || forbidden) {

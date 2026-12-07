@@ -8,8 +8,6 @@ import {
 } from '../lib';
 import { analyticsExecutiveQuerySchema } from '../schemas';
 import {
-  ANALYTICS_DATA_SOURCE_CATALOG,
-  enrichDataSourcesWithSafeWorkspaceCounts,
   loadAnalyticsOverviewFoundation,
   queryClientOverview,
   queryEmployeeOverview,
@@ -305,24 +303,16 @@ export async function getDataSourceReadinessAction(
   input?: ExecutiveQueryInput
 ): Promise<AnalyticsActionResult<AnalyticsOverviewFoundationDTO>> {
   try {
-    const { user, context } = await resolveVerifiedPortalContext(
+    const { context } = await resolveVerifiedPortalContext(
       'analytics.portal.view',
       input
     );
 
     const foundation = await loadAnalyticsOverviewFoundation(context);
-    const enriched = await enrichDataSourcesWithSafeWorkspaceCounts(
-      user.workspaceId,
-      context.grantedPermissions,
-      ANALYTICS_DATA_SOURCE_CATALOG
-    );
 
     return {
       success: true,
-      data: {
-        ...foundation,
-        sources: enriched,
-      },
+      data: foundation,
     };
   } catch (error) {
     return {

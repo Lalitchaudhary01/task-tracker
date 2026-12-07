@@ -68,33 +68,27 @@ export function ActivityLogsClient() {
 
   const loadLogs = useCallback(async () => {
     setLoading(true);
-    const [logsRes, overviewRes] = await Promise.all([
-      listActivityLogsAction({
-        workspaceId: 'default',
-        search,
-        employeeId,
-        action,
-        category,
-        clientId,
-        folderId,
-        outcome,
-        dateFrom,
-        dateTo,
-        sortOrder,
-        page,
-        pageSize,
-      }),
-      getDriveOverviewAction(),
-    ]);
+    const logsRes = await listActivityLogsAction({
+      workspaceId: 'default',
+      search,
+      employeeId,
+      action,
+      category,
+      clientId,
+      folderId,
+      outcome,
+      dateFrom,
+      dateTo,
+      sortOrder,
+      page,
+      pageSize,
+    });
     setLoading(false);
     if (!logsRes.ok) {
       setError(logsRes.error);
       return;
     }
     setData(logsRes.data);
-    if (overviewRes.ok) {
-      setIntegration(overviewRes.data.integration);
-    }
   }, [
     action,
     category,
@@ -116,6 +110,18 @@ export function ActivityLogsClient() {
     }, 0);
     return () => window.clearTimeout(t);
   }, [loadLogs]);
+
+  useEffect(() => {
+    let active = true;
+    void getDriveOverviewAction().then((overviewRes) => {
+      if (active && overviewRes.ok) {
+        setIntegration(overviewRes.data.integration);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const allFolders = data?.filters.folders;
   const visibleFolders = useMemo(() => {

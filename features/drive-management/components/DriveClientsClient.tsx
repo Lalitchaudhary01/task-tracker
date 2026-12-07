@@ -64,18 +64,15 @@ export function DriveClientsClient() {
 
   const loadClients = useCallback(async () => {
     setLoading(true);
-    const [clientsRes, overviewRes] = await Promise.all([
-      listDriveClientsAction({
-        search: deferredSearch,
-        status: statusFilter,
-        assignedEmployeeId: employeeFilter,
-        sortBy,
-        sortDir,
-        page,
-        pageSize: PAGE_SIZE,
-      }),
-      getDriveOverviewAction(),
-    ]);
+    const clientsRes = await listDriveClientsAction({
+      search: deferredSearch,
+      status: statusFilter,
+      assignedEmployeeId: employeeFilter,
+      sortBy,
+      sortDir,
+      page,
+      pageSize: PAGE_SIZE,
+    });
     setLoading(false);
 
     if (!clientsRes.ok) {
@@ -83,10 +80,19 @@ export function DriveClientsClient() {
       return;
     }
     setListData(clientsRes.data);
-    if (overviewRes.ok) {
-      setIntegration(overviewRes.data.integration);
-    }
   }, [deferredSearch, statusFilter, employeeFilter, sortBy, sortDir, page, pushToast]);
+
+  useEffect(() => {
+    let active = true;
+    void getDriveOverviewAction().then((overviewRes) => {
+      if (active && overviewRes.ok) {
+        setIntegration(overviewRes.data.integration);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {

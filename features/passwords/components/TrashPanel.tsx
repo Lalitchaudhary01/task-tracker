@@ -49,28 +49,34 @@ export function TrashPanel({
       return;
     }
 
-    const decrypted: Array<{ item: DecryptedVaultItem; deletedAt: string }> = [];
-    for (const dto of res.data.items) {
-      const key = getVaultKey(dto.vaultId);
-      if (!key) continue;
-      try {
-        const payload = await decryptVaultItemEnvelope(dto, key);
-        decrypted.push({
-          deletedAt: dto.deletedAt,
-          item: {
-            id: dto.id,
-            vaultId: dto.vaultId,
-            favorite: dto.favorite,
-            createdAt: dto.createdAt,
-            updatedAt: dto.updatedAt,
-            payload,
-          },
-        });
-      } catch {
-        // Skip unreadable
-      }
-    }
-    setDeletedItems(decrypted);
+    const decryptedMaybe = await Promise.all(
+      res.data.items.map(async (dto) => {
+        const key = getVaultKey(dto.vaultId);
+        if (!key) return null;
+        try {
+          const payload = await decryptVaultItemEnvelope(dto, key);
+          return {
+            deletedAt: dto.deletedAt,
+            item: {
+              id: dto.id,
+              vaultId: dto.vaultId,
+              favorite: dto.favorite,
+              createdAt: dto.createdAt,
+              updatedAt: dto.updatedAt,
+              payload,
+            },
+          };
+        } catch {
+          return null;
+        }
+      })
+    );
+    setDeletedItems(
+      decryptedMaybe.filter(
+        (entry): entry is { item: DecryptedVaultItem; deletedAt: string } =>
+          entry !== null
+      )
+    );
   }, [getVaultKey, onNotify, onVaultLocked]);
 
   useEffect(() => {

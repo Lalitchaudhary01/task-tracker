@@ -2,6 +2,7 @@
 
 import { prisma } from '@/lib/prisma';
 import { hashPassword } from '@/lib/password';
+import { measurePerf } from '@/lib/perf';
 import { getActionErrorMessage, requireAuth } from '@/lib/rbac';
 import type { ActionResult } from '@/types';
 import {
@@ -46,64 +47,71 @@ import type {
 const WORKSPACE_ID = 'default';
 
 export async function getVaultBootstrapAction(): Promise<ActionResult<VaultBootstrapInfo>> {
-  try {
-    const user = await requireAuth();
-    const workspaceId = user.workspaceId || WORKSPACE_ID;
-    const [account, legacyTotalCount, legacyUnmigratedCount, migrationState, totpSecurity] =
-      await Promise.all([
-        prisma.vaultAccount.findUnique({ where: { userId: user.id } }),
-        prisma.passwordEntry.count({ where: { userId: user.id } }),
-        prisma.passwordEntry.count({ where: { userId: user.id, migratedAt: null } }),
-        prisma.vaultMigrationState.findUnique({ where: { userId: user.id } }),
-        prisma.userTotpSecurity.findUnique({
-          where: { userId: user.id },
-          select: { isEnabled: true, workspaceId: true },
-        }),
-      ]);
+  return measurePerf(
+    'vault:bootstrap',
+    async () => {
+      try {
+        const user = await requireAuth();
+        const workspaceId = user.workspaceId || WORKSPACE_ID;
+        const [account, legacyTotalCount, legacyUnmigratedCount, migrationState, totpSecurity] =
+          await Promise.all([
+            prisma.vaultAccount.findUnique({ where: { userId: user.id } }),
+            prisma.passwordEntry.count({ where: { userId: user.id } }),
+            prisma.passwordEntry.count({ where: { userId: user.id, migratedAt: null } }),
+            prisma.vaultMigrationState.findUnique({ where: { userId: user.id } }),
+            prisma.userTotpSecurity.findUnique({
+              where: { userId: user.id },
+              select: { isEnabled: true, workspaceId: true },
+            }),
+          ]);
 
-    const encConfig = inspectTotpEncryptionConfig();
+        const encConfig = inspectTotpEncryptionConfig();
 
-    return {
-      ok: true,
-      data: {
-        initialized: Boolean(account),
-        kdfParams: account
-          ? {
-              algorithm: 'argon2id',
-              salt: account.kdfSalt,
-              memoryKiB: account.kdfMemoryKiB,
-              iterations: account.kdfIterations,
-              parallelism: account.kdfParallelism,
-              keyVersion: account.keyVersion,
-            }
-          : null,
-        hasKeyPair: Boolean(account?.publicKey && account?.encryptedPrivateKey),
-        encryptedPrivateKey: account?.encryptedPrivateKey ?? '',
-        privateKeyIv: account?.privateKeyIv ?? '',
-        privateKeyTag: account?.privateKeyTag ?? '',
-        failedAttempts: account?.failedAttempts ?? 0,
-        lockedUntil: account?.lockedUntil ? account.lockedUntil.toISOString() : null,
-        inactivityMinutes: account?.inactivityMinutes ?? 15,
-        legacyUnmigratedCount,
-        legacyTotalCount,
-        migrationStatus:
-          (migrationState?.status as VaultBootstrapInfo['migrationStatus']) ??
-          (legacyUnmigratedCount > 0 ? 'PENDING' : 'NONE'),
-        migrationCompletedAt: migrationState?.completedAt
-          ? migrationState.completedAt.toISOString()
-          : null,
-        totpEnabled: Boolean(
-          totpSecurity?.isEnabled && totpSecurity.workspaceId === workspaceId
-        ),
-        totpConfigured: encConfig.configured,
-      },
-    };
-  } catch (err) {
-    return {
-      ok: false,
-      error: getActionErrorMessage(err, 'Failed to load vault configuration.'),
-    };
-  }
+        return {
+          ok: true,
+          data: {
+            initialized: Boolean(account),
+            kdfParams: account
+              ? {
+                  algorithm: 'argon2id',
+                  salt: account.kdfSalt,
+                  memoryKiB: account.kdfMemoryKiB,
+                  iterations: account.kdfIterations,
+                  parallelism: account.kdfParallelism,
+                  keyVersion: account.keyVersion,
+                }
+              : null,
+            hasKeyPair: Boolean(account?.publicKey && account?.encryptedPrivateKey),
+            encryptedPrivateKey: account?.encryptedPrivateKey ?? '',
+            privateKeyIv: account?.privateKeyIv ?? '',
+            privateKeyTag: account?.privateKeyTag ?? '',
+            failedAttempts: account?.failedAttempts ?? 0,
+            lockedUntil: account?.lockedUntil ? account.lockedUntil.toISOString() : null,
+            inactivityMinutes: account?.inactivityMinutes ?? 15,
+            legacyUnmigratedCount,
+            legacyTotalCount,
+            migrationStatus:
+              (migrationState?.status as VaultBootstrapInfo['migrationStatus']) ??
+              (legacyUnmigratedCount > 0 ? 'PENDING' : 'NONE'),
+            migrationCompletedAt: migrationState?.completedAt
+              ? migrationState.completedAt.toISOString()
+              : null,
+            totpEnabled: Boolean(
+              totpSecurity?.isEnabled && totpSecurity.workspaceId === workspaceId
+            ),
+            totpConfigured: encConfig.configured,
+          },
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          error: getActionErrorMessage(err, 'Failed to load vault configuration.'),
+        };
+      }
+    },
+    'action',
+    { route: '/dashboard/passwords' }
+  );
 }
 
 export async function initializeVaultAction(

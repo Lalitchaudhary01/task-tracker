@@ -1,3 +1,4 @@
+import { cache } from 'react';
 import { prisma } from '@/lib/prisma';
 import { recordAuditLog } from '@/lib/audit';
 import type { AuthUser } from '@/lib/rbac';
@@ -95,48 +96,50 @@ export function serializeFinanceProfile(row: {
   };
 }
 
-export async function getOrInitializeFinanceProfile(
-  workspaceId = DEFAULT_FINANCE_WORKSPACE_ID
-): Promise<FinanceProfileDTO> {
-  const existing = await prisma.financeProfile.findUnique({
-    where: { workspaceId },
-  });
+export const getOrInitializeFinanceProfile = cache(
+  async (
+    workspaceId = DEFAULT_FINANCE_WORKSPACE_ID
+  ): Promise<FinanceProfileDTO> => {
+    const existing = await prisma.financeProfile.findUnique({
+      where: { workspaceId },
+    });
 
-  if (existing) {
-    return serializeFinanceProfile(existing);
+    if (existing) {
+      return serializeFinanceProfile(existing);
+    }
+
+    const workspaceSettings = await prisma.workspaceSettings.findUnique({
+      where: { id: workspaceId },
+      select: {
+        workspaceName: true,
+        timezone: true,
+      },
+    });
+
+    const created = await prisma.financeProfile.create({
+      data: {
+        workspaceId,
+        legalBusinessName: workspaceSettings?.workspaceName || 'ArthoVista Workspace',
+        defaultCurrency: 'INR',
+        currencyFormat: 'en-IN',
+        timezone: workspaceSettings?.timezone || 'Asia/Kolkata (IST, UTC+05:30)',
+        dateFormat: 'DD MMM YYYY',
+        fiscalYearStartMonth: 4,
+        supportedMethodsJson: JSON.stringify([
+          'UPI',
+          'BANK_TRANSFER',
+          'CARD',
+          'RAZORPAY_LINK',
+        ]),
+        razorpayStatus: 'NOT_CONFIGURED',
+        remindersEnabled: false,
+        defaultPaymentTerms: 'Net 15 Days',
+      },
+    });
+
+    return serializeFinanceProfile(created);
   }
-
-  const workspaceSettings = await prisma.workspaceSettings.findUnique({
-    where: { id: workspaceId },
-    select: {
-      workspaceName: true,
-      timezone: true,
-    },
-  });
-
-  const created = await prisma.financeProfile.create({
-    data: {
-      workspaceId,
-      legalBusinessName: workspaceSettings?.workspaceName || 'ArthoVista Workspace',
-      defaultCurrency: 'INR',
-      currencyFormat: 'en-IN',
-      timezone: workspaceSettings?.timezone || 'Asia/Kolkata (IST, UTC+05:30)',
-      dateFormat: 'DD MMM YYYY',
-      fiscalYearStartMonth: 4,
-      supportedMethodsJson: JSON.stringify([
-        'UPI',
-        'BANK_TRANSFER',
-        'CARD',
-        'RAZORPAY_LINK',
-      ]),
-      razorpayStatus: 'NOT_CONFIGURED',
-      remindersEnabled: false,
-      defaultPaymentTerms: 'Net 15 Days',
-    },
-  });
-
-  return serializeFinanceProfile(created);
-}
+);
 
 export async function saveFinanceProfileSettings(
   actor: AuthUser,

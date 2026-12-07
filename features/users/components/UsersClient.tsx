@@ -96,7 +96,6 @@ export function UsersClient() {
     currentMember,
     updateUser,
     deleteUser,
-    refreshWorkspace,
   } = useWorkspace();
 
   const [search, setSearch] = useState('');
@@ -271,7 +270,6 @@ export function UsersClient() {
     setLifecycleBusy(false);
     if (ok) {
       setUserToDelete(null);
-      await refreshWorkspace();
       await loadDirectory();
     }
   };

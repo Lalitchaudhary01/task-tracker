@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import { runAfterResponseSafely } from '@/lib/server-after';
 import { sanitizeSharedAuditMetadata } from '@/lib/audit-sanitize';
 
 export function sanitizeAuditMetadata(
@@ -62,19 +63,29 @@ export async function recordVaultAuditEvent(input: {
   metadata?: Record<string, unknown>;
   db?: { vaultAuditEvent: { create: typeof prisma.vaultAuditEvent.create } };
 }): Promise<void> {
-  try {
-    const client = input.db ?? prisma;
-    await client.vaultAuditEvent.create({
-      data: {
-        workspaceId: input.workspaceId ?? 'default',
-        vaultId: input.vaultId ?? null,
-        actorId: input.actorId ?? null,
-        eventType: input.eventType,
-        targetId: input.targetId ?? null,
-        metadata: JSON.stringify(sanitizeAuditMetadata(input.metadata)),
-      },
-    });
-  } catch (err) {
-    console.error('[VaultAudit] Failed to record event:', err);
+  const payload = {
+    workspaceId: input.workspaceId ?? 'default',
+    vaultId: input.vaultId ?? null,
+    actorId: input.actorId ?? null,
+    eventType: input.eventType,
+    targetId: input.targetId ?? null,
+    metadata: JSON.stringify(sanitizeAuditMetadata(input.metadata)),
+  };
+
+  if (input.db) {
+    try {
+      await input.db.vaultAuditEvent.create({ data: payload });
+    } catch (err) {
+      console.error('[VaultAudit] Failed to record event:', err);
+    }
+    return;
   }
+
+  await runAfterResponseSafely(`vault:audit:${input.eventType}`, async () => {
+    try {
+      await prisma.vaultAuditEvent.create({ data: payload });
+    } catch (err) {
+      console.error('[VaultAudit] Failed to record event:', err);
+    }
+  });
 }

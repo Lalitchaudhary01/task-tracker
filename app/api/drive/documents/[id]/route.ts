@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { measurePerf } from '@/lib/perf';
+import { runAfterResponseSafely } from '@/lib/server-after';
 import { AuthError, requireAuth } from '@/lib/rbac';
 import { PREVIEWABLE_DOCUMENT_MIMES } from '@/features/drive-management/constants';
 import { recordDriveActivityLog } from '@/features/drive-management/lib/audit';
@@ -48,9 +50,11 @@ export async function GET(
       user.workspaceId
     );
 
-    if (!user.isAdmin && user.roleName !== 'ADMIN') {
-      await touchFolderPermissionAccess(user.id, effectivePerm, user.workspaceId);
-    }
+    await runAfterResponseSafely('api:driveDocDownload:audit', async () => {
+      if (!user.isAdmin && user.roleName !== 'ADMIN') {
+        await touchFolderPermissionAccess(user.id, effectivePerm, user.workspaceId);
+      }
+    });
 
     let resolvedStorageKey = doc.storageKey;
     let resolvedMime = doc.mimeType;
@@ -68,13 +72,25 @@ export async function GET(
 
     let fileBytes: Buffer;
     if (doc.storageProvider === 'GOOGLE_DRIVE' && doc.googleFileId && !versionId) {
-      const { accessToken } = await getValidWorkspaceGoogleToken(user.workspaceId);
-      fileBytes = await downloadGoogleDriveFile({
-        token: accessToken,
-        fileId: doc.googleFileId,
-      });
+      fileBytes = await measurePerf(
+        'api:driveGoogleDownload',
+        async () => {
+          const { accessToken } = await getValidWorkspaceGoogleToken(user.workspaceId);
+          return downloadGoogleDriveFile({
+            token: accessToken,
+            fileId: doc.googleFileId!,
+          });
+        },
+        'api',
+        { route: '/api/drive/documents/[id]' }
+      );
     } else if (doc.storageProvider === 'LOCAL_PRIVATE' && resolvedStorageKey) {
-      fileBytes = await readPrivateDriveObject(resolvedStorageKey);
+      fileBytes = await measurePerf(
+        'api:driveLocalDownload',
+        () => readPrivateDriveObject(resolvedStorageKey!),
+        'api',
+        { route: '/api/drive/documents/[id]' }
+      );
     } else {
       return NextResponse.json(
         { error: 'Document file binary is not stored in an active private provider.' },
@@ -88,15 +104,17 @@ export async function GET(
         ? 'inline'
         : 'attachment';
 
-    await recordDriveActivityLog({
-      workspaceId: user.workspaceId,
-      actorId: user.id,
-      action: mode === 'download' ? 'DOCUMENT_DOWNLOADED' : 'DOCUMENT_PREVIEWED',
-      clientId: doc.clientId,
-      folderId: doc.folderId,
-      documentId: doc.id,
-      targetLabel: versionId ? `${doc.name} (version)` : doc.name,
-    });
+    await runAfterResponseSafely('api:driveDocDownload:log', () =>
+      recordDriveActivityLog({
+        workspaceId: user.workspaceId,
+        actorId: user.id,
+        action: mode === 'download' ? 'DOCUMENT_DOWNLOADED' : 'DOCUMENT_PREVIEWED',
+        clientId: doc.clientId,
+        folderId: doc.folderId,
+        documentId: doc.id,
+        targetLabel: versionId ? `${doc.name} (version)` : doc.name,
+      })
+    );
 
     return new NextResponse(new Uint8Array(fileBytes), {
       status: 200,

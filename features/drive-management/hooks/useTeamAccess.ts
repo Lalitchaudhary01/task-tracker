@@ -51,19 +51,28 @@ export function useTeamAccess() {
   const fetchTeam = useCallback(async (activeFilters: TeamAccessFilterState) => {
     setLoading(true);
     setError(null);
-    const [teamRes, overviewRes] = await Promise.all([
-      getTeamAccessAction({ workspaceId: 'default', ...activeFilters }),
-      getDriveOverviewAction(),
-    ]);
+    const teamRes = await getTeamAccessAction({
+      workspaceId: 'default',
+      ...activeFilters,
+    });
     if (teamRes.ok) {
       setData(teamRes.data);
     } else {
       setError(teamRes.error);
     }
-    if (overviewRes.ok) {
-      setIntegration(overviewRes.data.integration);
-    }
     setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void getDriveOverviewAction().then((overviewRes) => {
+      if (active && overviewRes.ok) {
+        setIntegration(overviewRes.data.integration);
+      }
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -114,19 +123,25 @@ export function useTeamAccess() {
   const revokeAllEmployeeGrants = useCallback(
     async (assignmentIds: string[], userId: string) => {
       if (assignmentIds.length === 0) return;
-      for (const assignmentId of assignmentIds) {
-        const res = await revokeFolderPermissionAction({ permissionId: assignmentId });
-        if (!res.ok) {
-          setError(res.error);
-          return;
-        }
+      const results = await Promise.all(
+        assignmentIds.map((assignmentId) =>
+          revokeFolderPermissionAction({ permissionId: assignmentId })
+        )
+      );
+      const failed = results.find((r) => !r.ok);
+      if (failed && !failed.ok) {
+        setError(failed.error);
+        return;
       }
       setNotice(`Revoked ${assignmentIds.length} active folder assignment(s).`);
-      await fetchTeam(filters);
-      const refreshed = await getEmployeeAccessDetailsAction({ userId });
-      if (refreshed.ok) {
-        setEmployeeDetails(refreshed.data);
-      }
+      await Promise.all([
+        fetchTeam(filters),
+        getEmployeeAccessDetailsAction({ userId }).then((refreshed) => {
+          if (refreshed.ok) {
+            setEmployeeDetails(refreshed.data);
+          }
+        }),
+      ]);
     },
     [fetchTeam, filters]
   );

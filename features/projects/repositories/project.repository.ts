@@ -358,6 +358,12 @@ export async function findProjectMemberDetails(
   }));
 }
 
+const EXCLUDE_PERSONAL_DAILY_PROJECT: Prisma.ProjectWhereInput = {
+  NOT: {
+    AND: [{ name: 'My Daily Plan' }, { code: { startsWith: 'DAILY-' } }],
+  },
+};
+
 export async function searchScopedProjects(
   user: AuthUser,
   filters: Required<
@@ -372,6 +378,7 @@ export async function searchScopedProjects(
     AND: [
       baseScope,
       { department: { workspaceId: user.workspaceId } },
+      EXCLUDE_PERSONAL_DAILY_PROJECT,
       ...(filters.status && filters.status !== 'all'
         ? [{ status: filters.status }]
         : []),
@@ -414,6 +421,7 @@ export async function aggregateProjectDashboardData(
     AND: [
       buildProjectScopeWhere(user),
       { department: { workspaceId: user.workspaceId } },
+      EXCLUDE_PERSONAL_DAILY_PROJECT,
     ],
   };
 

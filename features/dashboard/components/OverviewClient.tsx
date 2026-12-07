@@ -21,6 +21,7 @@ import { UserAvatar } from '@/components/common/UserAvatar';
 import { RoleBadge } from '@/components/common/RoleBadge';
 import { ProgressBar } from '@/components/common/ProgressBar';
 import { buildProjectTaskStatsMap, getStatsFromMap } from '@/features/projects/utils/project.utils';
+import { isPersonalDailyPlanProject } from '@/lib/domain-helpers';
 import {
   cn,
   formatMonthDay,
@@ -48,6 +49,11 @@ export function OverviewClient() {
 
   const firstName = currentMember?.name.split(' ')[0] ?? 'User';
 
+  const assignedProjects = useMemo(
+    () => projects.filter((p) => !isPersonalDailyPlanProject(p)),
+    [projects]
+  );
+
   const stats = useMemo(() => {
     const totalTasks = tasks.length;
     let inProgress = 0;
@@ -62,11 +68,11 @@ export function OverviewClient() {
       }
     }
     let activeProjects = 0;
-    for (const p of projects) {
+    for (const p of assignedProjects) {
       if (p.status === 'Active') activeProjects += 1;
     }
     return { totalTasks, inProgress, completed, overdue, activeProjects };
-  }, [tasks, projects]);
+  }, [tasks, assignedProjects]);
 
   const priorityTasks = useMemo(() => {
     const isPersonalView = activeRole === 'EMPLOYEE';
@@ -97,7 +103,7 @@ export function OverviewClient() {
 
   const projectProgressList = useMemo(() => {
     const statsByProject = buildProjectTaskStatsMap(tasks);
-    return projects.slice(0, 6).map((project) => {
+    return assignedProjects.slice(0, 6).map((project) => {
       const s = getStatsFromMap(statsByProject, project.id);
       return {
         project,
@@ -107,7 +113,7 @@ export function OverviewClient() {
         owner: getMemberById(project.ownerId),
       };
     });
-  }, [projects, tasks, getMemberById]);
+  }, [assignedProjects, tasks, getMemberById]);
 
   const tasksHref =
     activeRole === 'EMPLOYEE' ? '/dashboard/my-tasks' : '/dashboard/tasks';
@@ -144,7 +150,7 @@ export function OverviewClient() {
     {
       label: 'Active Projects',
       value: stats.activeProjects,
-      trend: `${projects.length} accessible`,
+      trend: `${assignedProjects.length} accessible`,
       icon: FolderKanban,
       href: '/dashboard/projects',
     },
@@ -201,6 +207,7 @@ export function OverviewClient() {
           {permissions.canCreateProject && (
             <Link
               href="/dashboard/projects"
+              prefetch={false}
               className="inline-flex h-9 items-center gap-1.5 rounded-[10px] border border-slate-200 bg-white px-3.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
             >
               Projects
@@ -220,6 +227,7 @@ export function OverviewClient() {
             <Link
               key={card.label}
               href={card.href}
+              prefetch={false}
               className="group rounded-xl border border-slate-200 bg-white p-4 transition-colors hover:border-slate-300"
             >
               <div className="flex items-center justify-between gap-2">
@@ -272,6 +280,7 @@ export function OverviewClient() {
             </div>
             <Link
               href={tasksHref}
+              prefetch={false}
               className="inline-flex items-center gap-1 text-xs font-medium text-[#635BDB] hover:underline"
             >
               View all
@@ -364,6 +373,7 @@ export function OverviewClient() {
             </div>
             <Link
               href="/dashboard/projects"
+              prefetch={false}
               className="inline-flex items-center gap-1 text-xs font-medium text-[#635BDB] hover:underline"
             >
               All projects
@@ -381,6 +391,7 @@ export function OverviewClient() {
                 <Link
                   key={project.id}
                   href={`/dashboard/projects/${project.id}`}
+                  prefetch={false}
                   className="block px-5 py-3.5 transition-colors hover:bg-slate-50/70"
                 >
                   <div className="flex items-start justify-between gap-2">
@@ -448,6 +459,7 @@ export function OverviewClient() {
             {permissions.canViewAuditLogs && (
               <Link
                 href="/dashboard/audit-logs"
+                prefetch={false}
                 className="text-[11px] font-medium text-[#635BDB] hover:underline"
               >
                 Full audit log
@@ -504,6 +516,7 @@ export function OverviewClient() {
             </div>
             <Link
               href="/dashboard/calendar"
+              prefetch={false}
               className="inline-flex items-center gap-1 text-xs font-medium text-[#635BDB] hover:underline"
             >
               Open calendar

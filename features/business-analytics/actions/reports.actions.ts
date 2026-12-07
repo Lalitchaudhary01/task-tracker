@@ -1,6 +1,6 @@
 'use server';
 
-import { prisma } from '@/lib/prisma';
+import { measurePerf } from '@/lib/perf';
 import { getActionErrorMessage } from '@/lib/rbac';
 import {
   buildAnalyticsPortalAccessContext,
@@ -90,13 +90,7 @@ async function resolveContextAndRange(
   userWorkspaceId: string,
   dateRangeInput?: MisReportRunInput['dateRange']
 ): Promise<{ workspaceName: string; dateRange: AnalyticsDateRange }> {
-  const [ws, defaults] = await Promise.all([
-    prisma.workspaceSettings.findUnique({
-      where: { id: userWorkspaceId },
-      select: { workspaceName: true },
-    }),
-    resolveAnalyticsWorkspaceDefaults(userWorkspaceId),
-  ]);
+  const defaults = await resolveAnalyticsWorkspaceDefaults(userWorkspaceId);
 
   const dateRange = resolveAnalyticsDateRange({
     preset: dateRangeInput?.preset ?? 'THIS_MONTH',
@@ -108,7 +102,7 @@ async function resolveContextAndRange(
   });
 
   return {
-    workspaceName: ws?.workspaceName || 'ArthoVista Workspace',
+    workspaceName: defaults.workspaceName,
     dateRange,
   };
 }
@@ -142,11 +136,17 @@ export async function getMisReportCatalogAction(
 
     return {
       success: true,
-      data: getAuthorizedMisReportCatalog({
-        context,
-        hasFinancePortalAccess,
-        hasHrPortalAccess,
-      }),
+      data: await measurePerf(
+        'ba:misReportCatalog',
+        async () =>
+          getAuthorizedMisReportCatalog({
+            context,
+            hasFinancePortalAccess,
+            hasHrPortalAccess,
+          }),
+        'action',
+        { route: '/analytics/reports' }
+      ),
     };
   } catch (error) {
     return {

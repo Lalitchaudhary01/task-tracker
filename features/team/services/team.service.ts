@@ -1,8 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import { hashPassword } from '@/lib/password';
-import { normalizeLoginRole, type AuthUser } from '@/lib/rbac';
+import { invalidateAuthCache, normalizeLoginRole, type AuthUser } from '@/lib/rbac';
 import { serializeUser } from '@/lib/serializers';
 import { recordAuditLog } from '@/lib/audit';
+import { runAfterResponseSafely } from '@/lib/server-after';
 import {
   computeInitials,
   pickAvatarColor,
@@ -264,18 +265,20 @@ export async function createTeamMemberService(
     return createdUser;
   });
 
-  await recordAuditLog({
-    actor,
-    action: 'USER_CREATED',
-    targetType: 'USER',
-    targetId: created.id,
-    targetLabel: `${created.name} (${created.email})`,
-    metadata: {
-      role: targetRole.name,
-      department: dept.name,
-      loginRole,
-    },
-  });
+  await runAfterResponseSafely('team:createMember:postWrite', () =>
+    recordAuditLog({
+      actor,
+      action: 'USER_CREATED',
+      targetType: 'USER',
+      targetId: created.id,
+      targetLabel: `${created.name} (${created.email})`,
+      metadata: {
+        role: targetRole.name,
+        department: dept.name,
+        loginRole,
+      },
+    })
+  );
 
   return { ok: true, data: serializeUser(created) };
 }
@@ -559,24 +562,30 @@ export async function updateTeamMemberService(
   const statusChanged =
     safeUpdates.status !== undefined && safeUpdates.status !== existing.status;
 
-  await recordAuditLog({
-    actor,
-    action: roleChanged
-      ? 'USER_ROLE_CHANGED'
-      : statusChanged
-      ? updated.status === 'ACTIVE'
-        ? 'USER_ACTIVATED'
-        : 'USER_DEACTIVATED'
-      : 'USER_UPDATED',
-    targetType: 'USER',
-    targetId: updated.id,
-    targetLabel: `${updated.name} (${updated.email})`,
-    metadata: roleChanged
-      ? { previousRole: existing.role.name, newRole: nextRoleName }
-      : statusChanged
-      ? { previousStatus: existing.status, newStatus: updated.status }
-      : {},
-  });
+  if (roleChanged || statusChanged || shouldRevokeSessions) {
+    invalidateAuthCache(updated.id);
+  }
+
+  await runAfterResponseSafely('team:updateMember:postWrite', () =>
+    recordAuditLog({
+      actor,
+      action: roleChanged
+        ? 'USER_ROLE_CHANGED'
+        : statusChanged
+        ? updated.status === 'ACTIVE'
+          ? 'USER_ACTIVATED'
+          : 'USER_DEACTIVATED'
+        : 'USER_UPDATED',
+      targetType: 'USER',
+      targetId: updated.id,
+      targetLabel: `${updated.name} (${updated.email})`,
+      metadata: roleChanged
+        ? { previousRole: existing.role.name, newRole: nextRoleName }
+        : statusChanged
+        ? { previousStatus: existing.status, newStatus: updated.status }
+        : {},
+    })
+  );
 
   return { ok: true, data: serializeUser(updated) };
 }

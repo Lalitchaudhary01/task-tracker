@@ -19,7 +19,7 @@ import {
   PanelLoadingFallback,
 } from '@/components/common/LazyFallback';
 import { canEditTaskItem, isSelfAssignedTask } from '@/lib/auth-client';
-import { todayYmdLocal } from '@/lib/domain-helpers';
+import { isPersonalDailyPlanProject, todayYmdLocal } from '@/lib/domain-helpers';
 import { cn, formatShortDate, isTaskOverdue } from '@/lib/utils';
 import {
   carryForwardTasksAction,
@@ -60,7 +60,7 @@ export function MyDayPlannerClient() {
     openCreateTaskModal,
     openEditTaskModal,
     openTaskDrawer,
-    refreshWorkspace,
+    upsertTasksInState,
     pushToast,
   } = useWorkspace();
 
@@ -69,6 +69,11 @@ export function MyDayPlannerClient() {
 
   const [activeTab, setActiveTab] = useState<'today' | 'history'>('today');
   const [selectedDate, setSelectedDate] = useState(todayYmd);
+  const selectableProjects = useMemo(
+    () => projects.filter((p) => !isPersonalDailyPlanProject(p)),
+    [projects]
+  );
+
   const [quickTitle, setQuickTitle] = useState('');
   const [quickPriority, setQuickPriority] = useState<Priority>('Medium');
   const [quickProjectId, setQuickProjectId] = useState<string>('__personal__');
@@ -77,12 +82,13 @@ export function MyDayPlannerClient() {
   const [quickAdding, setQuickAdding] = useState(false);
 
   const [summary, setSummary] = useState<MyDaySummaryDTO | null>(null);
-  const [loadingSummary, setLoadingSummary] = useState(true);
+  const [loadingSummary, setLoadingSummary] = useState(false);
   const [carryConfirmOpen, setCarryConfirmOpen] = useState(false);
   const [carryTargetDate, setCarryTargetDate] = useState(tomorrowYmd);
   const [carrying, setCarrying] = useState(false);
 
   const loadSummary = useCallback(async () => {
+    setLoadingSummary(true);
     const res = await getMyDaySummaryAction({ date: todayYmd });
     if (res.ok) {
       setSummary(res.data);
@@ -91,9 +97,11 @@ export function MyDayPlannerClient() {
   }, [todayYmd]);
 
   useEffect(() => {
+    if (activeTab !== 'history') return;
     let active = true;
     void Promise.resolve().then(async () => {
       if (!active) return;
+      setLoadingSummary(true);
       const res = await getMyDaySummaryAction({ date: todayYmd });
       if (active && res.ok) {
         setSummary(res.data);
@@ -103,7 +111,7 @@ export function MyDayPlannerClient() {
     return () => {
       active = false;
     };
-  }, [todayYmd, tasks.length]);
+  }, [activeTab, todayYmd, tasks.length]);
 
   const myTasks = useMemo(
     () => tasks.filter((t) => t.assigneeId === currentUserId),
@@ -189,7 +197,9 @@ export function MyDayPlannerClient() {
         setQuickTitle('');
         setQuickMinutes('');
         setQuickNotes('');
-        await loadSummary();
+        if (activeTab === 'history') {
+          await loadSummary();
+        }
       }
     } finally {
       setQuickAdding(false);
@@ -200,16 +210,20 @@ export function MyDayPlannerClient() {
     (task: Task) => {
       const nextStatus: TaskStatus =
         task.status === 'Completed' ? 'Todo' : 'Completed';
-      void updateTaskStatus(task.id, nextStatus).then(() => loadSummary());
+      void updateTaskStatus(task.id, nextStatus).then(() => {
+        if (activeTab === 'history') void loadSummary();
+      });
     },
-    [updateTaskStatus, loadSummary]
+    [activeTab, updateTaskStatus, loadSummary]
   );
 
   const handleChangeStatus = useCallback(
     (taskId: string, status: TaskStatus) => {
-      void updateTaskStatus(taskId, status).then(() => loadSummary());
+      void updateTaskStatus(taskId, status).then(() => {
+        if (activeTab === 'history') void loadSummary();
+      });
     },
-    [updateTaskStatus, loadSummary]
+    [activeTab, updateTaskStatus, loadSummary]
   );
 
   const handleSelectHistoryDate = useCallback((date: string) => {
@@ -230,7 +244,10 @@ export function MyDayPlannerClient() {
         pushToast({ title: res.error, variant: 'danger' });
         return;
       }
-      await Promise.all([refreshWorkspace(), loadSummary()]);
+      upsertTasksInState(res.data.carriedTasks);
+      if (activeTab === 'history') {
+        await loadSummary();
+      }
       pushToast({
         title: `Carried forward ${res.data.carriedTasks.length} unfinished task(s)`,
         description: `Planned for ${formatShortDate(carryTargetDate)} while keeping previous day history intact.`,
@@ -393,7 +410,7 @@ export function MyDayPlannerClient() {
                   className="h-9 sm:col-span-2 rounded-[10px] border border-slate-200 bg-white px-2.5 text-xs text-slate-700"
                 >
                   <option value="__personal__">My Daily Plan</option>
-                  {projects.map((p) => (
+                  {selectableProjects.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name}
                     </option>
