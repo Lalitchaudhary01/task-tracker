@@ -219,10 +219,9 @@ export function LoginClient({
             >
               <div>
                 <strong>Database connection required:</strong> Configure{' '}
-                <code className="font-mono">DATABASE_URL</code> in{' '}
-                <code className="font-mono">.env</code>, run{' '}
-                <code className="font-mono">npx prisma db push</code>, and
-                restart <code className="font-mono">npm run dev</code>.
+                <code className="font-mono">DATABASE_URL</code> (with pooling or{' '}
+                <code className="font-mono">connection_limit=5&amp;pool_timeout=30</code> on serverless)
+                and ensure schema push is complete (<code className="font-mono">npx prisma db push</code>).
               </div>
               <div className="font-mono text-[10px] text-amber-700 break-all">
                 {dbError}

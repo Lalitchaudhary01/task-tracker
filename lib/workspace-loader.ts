@@ -241,13 +241,6 @@ export async function loadWorkspaceBundleForUser(
         departments,
         teams,
         roles,
-        permissionsCatalog,
-        notifications,
-        notes,
-        serializedSettings,
-        recentAuditLogs,
-        recentActivityLogs,
-        financeAccessRow,
       ] = await Promise.all([
         prisma.project.findMany({
           where: buildProjectScopeWhere(user),
@@ -299,6 +292,16 @@ export async function loadWorkspaceBundleForUser(
         loadDepartmentsForRequest(user.workspaceId),
         loadTeamsForRequest(user.workspaceId),
         loadRolesForRequest(),
+      ]);
+
+      const [
+        permissionsCatalog,
+        notifications,
+        notes,
+        serializedSettings,
+        recentActivityLogs,
+        financeAccessRow,
+      ] = await Promise.all([
         loadPermissionsForRequest(),
         prisma.notification.findMany({
           where: { userId: user.id },
@@ -333,46 +336,6 @@ export async function loadWorkspaceBundleForUser(
           take: 150,
         }),
         loadWorkspaceSettingsForRequest(user.workspaceId),
-        user.isAdmin
-          ? prisma.auditLog.findMany({
-              where: buildAuditLogWorkspaceWhere(user.workspaceId),
-              select: {
-                id: true,
-                actorId: true,
-                actorName: true,
-                actorEmail: true,
-                actorRole: true,
-                action: true,
-                targetType: true,
-                targetId: true,
-                targetLabel: true,
-                metadata: true,
-                createdAt: true,
-              },
-              orderBy: { createdAt: 'desc' },
-              take: 40,
-            })
-          : prisma.auditLog.findMany({
-              where: {
-                actorId: user.id,
-                ...buildAuditLogWorkspaceWhere(user.workspaceId),
-              },
-              select: {
-                id: true,
-                actorId: true,
-                actorName: true,
-                actorEmail: true,
-                actorRole: true,
-                action: true,
-                targetType: true,
-                targetId: true,
-                targetLabel: true,
-                metadata: true,
-                createdAt: true,
-              },
-              orderBy: { createdAt: 'desc' },
-              take: 15,
-            }),
         prisma.auditLog.findMany({
           where: {
             targetType: { not: 'AUTH' },
@@ -501,7 +464,7 @@ export async function loadWorkspaceBundleForUser(
       });
 
       const mapAuditLog = (
-        log: (typeof recentAuditLogs)[number]
+        log: (typeof recentActivityLogs)[number]
       ): AuditLogEntry => {
         let metadata: Record<string, unknown> = {};
         if (log.metadata && log.metadata !== '{}') {
@@ -526,7 +489,7 @@ export async function loadWorkspaceBundleForUser(
         };
       };
 
-      const auditLogs: AuditLogEntry[] = recentAuditLogs.map(mapAuditLog);
+      const auditLogs: AuditLogEntry[] = [];
 
       const activities: ActivityLogItem[] = recentActivityLogs
         .map(mapAuditLog)
