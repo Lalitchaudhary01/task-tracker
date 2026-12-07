@@ -150,18 +150,22 @@ export interface AuthScopeRelations {
   directManagerReportIds: Set<string>;
 }
 
+export function createEmptyAuthScopeRelations(): AuthScopeRelations {
+  return {
+    memberProjectIds: new Set<string>(),
+    ownedProjectIds: new Set<string>(),
+    assignedTaskProjectIds: new Set<string>(),
+    directLeadReportIds: new Set<string>(),
+    directManagerReportIds: new Set<string>(),
+  };
+}
+
 export async function loadAuthScopeRelations(
   userId: string,
   isAdmin: boolean
 ): Promise<AuthScopeRelations> {
   if (isAdmin) {
-    return {
-      memberProjectIds: new Set<string>(),
-      ownedProjectIds: new Set<string>(),
-      assignedTaskProjectIds: new Set<string>(),
-      directLeadReportIds: new Set<string>(),
-      directManagerReportIds: new Set<string>(),
-    };
+    return createEmptyAuthScopeRelations();
   }
 
   const [memberships, owned, assigned, leadReports, directReports] =

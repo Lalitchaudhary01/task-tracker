@@ -1,6 +1,5 @@
 'use server';
 
-import { cookies } from 'next/headers';
 import { prisma } from '@/lib/prisma';
 import {
   auditLogFilterSchema,
@@ -24,11 +23,8 @@ import { serializeUser } from '@/lib/serializers';
 import { hashPassword, verifyPassword } from '@/lib/password';
 import { recordAuditLog } from '@/lib/audit';
 import { computeInitials } from '@/lib/domain-helpers';
-import {
-  createSessionToken,
-  SESSION_COOKIE_NAME,
-  SESSION_COOKIE_OPTIONS,
-} from '@/lib/session';
+import { createSessionToken } from '@/lib/session';
+import { setAuthSessionCookie } from '@/features/auth/lib/cookie.service';
 import type {
   ActionResult,
   AuditLogEntry,
@@ -255,8 +251,7 @@ export async function updateMyProfileAction(input: {
     invalidateAuthCache(user.id);
     if (nextPasswordHash) {
       const nextToken = await createSessionToken(updated.id, updated.tokenVersion);
-      const cookieStore = await cookies();
-      cookieStore.set(SESSION_COOKIE_NAME, nextToken, SESSION_COOKIE_OPTIONS);
+      await setAuthSessionCookie(nextToken);
     }
     return { ok: true, data: serializeUser(updated) };
   } catch (err) {

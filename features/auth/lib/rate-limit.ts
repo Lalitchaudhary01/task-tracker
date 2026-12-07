@@ -11,10 +11,11 @@ const WINDOW_MS = 10 * 60_000;
 const WINDOW_SECONDS = Math.ceil(WINDOW_MS / 1000);
 const MAX_ATTEMPTS_PER_ACCOUNT_CTX = 8;
 const MAX_ATTEMPTS_PER_IP = 30;
+const MAX_REGISTRATIONS_PER_IP = 15;
 const MAX_STORE_KEYS = 2000;
 
 /**
- * Process-local sliding-window login throttle (Next.js + PostgreSQL architecture,
+ * Process-local sliding-window auth throttle (Next.js + PostgreSQL architecture,
  * zero external Redis/cache dependencies).
  */
 const memoryStore = new Map<string, { count: number; resetAt: number }>();
@@ -64,7 +65,7 @@ function incrementMemoryKey(
   return existing;
 }
 
-function buildKeys(normalizedEmail: string, fingerprint: string) {
+function buildLoginKeys(normalizedEmail: string, fingerprint: string) {
   const acctHash = hashContextValue(normalizedEmail);
   return {
     accountContextKey: `rl:login:acct:${acctHash}:${fingerprint}`,
@@ -72,12 +73,16 @@ function buildKeys(normalizedEmail: string, fingerprint: string) {
   };
 }
 
+function buildRegistrationKey(fingerprint: string): string {
+  return `rl:reg:ip:${fingerprint}`;
+}
+
 export async function checkLoginThrottle(
   normalizedEmail: string,
   fingerprint?: string
 ): Promise<LoginRateLimitResult> {
   const fp = fingerprint ?? (await getLoginRequestFingerprint());
-  const { accountContextKey, ipKey } = buildKeys(normalizedEmail, fp);
+  const { accountContextKey, ipKey } = buildLoginKeys(normalizedEmail, fp);
   const now = Date.now();
   const acctCount = readMemoryCount(accountContextKey, now);
   const ipCount = readMemoryCount(ipKey, now);
@@ -99,7 +104,7 @@ export async function recordLoginFailure(
   fingerprint?: string
 ): Promise<void> {
   const fp = fingerprint ?? (await getLoginRequestFingerprint());
-  const { accountContextKey, ipKey } = buildKeys(normalizedEmail, fp);
+  const { accountContextKey, ipKey } = buildLoginKeys(normalizedEmail, fp);
   const now = Date.now();
   incrementMemoryKey(accountContextKey, now);
   incrementMemoryKey(ipKey, now);
@@ -110,8 +115,34 @@ export async function clearLoginThrottle(
   fingerprint?: string
 ): Promise<void> {
   const fp = fingerprint ?? (await getLoginRequestFingerprint());
-  const { accountContextKey } = buildKeys(normalizedEmail, fp);
+  const { accountContextKey } = buildLoginKeys(normalizedEmail, fp);
   memoryStore.delete(accountContextKey);
+}
+
+export async function checkRegistrationThrottle(
+  fingerprint?: string
+): Promise<LoginRateLimitResult> {
+  const fp = fingerprint ?? (await getLoginRequestFingerprint());
+  const regKey = buildRegistrationKey(fp);
+  const now = Date.now();
+  const count = readMemoryCount(regKey, now);
+  const entry = memoryStore.get(regKey);
+  const retryAfterSeconds = entry
+    ? Math.max(1, Math.ceil((entry.resetAt - now) / 1000))
+    : WINDOW_SECONDS;
+
+  return {
+    allowed: count < MAX_REGISTRATIONS_PER_IP,
+    retryAfterSeconds,
+    backend: 'memory',
+  };
+}
+
+export async function recordRegistrationAttempt(
+  fingerprint?: string
+): Promise<void> {
+  const fp = fingerprint ?? (await getLoginRequestFingerprint());
+  incrementMemoryKey(buildRegistrationKey(fp), Date.now());
 }
 
 export function resetInMemoryLoginThrottleForTests(): void {

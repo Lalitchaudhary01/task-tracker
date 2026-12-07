@@ -3,6 +3,8 @@ import { cache } from 'react';
 
 export const SESSION_COOKIE_NAME = 'arthovista_session';
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
+const MAX_SESSION_TOKEN_LENGTH = 2048;
+const SESSION_ISSUER = 'arthovista';
 
 function getSecret(): string {
   const secret = process.env.AUTH_SECRET;
@@ -19,6 +21,9 @@ export interface SessionPayload {
   userId: string;
   tokenVersion: number;
   exp: number;
+  iat?: number;
+  typ?: 'session';
+  iss?: string;
 }
 
 function toBase64Url(bytes: Uint8Array): string {
@@ -30,7 +35,8 @@ function toBase64Url(bytes: Uint8Array): string {
 }
 
 function fromBase64Url(str: string): Uint8Array {
-  const padded = str.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((str.length + 3) % 4);
+  const padded =
+    str.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((str.length + 3) % 4);
   const binary = atob(padded);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) {
@@ -65,10 +71,14 @@ export async function createSessionToken(
 ): Promise<string> {
   const safeTokenVersion =
     Number.isInteger(tokenVersion) && tokenVersion >= 1 ? tokenVersion : 1;
+  const nowSec = Math.floor(Date.now() / 1000);
   const payload: SessionPayload = {
     userId,
     tokenVersion: safeTokenVersion,
-    exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS,
+    iat: nowSec,
+    exp: nowSec + SESSION_TTL_SECONDS,
+    typ: 'session',
+    iss: SESSION_ISSUER,
   };
   const encoded = toBase64Url(textEncoder.encode(JSON.stringify(payload)));
   const key = await importHmacKey();
@@ -83,8 +93,10 @@ export async function createSessionToken(
 export async function verifySessionToken(
   token: string | undefined | null
 ): Promise<SessionPayload | null> {
-  if (!token || !token.includes('.')) return null;
-  const [encoded, sigB64] = token.split('.');
+  if (!token || token.length > MAX_SESSION_TOKEN_LENGTH) return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, sigB64] = parts;
   if (!encoded || !sigB64) return null;
 
   try {
@@ -101,11 +113,16 @@ export async function verifySessionToken(
     const payloadJson = new TextDecoder().decode(fromBase64Url(encoded));
     const parsed = JSON.parse(payloadJson) as SessionPayload;
     if (
-      !parsed.userId ||
+      typeof parsed.userId !== 'string' ||
+      parsed.userId.length === 0 ||
+      parsed.userId.length > 128 ||
       typeof parsed.exp !== 'number' ||
+      !Number.isFinite(parsed.exp) ||
       typeof parsed.tokenVersion !== 'number' ||
       !Number.isInteger(parsed.tokenVersion) ||
-      parsed.tokenVersion < 1
+      parsed.tokenVersion < 1 ||
+      (parsed.typ !== undefined && parsed.typ !== 'session') ||
+      (parsed.iss !== undefined && parsed.iss !== SESSION_ISSUER)
     ) {
       return null;
     }
@@ -131,4 +148,3 @@ export const SESSION_COOKIE_OPTIONS = {
   secure: process.env.NODE_ENV === 'production',
   maxAge: SESSION_TTL_SECONDS,
 };
-

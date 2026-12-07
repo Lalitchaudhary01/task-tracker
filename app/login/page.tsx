@@ -2,21 +2,8 @@ import React, { Suspense } from 'react';
 import { redirect } from 'next/navigation';
 import { LoginClient } from '@/features/auth';
 import { getAuthStatusAction } from '@/features/auth/actions/auth.actions';
+import { sanitizePostLoginRedirect } from '@/features/auth/utils/auth.utils';
 import { WorkspaceProvider } from '@/features/providers';
-
-function resolveSafeNextRedirect(raw?: string): string {
-  if (
-    raw &&
-    (raw.startsWith('/dashboard') ||
-      raw.startsWith('/admin') ||
-      raw.startsWith('/finance') ||
-      raw.startsWith('/hr') ||
-      raw.startsWith('/analytics'))
-  ) {
-    return raw;
-  }
-  return '/dashboard';
-}
 
 async function LoginGateInner({
   searchParams,
@@ -29,7 +16,7 @@ async function LoginGateInner({
   ]);
 
   if (status.authenticated) {
-    redirect(resolveSafeNextRedirect(params.next));
+    redirect(sanitizePostLoginRedirect(params.next));
   }
 
   return (
