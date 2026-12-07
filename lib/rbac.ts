@@ -67,7 +67,7 @@ export interface TaskScopeTarget {
   taskSource?: string | null;
 }
 
-const AUTH_CACHE_TTL_MS = 15000;
+const AUTH_CACHE_TTL_MS = 5000;
 
 const globalForAuthCache = globalThis as unknown as {
   __arthovistaAuthCache?: Map<string, { user: AuthUser; expiresAt: number }>;
@@ -488,37 +488,26 @@ export const getAuthenticatedUser = cache(
     const authCache = getAuthCache();
     const cached = authCache.get(session.userId);
     if (cached && cached.expiresAt > Date.now()) {
-      // Lightweight single-row revocation check when warm cache hits
-      const qStart = performance.now();
-      const dbState = await prisma.user.findUnique({
-        where: { id: session.userId },
-        select: { status: true, deletedAt: true, tokenVersion: true },
-      });
-      const queryDurationMs = performance.now() - qStart;
-
-      if (!isSessionStateValid(session, dbState)) {
+      if (!isSessionStateValid(session, cached.user)) {
         invalidateAuthCache(session.userId);
         return null;
       }
 
-      if (cached.user.tokenVersion === dbState?.tokenVersion) {
-        recordPerfMetric(
-          'auth:getAuthenticatedUser',
-          authVerificationDurationMs + queryDurationMs,
-          {
-            category: 'auth',
-            ok: true,
-            breakdown: {
-              authVerificationDurationMs,
-              queryCount: 1,
-              queryDurationMs,
-              cacheHit: true,
-            },
-          }
-        );
-        return cached.user;
-      }
-      invalidateAuthCache(session.userId);
+      recordPerfMetric(
+        'auth:getAuthenticatedUser',
+        authVerificationDurationMs,
+        {
+          category: 'auth',
+          ok: true,
+          breakdown: {
+            authVerificationDurationMs,
+            queryCount: 0,
+            queryDurationMs: 0,
+            cacheHit: true,
+          },
+        }
+      );
+      return cached.user;
     }
 
     // Cache miss or tokenVersion bump: single-query loadAuthUserById
