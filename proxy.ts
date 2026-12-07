@@ -21,7 +21,15 @@ export async function proxy(request: NextRequest) {
     }
   }
 
-  return NextResponse.next();
+  const requestHeaders = new Headers(request.headers);
+  const traceId = requestHeaders.get('x-trace-id') || crypto.randomUUID().slice(0, 8);
+  requestHeaders.set('x-trace-id', traceId);
+
+  const response = NextResponse.next({
+    request: { headers: requestHeaders },
+  });
+  response.headers.set('x-trace-id', traceId);
+  return response;
 }
 
 export const config = {

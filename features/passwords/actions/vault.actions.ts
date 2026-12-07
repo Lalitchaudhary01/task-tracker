@@ -46,58 +46,115 @@ import type {
 
 const WORKSPACE_ID = 'default';
 
+interface ConsolidatedVaultBootstrapRow {
+  kdfSalt: string | null;
+  kdfMemoryKiB: number | null;
+  kdfIterations: number | null;
+  kdfParallelism: number | null;
+  keyVersion: number | null;
+  publicKey: string | null;
+  encryptedPrivateKey: string | null;
+  privateKeyIv: string | null;
+  privateKeyTag: string | null;
+  failedAttempts: number | null;
+  lockedUntil: Date | string | null;
+  inactivityMinutes: number | null;
+  legacyTotalCount: number;
+  legacyUnmigratedCount: number;
+  migrationStatus: string | null;
+  migrationCompletedAt: Date | string | null;
+  totpEnabled: boolean | null;
+  totpWorkspaceId: string | null;
+}
+
 export async function getVaultBootstrapAction(): Promise<ActionResult<VaultBootstrapInfo>> {
+  let authDurationMs = 0;
+  let queryDurationMs = 0;
   return measurePerf(
     'vault:bootstrap',
     async () => {
       try {
+        const authStart = performance.now();
         const user = await requireAuth();
+        authDurationMs = performance.now() - authStart;
+
         const workspaceId = user.workspaceId || WORKSPACE_ID;
-        const [account, legacyTotalCount, legacyUnmigratedCount, migrationState, totpSecurity] =
-          await Promise.all([
-            prisma.vaultAccount.findUnique({ where: { userId: user.id } }),
-            prisma.passwordEntry.count({ where: { userId: user.id } }),
-            prisma.passwordEntry.count({ where: { userId: user.id, migratedAt: null } }),
-            prisma.vaultMigrationState.findUnique({ where: { userId: user.id } }),
-            prisma.userTotpSecurity.findUnique({
-              where: { userId: user.id },
-              select: { isEnabled: true, workspaceId: true },
-            }),
-          ]);
+        const qStart = performance.now();
+        const [row] = await prisma.$queryRaw<ConsolidatedVaultBootstrapRow[]>`
+          SELECT
+            va."kdfSalt",
+            va."kdfMemoryKiB",
+            va."kdfIterations",
+            va."kdfParallelism",
+            va."keyVersion",
+            va."publicKey",
+            va."encryptedPrivateKey",
+            va."privateKeyIv",
+            va."privateKeyTag",
+            va."failedAttempts",
+            va."lockedUntil",
+            va."inactivityMinutes",
+            (SELECT COUNT(*)::int FROM "PasswordEntry" pe WHERE pe."userId" = ${user.id}) AS "legacyTotalCount",
+            (SELECT COUNT(*)::int FROM "PasswordEntry" pe WHERE pe."userId" = ${user.id} AND pe."migratedAt" IS NULL) AS "legacyUnmigratedCount",
+            vms."status" AS "migrationStatus",
+            vms."completedAt" AS "migrationCompletedAt",
+            uts."isEnabled" AS "totpEnabled",
+            uts."workspaceId" AS "totpWorkspaceId"
+          FROM (SELECT ${user.id}::text AS "uid") target
+          LEFT JOIN "VaultAccount" va ON va."userId" = target."uid"
+          LEFT JOIN "VaultMigrationState" vms ON vms."userId" = target."uid"
+          LEFT JOIN "UserTotpSecurity" uts ON uts."userId" = target."uid"
+          LIMIT 1
+        `;
+        queryDurationMs = performance.now() - qStart;
+
+        const hasAccount = Boolean(row?.kdfSalt);
+        const legacyTotalCount = Number(row?.legacyTotalCount ?? 0);
+        const legacyUnmigratedCount = Number(row?.legacyUnmigratedCount ?? 0);
+        const lockedUntilIso =
+          row?.lockedUntil instanceof Date
+            ? row.lockedUntil.toISOString()
+            : row?.lockedUntil
+              ? new Date(row.lockedUntil).toISOString()
+              : null;
+        const migrationCompletedIso =
+          row?.migrationCompletedAt instanceof Date
+            ? row.migrationCompletedAt.toISOString()
+            : row?.migrationCompletedAt
+              ? new Date(row.migrationCompletedAt).toISOString()
+              : null;
 
         const encConfig = inspectTotpEncryptionConfig();
 
         return {
           ok: true,
           data: {
-            initialized: Boolean(account),
-            kdfParams: account
+            initialized: hasAccount,
+            kdfParams: hasAccount
               ? {
                   algorithm: 'argon2id',
-                  salt: account.kdfSalt,
-                  memoryKiB: account.kdfMemoryKiB,
-                  iterations: account.kdfIterations,
-                  parallelism: account.kdfParallelism,
-                  keyVersion: account.keyVersion,
+                  salt: row!.kdfSalt!,
+                  memoryKiB: Number(row!.kdfMemoryKiB),
+                  iterations: Number(row!.kdfIterations),
+                  parallelism: Number(row!.kdfParallelism),
+                  keyVersion: Number(row!.keyVersion),
                 }
               : null,
-            hasKeyPair: Boolean(account?.publicKey && account?.encryptedPrivateKey),
-            encryptedPrivateKey: account?.encryptedPrivateKey ?? '',
-            privateKeyIv: account?.privateKeyIv ?? '',
-            privateKeyTag: account?.privateKeyTag ?? '',
-            failedAttempts: account?.failedAttempts ?? 0,
-            lockedUntil: account?.lockedUntil ? account.lockedUntil.toISOString() : null,
-            inactivityMinutes: account?.inactivityMinutes ?? 15,
+            hasKeyPair: Boolean(row?.publicKey && row?.encryptedPrivateKey),
+            encryptedPrivateKey: row?.encryptedPrivateKey ?? '',
+            privateKeyIv: row?.privateKeyIv ?? '',
+            privateKeyTag: row?.privateKeyTag ?? '',
+            failedAttempts: Number(row?.failedAttempts ?? 0),
+            lockedUntil: lockedUntilIso,
+            inactivityMinutes: Number(row?.inactivityMinutes ?? 15),
             legacyUnmigratedCount,
             legacyTotalCount,
             migrationStatus:
-              (migrationState?.status as VaultBootstrapInfo['migrationStatus']) ??
+              (row?.migrationStatus as VaultBootstrapInfo['migrationStatus']) ??
               (legacyUnmigratedCount > 0 ? 'PENDING' : 'NONE'),
-            migrationCompletedAt: migrationState?.completedAt
-              ? migrationState.completedAt.toISOString()
-              : null,
+            migrationCompletedAt: migrationCompletedIso,
             totpEnabled: Boolean(
-              totpSecurity?.isEnabled && totpSecurity.workspaceId === workspaceId
+              row?.totpEnabled && row?.totpWorkspaceId === workspaceId
             ),
             totpConfigured: encConfig.configured,
           },
@@ -110,7 +167,12 @@ export async function getVaultBootstrapAction(): Promise<ActionResult<VaultBoots
       }
     },
     'action',
-    { route: '/dashboard/passwords' }
+    () => ({
+      route: '/dashboard/passwords',
+      authVerificationDurationMs: authDurationMs,
+      queryDurationMs,
+      queryCount: 1,
+    })
   );
 }
 

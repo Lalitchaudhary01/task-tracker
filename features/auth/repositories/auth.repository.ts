@@ -1,6 +1,10 @@
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { AUTH_USER_SELECT, type AuthUserDbRow } from '@/lib/rbac';
+import {
+  AUTH_USER_SELECT,
+  type AuthScopeRelations,
+  type AuthUserDbRow,
+} from '@/lib/rbac';
 
 export type AuthDbClient = Prisma.TransactionClient | typeof prisma;
 
@@ -28,6 +32,176 @@ export async function findUserForLoginByEmail(
     where: { email },
     select: AUTH_LOGIN_USER_SELECT,
   });
+}
+
+interface ConsolidatedLoginRow {
+  id: string;
+  workspaceId: string;
+  name: string;
+  email: string;
+  passwordHash: string;
+  loginRole: string;
+  roleTitle: string;
+  roleId: string;
+  roleName: string;
+  roleIsAdmin: boolean;
+  roleIsSystem: boolean;
+  departmentId: string;
+  departmentName: string;
+  teamId: string | null;
+  managerId: string | null;
+  teamLeadId: string | null;
+  employeeCode: string | null;
+  employmentType: string;
+  phone: string;
+  onboardingStatus: string;
+  offboardedAt: Date | string | null;
+  deletedAt: Date | string | null;
+  tokenVersion: number;
+  status: string;
+  availability: string;
+  avatarColor: string;
+  initials: string;
+  location: string;
+  joinedDate: string;
+  bio: string;
+  permissions: string[] | null;
+  memberProjectIds: string[] | null;
+  ownedProjectIds: string[] | null;
+  assignedTaskProjectIds: string[] | null;
+  directLeadReportIds: string[] | null;
+  directManagerReportIds: string[] | null;
+}
+
+/**
+ * Fetches login credentials, role/permissions, department, and non-admin RBAC
+ * scope relations in a single SQL query instead of 5-6 sequential Prisma round-trips.
+ */
+export async function findUserWithScopesForLoginByEmail(email: string): Promise<{
+  user: AuthLoginUserRow;
+  scopes: AuthScopeRelations;
+} | null> {
+  const [row] = await prisma.$queryRaw<ConsolidatedLoginRow[]>`
+    SELECT
+      u."id",
+      u."workspaceId",
+      u."name",
+      u."email",
+      u."passwordHash",
+      u."loginRole",
+      u."roleTitle",
+      u."roleId",
+      r."name" AS "roleName",
+      r."isAdmin" AS "roleIsAdmin",
+      r."isSystem" AS "roleIsSystem",
+      u."departmentId",
+      d."name" AS "departmentName",
+      u."teamId",
+      u."managerId",
+      u."teamLeadId",
+      u."employeeCode",
+      u."employmentType",
+      u."phone",
+      u."onboardingStatus",
+      u."offboardedAt",
+      u."deletedAt",
+      u."tokenVersion",
+      u."status",
+      u."availability",
+      u."avatarColor",
+      u."initials",
+      u."location",
+      u."joinedDate",
+      u."bio",
+      COALESCE(
+        (
+          SELECT ARRAY_AGG(p."key")
+          FROM "RolePermission" rp
+          JOIN "Permission" p ON p."id" = rp."permissionId"
+          WHERE rp."roleId" = u."roleId"
+        ),
+        ARRAY[]::text[]
+      ) AS "permissions",
+      CASE WHEN (r."isAdmin" OR r."name" = 'ADMIN') THEN ARRAY[]::text[]
+        ELSE COALESCE((SELECT ARRAY_AGG(pm."projectId") FROM "ProjectMember" pm WHERE pm."userId" = u."id"), ARRAY[]::text[])
+      END AS "memberProjectIds",
+      CASE WHEN (r."isAdmin" OR r."name" = 'ADMIN') THEN ARRAY[]::text[]
+        ELSE COALESCE((SELECT ARRAY_AGG(pr."id") FROM "Project" pr WHERE pr."ownerId" = u."id"), ARRAY[]::text[])
+      END AS "ownedProjectIds",
+      CASE WHEN (r."isAdmin" OR r."name" = 'ADMIN') THEN ARRAY[]::text[]
+        ELSE COALESCE((SELECT ARRAY_AGG(DISTINCT tk."projectId") FROM "Task" tk WHERE tk."assigneeId" = u."id"), ARRAY[]::text[])
+      END AS "assignedTaskProjectIds",
+      CASE WHEN (r."isAdmin" OR r."name" = 'ADMIN') THEN ARRAY[]::text[]
+        ELSE COALESCE((SELECT ARRAY_AGG(tl."id") FROM "User" tl WHERE tl."teamLeadId" = u."id"), ARRAY[]::text[])
+      END AS "directLeadReportIds",
+      CASE WHEN (r."isAdmin" OR r."name" = 'ADMIN') THEN ARRAY[]::text[]
+        ELSE COALESCE((SELECT ARRAY_AGG(mg."id") FROM "User" mg WHERE mg."managerId" = u."id"), ARRAY[]::text[])
+      END AS "directManagerReportIds"
+    FROM "User" u
+    JOIN "Role" r ON r."id" = u."roleId"
+    JOIN "Department" d ON d."id" = u."departmentId"
+    WHERE u."email" = ${email}
+    LIMIT 1
+  `;
+
+  if (!row) return null;
+
+  return {
+    user: {
+      id: row.id,
+      workspaceId: row.workspaceId,
+      name: row.name,
+      email: row.email,
+      passwordHash: row.passwordHash,
+      loginRole: row.loginRole,
+      roleTitle: row.roleTitle,
+      roleId: row.roleId,
+      departmentId: row.departmentId,
+      teamId: row.teamId,
+      managerId: row.managerId,
+      teamLeadId: row.teamLeadId,
+      employeeCode: row.employeeCode,
+      employmentType: row.employmentType,
+      phone: row.phone,
+      onboardingStatus: row.onboardingStatus,
+      offboardedAt:
+        row.offboardedAt instanceof Date
+          ? row.offboardedAt
+          : row.offboardedAt
+            ? new Date(row.offboardedAt)
+            : null,
+      deletedAt:
+        row.deletedAt instanceof Date
+          ? row.deletedAt
+          : row.deletedAt
+            ? new Date(row.deletedAt)
+            : null,
+      tokenVersion: row.tokenVersion,
+      status: row.status,
+      availability: row.availability,
+      avatarColor: row.avatarColor,
+      initials: row.initials,
+      location: row.location,
+      joinedDate: row.joinedDate,
+      bio: row.bio,
+      role: {
+        name: row.roleName,
+        isAdmin: row.roleIsAdmin,
+        isSystem: row.roleIsSystem,
+        rolePermissions: (row.permissions ?? []).map((key) => ({
+          permission: { key },
+        })),
+      },
+      department: { name: row.departmentName },
+    },
+    scopes: {
+      memberProjectIds: new Set(row.memberProjectIds ?? []),
+      ownedProjectIds: new Set(row.ownedProjectIds ?? []),
+      assignedTaskProjectIds: new Set(row.assignedTaskProjectIds ?? []),
+      directLeadReportIds: new Set(row.directLeadReportIds ?? []),
+      directManagerReportIds: new Set(row.directManagerReportIds ?? []),
+    },
+  };
 }
 
 export async function findUserIdByEmail(

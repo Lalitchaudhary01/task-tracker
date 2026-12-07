@@ -391,6 +391,7 @@ export async function loadAuthUserById(userId: string): Promise<AuthUser | null>
       return null;
     }
 
+    const serStart = performance.now();
     const authUser = hydrateAuthUserFromDbRow(
       {
         id: row.id,
@@ -443,12 +444,14 @@ export async function loadAuthUserById(userId: string): Promise<AuthUser | null>
     );
 
     setAuthCache(authUser);
+    const serializationDurationMs = performance.now() - serStart;
     recordPerfMetric('auth:loadUserById', performance.now() - start, {
       category: 'auth',
       ok: true,
       breakdown: {
         queryCount: 1,
         queryDurationMs,
+        serializationDurationMs,
         cacheHit: false,
       },
     });

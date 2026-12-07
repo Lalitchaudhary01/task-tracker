@@ -1,7 +1,10 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+
 const DEFAULT_SLOW_ACTION_MS = Number(process.env.PERF_SLOW_ACTION_MS || 800);
 const DEFAULT_SLOW_QUERY_MS = Number(process.env.PERF_SLOW_QUERY_MS || 500);
 
 export interface PerfBreakdown {
+  traceId?: string;
   requestId?: string;
   route?: string;
   dbConnectionDurationMs?: number;
@@ -13,6 +16,49 @@ export interface PerfBreakdown {
   serializationDurationMs?: number;
   cacheHit?: boolean;
   coldWarm?: 'cold' | 'warm';
+}
+
+export interface PerfTraceContext {
+  traceId: string;
+  requestId: string;
+  route?: string;
+}
+
+const globalForPerfTrace = globalThis as unknown as {
+  __arthovistaPerfTraceStorage?: AsyncLocalStorage<PerfTraceContext>;
+};
+
+function getPerfTraceStorage(): AsyncLocalStorage<PerfTraceContext> {
+  if (!globalForPerfTrace.__arthovistaPerfTraceStorage) {
+    globalForPerfTrace.__arthovistaPerfTraceStorage =
+      new AsyncLocalStorage<PerfTraceContext>();
+  }
+  return globalForPerfTrace.__arthovistaPerfTraceStorage;
+}
+
+export function createPerfRequestId(): string {
+  try {
+    return crypto.randomUUID().slice(0, 8);
+  } catch {
+    return Math.random().toString(36).slice(2, 10);
+  }
+}
+
+export function getPerfTraceContext(): PerfTraceContext | undefined {
+  return getPerfTraceStorage().getStore();
+}
+
+export function runWithPerfTrace<T>(
+  input: { traceId?: string; requestId?: string; route?: string },
+  fn: () => Promise<T>
+): Promise<T> {
+  const existing = getPerfTraceStorage().getStore();
+  const nextContext: PerfTraceContext = {
+    traceId: input.traceId || existing?.traceId || createPerfRequestId(),
+    requestId: input.requestId || existing?.requestId || createPerfRequestId(),
+    route: input.route || existing?.route,
+  };
+  return getPerfTraceStorage().run(nextContext, fn);
 }
 
 export interface PerfSample extends PerfBreakdown {
@@ -60,14 +106,6 @@ function classifyColdWarm(
   return 'warm';
 }
 
-export function createPerfRequestId(): string {
-  try {
-    return crypto.randomUUID().slice(0, 8);
-  } catch {
-    return Math.random().toString(36).slice(2, 10);
-  }
-}
-
 function roundMs(value: number | undefined): number | undefined {
   if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
   return Math.round(value * 10) / 10;
@@ -77,6 +115,7 @@ function formatBreakdownSummary(breakdown?: PerfBreakdown): string {
   if (!breakdown) return '';
   const parts: string[] = [];
   if (breakdown.coldWarm) parts.push(`state=${breakdown.coldWarm}`);
+  if (breakdown.traceId) parts.push(`trace=${breakdown.traceId}`);
   if (breakdown.requestId) parts.push(`req=${breakdown.requestId}`);
   if (breakdown.route) parts.push(`route=${breakdown.route}`);
   if (typeof breakdown.queryCount === 'number') parts.push(`queries=${breakdown.queryCount}`);
@@ -124,8 +163,14 @@ export function recordPerfMetric(
   const category = options.category ?? 'action';
   const ok = options.ok ?? true;
   const roundedMs = Math.round(durationMs * 10) / 10;
-  const b = options.breakdown;
-  const coldWarm = classifyColdWarm(operation, b?.coldWarm);
+  const store = getPerfTraceStorage().getStore();
+  const b: PerfBreakdown = {
+    ...(store?.traceId ? { traceId: store.traceId } : {}),
+    ...(store?.requestId ? { requestId: store.requestId } : {}),
+    ...(store?.route ? { route: store.route } : {}),
+    ...(options.breakdown ?? {}),
+  };
+  const coldWarm = classifyColdWarm(operation, b.coldWarm);
 
   const sample: PerfSample = {
     operation,
@@ -134,28 +179,29 @@ export function recordPerfMetric(
     category,
     coldWarm,
     timestamp: new Date().toISOString(),
-    ...(b?.requestId ? { requestId: b.requestId } : {}),
-    ...(b?.route ? { route: b.route } : {}),
-    ...(typeof b?.dbConnectionDurationMs === 'number'
+    ...(b.traceId ? { traceId: b.traceId } : {}),
+    ...(b.requestId ? { requestId: b.requestId } : {}),
+    ...(b.route ? { route: b.route } : {}),
+    ...(typeof b.dbConnectionDurationMs === 'number'
       ? { dbConnectionDurationMs: roundMs(b.dbConnectionDurationMs) }
       : {}),
-    ...(typeof b?.queryDurationMs === 'number'
+    ...(typeof b.queryDurationMs === 'number'
       ? { queryDurationMs: roundMs(b.queryDurationMs) }
       : {}),
-    ...(typeof b?.queryCount === 'number' ? { queryCount: b.queryCount } : {}),
-    ...(typeof b?.authVerificationDurationMs === 'number'
+    ...(typeof b.queryCount === 'number' ? { queryCount: b.queryCount } : {}),
+    ...(typeof b.authVerificationDurationMs === 'number'
       ? { authVerificationDurationMs: roundMs(b.authVerificationDurationMs) }
       : {}),
-    ...(typeof b?.rbacDurationMs === 'number'
+    ...(typeof b.rbacDurationMs === 'number'
       ? { rbacDurationMs: roundMs(b.rbacDurationMs) }
       : {}),
-    ...(typeof b?.serviceDurationMs === 'number'
+    ...(typeof b.serviceDurationMs === 'number'
       ? { serviceDurationMs: roundMs(b.serviceDurationMs) }
       : {}),
-    ...(typeof b?.serializationDurationMs === 'number'
+    ...(typeof b.serializationDurationMs === 'number'
       ? { serializationDurationMs: roundMs(b.serializationDurationMs) }
       : {}),
-    ...(typeof b?.cacheHit === 'boolean' ? { cacheHit: b.cacheHit } : {}),
+    ...(typeof b.cacheHit === 'boolean' ? { cacheHit: b.cacheHit } : {}),
   };
 
   const buffer = getPerfBuffer();
@@ -185,6 +231,18 @@ export async function measurePerf<T>(
   category: PerfSample['category'] = 'action',
   breakdown?: PerfBreakdown | (() => PerfBreakdown | undefined)
 ): Promise<T> {
+  const existing = getPerfTraceStorage().getStore();
+  if (!existing) {
+    const initialContext: PerfTraceContext = {
+      traceId: createPerfRequestId(),
+      requestId: createPerfRequestId(),
+      route: typeof breakdown === 'object' ? breakdown?.route : undefined,
+    };
+    return getPerfTraceStorage().run(initialContext, () =>
+      measurePerf(operation, fn, category, breakdown)
+    );
+  }
+
   const start = performance.now();
   let ok = true;
   try {

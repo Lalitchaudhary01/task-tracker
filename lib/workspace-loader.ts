@@ -2,8 +2,6 @@ import { cache } from 'react';
 import { recordPerfMetric } from '@/lib/perf';
 import { prisma } from '@/lib/prisma';
 import {
-  buildProjectScopeWhere,
-  buildTaskScopeWhere,
   canAccessProject,
   canAccessTask,
   hasPermission,
@@ -14,6 +12,9 @@ import {
   serializeProject,
   serializeSlimTask,
   serializeUser,
+  type DbProjectWithMembers,
+  type DbSlimTaskRow,
+  type DbUserWithRelations,
 } from '@/lib/serializers';
 import type {
   ActivityLogItem,
@@ -186,45 +187,6 @@ export const loadPermissionsForRequest = cache(
     }));
   }
 );
-
-const WORKSPACE_USER_SELECT = {
-  id: true,
-  workspaceId: true,
-  name: true,
-  email: true,
-  loginRole: true,
-  roleTitle: true,
-  roleId: true,
-  departmentId: true,
-  teamId: true,
-  managerId: true,
-  teamLeadId: true,
-  employeeCode: true,
-  employmentType: true,
-  phone: true,
-  onboardingStatus: true,
-  offboardedAt: true,
-  deletedAt: true,
-  tokenVersion: true,
-  status: true,
-  availability: true,
-  avatarColor: true,
-  initials: true,
-  location: true,
-  joinedDate: true,
-  bio: true,
-  role: {
-    select: {
-      id: true,
-      name: true,
-      isAdmin: true,
-    },
-  },
-  department: { select: { id: true, name: true } },
-  team: { select: { id: true, name: true } },
-  manager: { select: { id: true, name: true } },
-  teamLead: { select: { id: true, name: true } },
-} as const;
 
 interface ConsolidatedWorkspaceMetaRow {
   departments: DepartmentItem[];
@@ -540,6 +502,287 @@ const loadWorkspaceUserFeeds = cache(
   }
 );
 
+interface RawWorkspaceUserRow {
+  id: string;
+  workspaceId: string;
+  name: string;
+  email: string;
+  loginRole: string | null;
+  roleTitle: string;
+  roleId: string;
+  role: { id: string; name: string; isAdmin: boolean };
+  departmentId: string;
+  department: { id: string; name: string };
+  teamId: string | null;
+  team: { id: string; name: string } | null;
+  managerId: string | null;
+  manager: { id: string; name: string } | null;
+  teamLeadId: string | null;
+  teamLead: { id: string; name: string } | null;
+  employeeCode: string | null;
+  employmentType: string | null;
+  phone: string | null;
+  onboardingStatus: string | null;
+  offboardedAt: string | Date | null;
+  deletedAt: string | Date | null;
+  tokenVersion: number;
+  status: string;
+  availability: string;
+  avatarColor: string;
+  initials: string;
+  location: string;
+  joinedDate: string;
+  bio: string;
+}
+
+interface RawWorkspaceSlimTaskRow extends Omit<DbSlimTaskRow, 'completedAt'> {
+  completedAt: string | Date | null;
+}
+
+interface ConsolidatedWorkspaceEntitiesRow {
+  projects: DbProjectWithMembers[];
+  tasks: RawWorkspaceSlimTaskRow[];
+  users: RawWorkspaceUserRow[];
+}
+
+function hydrateRawUsers(rows: RawWorkspaceUserRow[]): DbUserWithRelations[] {
+  return rows.map((u) => ({
+    ...u,
+    offboardedAt:
+      u.offboardedAt instanceof Date
+        ? u.offboardedAt
+        : u.offboardedAt
+          ? new Date(u.offboardedAt)
+          : null,
+    deletedAt:
+      u.deletedAt instanceof Date
+        ? u.deletedAt
+        : u.deletedAt
+          ? new Date(u.deletedAt)
+          : null,
+  }));
+}
+
+async function loadWorkspaceCoreEntities(user: AuthUser): Promise<{
+  projects: DbProjectWithMembers[];
+  tasks: DbSlimTaskRow[];
+  users: DbUserWithRelations[];
+}> {
+  const isAdmin = user.isAdmin || user.roleName === 'ADMIN';
+  const canViewTasks = isAdmin || hasPermission(user, 'tasks.view');
+  const isViewer = user.roleName === 'VIEWER';
+  const isManager = user.roleName === 'MANAGER';
+  const isEmployee = user.roleName === 'EMPLOYEE';
+  const isTeamLead = user.roleName === 'TEAM_LEAD';
+  const assignedProjArr = Array.from(user.assignedTaskProjectIds);
+  const leadReportsArr = Array.from(user.directLeadReportIds);
+  const mgrReportsArr = Array.from(user.directManagerReportIds);
+
+  const [row] = await prisma.$queryRaw<ConsolidatedWorkspaceEntitiesRow[]>`
+    SELECT
+      COALESCE((
+        SELECT json_agg(row_to_json(p_row))
+        FROM (
+          SELECT
+            pr."id",
+            pr."code",
+            pr."name",
+            pr."description",
+            pr."ownerId",
+            pr."departmentId",
+            json_build_object('name', d."name") AS "department",
+            pr."status",
+            pr."startDate",
+            pr."deadline",
+            COALESCE((
+              SELECT json_agg(json_build_object('userId', pm."userId", 'projectRole', pm."projectRole"))
+              FROM "ProjectMember" pm
+              WHERE pm."projectId" = pr."id"
+            ), '[]'::json) AS "members"
+          FROM "Project" pr
+          JOIN "Department" d ON d."id" = pr."departmentId"
+          WHERE d."workspaceId" = ${user.workspaceId}
+            AND (
+              ${isAdmin}
+              OR pr."ownerId" = ${user.id}
+              OR EXISTS(SELECT 1 FROM "ProjectMember" pm WHERE pm."projectId" = pr."id" AND pm."userId" = ${user.id})
+              OR (${isManager} AND pr."departmentId" = ${user.departmentId})
+              OR (${isEmployee && assignedProjArr.length > 0} AND pr."id" = ANY(${assignedProjArr}::text[]))
+            )
+          ORDER BY pr."createdAt" DESC
+        ) p_row
+      ), '[]'::json) AS "projects",
+      COALESCE((
+        SELECT json_agg(row_to_json(t_row))
+        FROM (
+          SELECT
+            t."id",
+            t."code",
+            t."title",
+            t."description",
+            t."projectId",
+            t."assignedById",
+            t."assigneeId",
+            t."priority",
+            t."status",
+            t."startDate",
+            t."dueDate",
+            t."plannedDate",
+            t."taskSource",
+            t."completedAt",
+            t."carriedForwardFromId",
+            t."estimatedMinutes",
+            t."plannerNotes",
+            t."createdAt",
+            json_build_object(
+              'attachments', (SELECT COUNT(*)::int FROM "TaskAttachment" ta WHERE ta."taskId" = t."id"),
+              'comments', (SELECT COUNT(*)::int FROM "TaskComment" tc WHERE tc."taskId" = t."id"),
+              'history', (SELECT COUNT(*)::int FROM "TaskHistory" th WHERE th."taskId" = t."id")
+            ) AS "_count"
+          FROM "Task" t
+          JOIN "Project" pr ON pr."id" = t."projectId"
+          WHERE ${canViewTasks}
+            AND (
+              ${isAdmin}
+              OR (
+                ${isViewer}
+                AND EXISTS(SELECT 1 FROM "ProjectMember" pm WHERE pm."projectId" = t."projectId" AND pm."userId" = ${user.id})
+              )
+              OR (
+                ${isEmployee}
+                AND (t."assigneeId" = ${user.id} OR t."assignedById" = ${user.id})
+              )
+              OR (
+                NOT ${isViewer}
+                AND NOT ${isEmployee}
+                AND (
+                  t."assigneeId" = ${user.id}
+                  OR t."assignedById" = ${user.id}
+                  OR pr."ownerId" = ${user.id}
+                  OR EXISTS(SELECT 1 FROM "ProjectMember" pm WHERE pm."projectId" = t."projectId" AND pm."userId" = ${user.id})
+                  OR (${isTeamLead && leadReportsArr.length > 0} AND t."assigneeId" = ANY(${leadReportsArr}::text[]))
+                  OR (${isManager && mgrReportsArr.length > 0} AND t."assigneeId" = ANY(${mgrReportsArr}::text[]))
+                  OR (${isManager} AND pr."departmentId" = ${user.departmentId})
+                )
+              )
+            )
+          ORDER BY t."createdAt" DESC
+        ) t_row
+      ), '[]'::json) AS "tasks",
+      COALESCE((
+        SELECT json_agg(row_to_json(u_row))
+        FROM (
+          SELECT
+            u."id",
+            u."workspaceId",
+            u."name",
+            u."email",
+            u."loginRole",
+            u."roleTitle",
+            u."roleId",
+            json_build_object('id', r."id", 'name', r."name", 'isAdmin', r."isAdmin") AS "role",
+            u."departmentId",
+            json_build_object('id', d."id", 'name', d."name") AS "department",
+            u."teamId",
+            CASE WHEN tm."id" IS NULL THEN NULL ELSE json_build_object('id', tm."id", 'name', tm."name") END AS "team",
+            u."managerId",
+            CASE WHEN mgr."id" IS NULL THEN NULL ELSE json_build_object('id', mgr."id", 'name', mgr."name") END AS "manager",
+            u."teamLeadId",
+            CASE WHEN tl."id" IS NULL THEN NULL ELSE json_build_object('id', tl."id", 'name', tl."name") END AS "teamLead",
+            u."employeeCode",
+            u."employmentType",
+            u."phone",
+            u."onboardingStatus",
+            u."offboardedAt",
+            u."deletedAt",
+            u."tokenVersion",
+            u."status",
+            u."availability",
+            u."avatarColor",
+            u."initials",
+            u."location",
+            u."joinedDate",
+            u."bio"
+          FROM "User" u
+          JOIN "Role" r ON r."id" = u."roleId"
+          JOIN "Department" d ON d."id" = u."departmentId"
+          LEFT JOIN "Team" tm ON tm."id" = u."teamId"
+          LEFT JOIN "User" mgr ON mgr."id" = u."managerId"
+          LEFT JOIN "User" tl ON tl."id" = u."teamLeadId"
+          WHERE u."workspaceId" = ${user.workspaceId}
+          ORDER BY u."name" ASC
+        ) u_row
+      ), '[]'::json) AS "users"
+  `;
+
+  return {
+    projects: row?.projects ?? [],
+    tasks: (row?.tasks ?? []).map((t) => ({
+      ...t,
+      completedAt:
+        t.completedAt instanceof Date
+          ? t.completedAt
+          : t.completedAt
+            ? new Date(t.completedAt)
+            : null,
+    })),
+    users: hydrateRawUsers(row?.users ?? []),
+  };
+}
+
+async function loadWorkspaceUsersSingleQuery(
+  workspaceId: string
+): Promise<DbUserWithRelations[]> {
+  const [row] = await prisma.$queryRaw<Array<{ users: RawWorkspaceUserRow[] }>>`
+    SELECT COALESCE((
+      SELECT json_agg(row_to_json(u_row))
+      FROM (
+        SELECT
+          u."id",
+          u."workspaceId",
+          u."name",
+          u."email",
+          u."loginRole",
+          u."roleTitle",
+          u."roleId",
+          json_build_object('id', r."id", 'name', r."name", 'isAdmin', r."isAdmin") AS "role",
+          u."departmentId",
+          json_build_object('id', d."id", 'name', d."name") AS "department",
+          u."teamId",
+          CASE WHEN tm."id" IS NULL THEN NULL ELSE json_build_object('id', tm."id", 'name', tm."name") END AS "team",
+          u."managerId",
+          CASE WHEN mgr."id" IS NULL THEN NULL ELSE json_build_object('id', mgr."id", 'name', mgr."name") END AS "manager",
+          u."teamLeadId",
+          CASE WHEN tl."id" IS NULL THEN NULL ELSE json_build_object('id', tl."id", 'name', tl."name") END AS "teamLead",
+          u."employeeCode",
+          u."employmentType",
+          u."phone",
+          u."onboardingStatus",
+          u."offboardedAt",
+          u."deletedAt",
+          u."tokenVersion",
+          u."status",
+          u."availability",
+          u."avatarColor",
+          u."initials",
+          u."location",
+          u."joinedDate",
+          u."bio"
+        FROM "User" u
+        JOIN "Role" r ON r."id" = u."roleId"
+        JOIN "Department" d ON d."id" = u."departmentId"
+        LEFT JOIN "Team" tm ON tm."id" = u."teamId"
+        LEFT JOIN "User" mgr ON mgr."id" = u."managerId"
+        LEFT JOIN "User" tl ON tl."id" = u."teamLeadId"
+        WHERE u."workspaceId" = ${workspaceId}
+          AND u."deletedAt" IS NULL
+        ORDER BY u."name" ASC
+      ) u_row
+    ), '[]'::json) AS "users"
+  `;
+  return hydrateRawUsers(row?.users ?? []);
+}
+
 export async function loadWorkspaceBundleForUser(
   user: AuthUser
 ): Promise<WorkspaceBundle> {
@@ -548,55 +791,13 @@ export async function loadWorkspaceBundleForUser(
   let serializationDurationMs = 0;
   try {
     const qStart = performance.now();
-    // Single parallel wave (5 lightweight queries: metadata CTE + projects + slim tasks + users + user feeds CTE)
-    const [meta, allProjects, allTasks, allUsers, feeds] = await Promise.all([
+    // Consolidated 3 SQL round-trips total (catalog/meta CTE + core entities CTE + user feeds CTE)
+    const [meta, entities, feeds] = await Promise.all([
       loadWorkspaceCatalogAndMeta(user.workspaceId, user.id, user.isAdmin),
-      prisma.project.findMany({
-        where: buildProjectScopeWhere(user),
-        include: {
-          department: true,
-          members: { select: { userId: true, projectRole: true } },
-        },
-        orderBy: { createdAt: 'desc' },
-      }),
-      prisma.task.findMany({
-        where: buildTaskScopeWhere(user),
-        select: {
-          id: true,
-          code: true,
-          title: true,
-          description: true,
-          projectId: true,
-          assignedById: true,
-          assigneeId: true,
-          priority: true,
-          status: true,
-          startDate: true,
-          dueDate: true,
-          plannedDate: true,
-          taskSource: true,
-          completedAt: true,
-          carriedForwardFromId: true,
-          estimatedMinutes: true,
-          plannerNotes: true,
-          createdAt: true,
-          _count: {
-            select: {
-              attachments: true,
-              comments: true,
-              history: true,
-            },
-          },
-        },
-        orderBy: { createdAt: 'desc' },
-      }),
-      prisma.user.findMany({
-        where: { workspaceId: user.workspaceId },
-        select: WORKSPACE_USER_SELECT,
-        orderBy: { name: 'asc' },
-      }),
+      loadWorkspaceCoreEntities(user),
       loadWorkspaceUserFeeds(user.workspaceId, user.id, user.isAdmin),
     ]);
+    const { projects: allProjects, tasks: allTasks, users: allUsers } = entities;
     const { notifications, notes, recentActivityLogs } = feeds;
     queryDurationMs = performance.now() - qStart;
 
@@ -751,7 +952,7 @@ export async function loadWorkspaceBundleForUser(
       category: 'dashboard',
       ok: true,
       breakdown: {
-        queryCount: 5,
+        queryCount: 3,
         queryDurationMs,
         serializationDurationMs,
       },
@@ -804,7 +1005,7 @@ export async function loadWorkspaceBundleForUser(
       category: 'dashboard',
       ok: false,
       breakdown: {
-        queryCount: 5,
+        queryCount: 3,
         queryDurationMs,
         serializationDurationMs,
       },
@@ -826,11 +1027,7 @@ export async function loadHrWorkspaceReferenceBundle(
   try {
     const qStart = performance.now();
     const [allUsers, meta] = await Promise.all([
-      prisma.user.findMany({
-        where: { workspaceId: user.workspaceId, deletedAt: null },
-        select: WORKSPACE_USER_SELECT,
-        orderBy: { name: 'asc' },
-      }),
+      loadWorkspaceUsersSingleQuery(user.workspaceId),
       loadWorkspaceCatalogAndMeta(user.workspaceId, user.id, user.isAdmin),
     ]);
     queryDurationMs = performance.now() - qStart;

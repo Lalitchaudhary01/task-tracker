@@ -1,7 +1,9 @@
 import React, { Suspense } from 'react';
+import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
 import { WorkspaceProvider } from '@/features/providers';
+import { runWithPerfTrace } from '@/lib/perf';
 import { getAuthenticatedUser } from '@/lib/rbac';
 import { loadWorkspaceBundleForUser } from '@/lib/workspace-loader';
 
@@ -10,18 +12,23 @@ async function DashboardWorkspaceGuard({
 }: {
   children: React.ReactNode;
 }) {
-  const user = await getAuthenticatedUser();
-  if (!user) {
-    redirect('/login');
-  }
+  const hdrs = await headers();
+  const traceId = hdrs.get('x-trace-id') ?? undefined;
 
-  const initialBundle = await loadWorkspaceBundleForUser(user);
+  return runWithPerfTrace({ traceId, route: '/dashboard' }, async () => {
+    const user = await getAuthenticatedUser();
+    if (!user) {
+      redirect('/login');
+    }
 
-  return (
-    <WorkspaceProvider initialBundle={initialBundle} skipAutoFetch>
-      <DashboardLayout>{children}</DashboardLayout>
-    </WorkspaceProvider>
-  );
+    const initialBundle = await loadWorkspaceBundleForUser(user);
+
+    return (
+      <WorkspaceProvider initialBundle={initialBundle} skipAutoFetch>
+        <DashboardLayout>{children}</DashboardLayout>
+      </WorkspaceProvider>
+    );
+  });
 }
 
 export default function DashboardRootLayout({

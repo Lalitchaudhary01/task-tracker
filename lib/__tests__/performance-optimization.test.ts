@@ -392,3 +392,29 @@ test('Audit logs and notifications execute inline with leaf socket retry without
   });
   assert.equal(siblingWrites, 1);
 });
+
+test('Perf trace propagates traceId/requestId across async ops and route optimizations hold', async () => {
+  const { runWithPerfTrace, getPerfTraceContext } = await import('@/lib/perf');
+
+  await runWithPerfTrace({ traceId: 'tr-12345', route: '/dashboard' }, async () => {
+    const ctx = getPerfTraceContext();
+    assert.equal(ctx?.traceId, 'tr-12345');
+    assert.equal(ctx?.route, '/dashboard');
+    assert.ok(ctx?.requestId);
+
+    await measurePerf('test:traced-op', async () => 'ok', 'auth');
+    const latest = getRecentPerfSamples().at(-1);
+    assert.equal(latest?.operation, 'test:traced-op');
+    assert.equal(latest?.traceId, 'tr-12345');
+    assert.equal(latest?.route, '/dashboard');
+  });
+
+  const read = (rel: string) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+  assert.ok(read('app/api/auth/login/route.ts').includes('loginWithCredentialsService'));
+  assert.ok(read('features/providers/components/WorkspaceProvider.tsx').includes("'/api/auth/login'"));
+  assert.ok(read('features/auth/services/login.service.ts').includes('findUserWithScopesForLoginByEmail'));
+  assert.ok(read('features/auth/services/auth-session.service.ts').includes('ensureSystemCatalogWithUserProbe'));
+  assert.ok(read('lib/workspace-loader.ts').includes('loadWorkspaceCoreEntities'));
+  assert.ok(read('features/passwords/actions/vault.actions.ts').includes('ConsolidatedVaultBootstrapRow'));
+  assert.ok(read('proxy.ts').includes('x-trace-id'));
+});

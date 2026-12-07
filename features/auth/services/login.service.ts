@@ -1,8 +1,7 @@
-import { recordPerfMetric } from '@/lib/perf';
+import { recordPerfMetric, runWithPerfTrace } from '@/lib/perf';
 import { createSessionToken } from '@/lib/session';
 import {
   hydrateAuthUserFromDbRow,
-  loadAuthScopeRelations,
   normalizeLoginRole,
   setAuthCache,
 } from '@/lib/rbac';
@@ -11,7 +10,7 @@ import { recordAuditLog } from '@/lib/audit';
 import type { ActionResult } from '@/types';
 import type { LoginActionData, LoginActionInput } from '../types/auth.types';
 import { loginInputSchema } from '../schemas/login.schema';
-import { findUserForLoginByEmail } from '../repositories';
+import { findUserWithScopesForLoginByEmail } from '../repositories';
 import {
   checkLoginThrottle,
   clearLoginThrottle,
@@ -25,125 +24,131 @@ import { getSafeAuthErrorMessage } from '../lib/auth-errors';
 export async function loginWithCredentialsService(
   input: LoginActionInput
 ): Promise<ActionResult<LoginActionData>> {
-  const start = performance.now();
-  try {
-    const parsed = loginInputSchema.safeParse(input);
-    if (!parsed.success) {
-      return {
-        ok: false,
-        error:
-          parsed.error.issues[0]?.message ??
-          'Work email and password are required.',
-      };
-    }
+  return runWithPerfTrace({ route: '/api/auth/login' }, async () => {
+    const start = performance.now();
+    try {
+      const parsed = loginInputSchema.safeParse(input);
+      if (!parsed.success) {
+        return {
+          ok: false,
+          error:
+            parsed.error.issues[0]?.message ??
+            'Work email and password are required.',
+        };
+      }
 
-    const email = parsed.data.email;
-    const password = parsed.data.password;
-    const fingerprint = await getLoginRequestFingerprint();
-    const throttle = await checkLoginThrottle(email, fingerprint);
-    if (!throttle.allowed) {
-      return {
-        ok: false,
-        error:
-          'Too many failed sign-in attempts. Please wait a few minutes and try again.',
-      };
-    }
+      const email = parsed.data.email;
+      const password = parsed.data.password;
+      const fingerprint = await getLoginRequestFingerprint();
+      const throttle = await checkLoginThrottle(email, fingerprint);
+      if (!throttle.allowed) {
+        return {
+          ok: false,
+          error:
+            'Too many failed sign-in attempts. Please wait a few minutes and try again.',
+        };
+      }
 
-    const userQueryStart = performance.now();
-    const dbUser = await findUserForLoginByEmail(email);
-    const userQueryMs = performance.now() - userQueryStart;
+      const userQueryStart = performance.now();
+      const loginRecord = await findUserWithScopesForLoginByEmail(email);
+      const userQueryMs = performance.now() - userQueryStart;
+      const dbUser = loginRecord?.user ?? null;
 
-    // Always run scrypt verification even when dbUser is null to prevent
-    // timing side-channels from enumerating registered workspace emails.
-    const verifyStart = performance.now();
-    const passwordMatches = verifyPasswordConstantTime(
-      password,
-      dbUser?.passwordHash
-    );
-    const verifyMs = performance.now() - verifyStart;
+      // Always run scrypt verification even when dbUser is null to prevent
+      // timing side-channels from enumerating registered workspace emails.
+      const verifyStart = performance.now();
+      const passwordMatches = verifyPasswordConstantTime(
+        password,
+        dbUser?.passwordHash
+      );
+      const verifyMs = performance.now() - verifyStart;
 
-    if (
-      !dbUser ||
-      !passwordMatches ||
-      dbUser.status !== 'ACTIVE' ||
-      dbUser.deletedAt !== null
-    ) {
-      await recordLoginFailure(email, fingerprint);
-      recordPerfMetric('auth:login:rejected', performance.now() - start, {
+      if (
+        !loginRecord ||
+        !dbUser ||
+        !passwordMatches ||
+        dbUser.status !== 'ACTIVE' ||
+        dbUser.deletedAt !== null
+      ) {
+        await recordLoginFailure(email, fingerprint);
+        recordPerfMetric('auth:login:rejected', performance.now() - start, {
+          category: 'auth',
+          ok: false,
+          breakdown: {
+            queryCount: 1,
+            queryDurationMs: userQueryMs,
+            authVerificationDurationMs: verifyMs,
+          },
+        });
+        return { ok: false, error: 'Invalid email or password.' };
+      }
+
+      const isAdmin = dbUser.role.isAdmin || dbUser.role.name === 'ADMIN';
+      const userLoginRole = normalizeLoginRole(
+        dbUser.loginRole,
+        dbUser.department.name,
+        isAdmin
+      );
+
+      if (parsed.data.role && parsed.data.role !== userLoginRole) {
+        return {
+          ok: false,
+          error: `This account is assigned to the ${userLoginRole} role. Select ${userLoginRole} above to sign in.`,
+        };
+      }
+
+      // Token signing, throttle reset, and AUTH_LOGIN audit run in parallel; scopes are already loaded.
+      const postAuthStart = performance.now();
+      const [token] = await Promise.all([
+        createSessionToken(dbUser.id, dbUser.tokenVersion),
+        clearLoginThrottle(email, fingerprint),
+        recordAuditLog({
+          actor: {
+            id: dbUser.id,
+            name: dbUser.name,
+            email: dbUser.email,
+            roleName: dbUser.role.name,
+          },
+          action: 'AUTH_LOGIN',
+          targetType: 'AUTH',
+          targetId: dbUser.id,
+          targetLabel: `${dbUser.name} (${dbUser.email})`,
+          metadata: {
+            loginRole: userLoginRole,
+            systemRole: dbUser.role.name,
+          },
+        }),
+      ]);
+      const auditWriteMs = performance.now() - postAuthStart;
+
+      const serStart = performance.now();
+      const authUser = hydrateAuthUserFromDbRow(dbUser, loginRecord.scopes);
+      setAuthCache(authUser);
+      const serializedUser = serializeAuthUser(authUser);
+      const serializationDurationMs = performance.now() - serStart;
+
+      await setAuthSessionCookie(token);
+
+      recordPerfMetric('auth:login', performance.now() - start, {
         category: 'auth',
-        ok: false,
+        ok: true,
         breakdown: {
-          queryCount: 1,
-          queryDurationMs: userQueryMs,
+          queryCount: 2,
+          queryDurationMs: userQueryMs + auditWriteMs,
           authVerificationDurationMs: verifyMs,
+          serializationDurationMs,
         },
       });
-      return { ok: false, error: 'Invalid email or password.' };
-    }
-
-    const isAdmin = dbUser.role.isAdmin || dbUser.role.name === 'ADMIN';
-    const userLoginRole = normalizeLoginRole(
-      dbUser.loginRole,
-      dbUser.department.name,
-      isAdmin
-    );
-
-    if (parsed.data.role && parsed.data.role !== userLoginRole) {
+      return { ok: true, data: { user: serializedUser } };
+    } catch (err) {
+      recordPerfMetric('auth:login', performance.now() - start, {
+        category: 'auth',
+        ok: false,
+      });
       return {
         ok: false,
-        error: `This account is assigned to the ${userLoginRole} role. Select ${userLoginRole} above to sign in.`,
+        error: getSafeAuthErrorMessage(err, 'Authentication failed.'),
       };
     }
-
-    // Run RBAC scope lookup (1 SQL query for non-admin, 0 for admin), token signing,
-    // throttle reset, and AUTH_LOGIN audit log in one parallel wave before setting cookie.
-    const rbacStart = performance.now();
-    const [scopeRelations, token] = await Promise.all([
-      loadAuthScopeRelations(dbUser.id, isAdmin),
-      createSessionToken(dbUser.id, dbUser.tokenVersion),
-      clearLoginThrottle(email, fingerprint),
-      recordAuditLog({
-        actor: {
-          id: dbUser.id,
-          name: dbUser.name,
-          email: dbUser.email,
-          roleName: dbUser.role.name,
-        },
-        action: 'AUTH_LOGIN',
-        targetType: 'AUTH',
-        targetId: dbUser.id,
-        targetLabel: `${dbUser.name} (${dbUser.email})`,
-        metadata: {
-          loginRole: userLoginRole,
-          systemRole: dbUser.role.name,
-        },
-      }),
-    ]);
-    const rbacMs = performance.now() - rbacStart;
-
-    const authUser = hydrateAuthUserFromDbRow(dbUser, scopeRelations);
-    setAuthCache(authUser);
-    await setAuthSessionCookie(token);
-
-    recordPerfMetric('auth:login', performance.now() - start, {
-      category: 'auth',
-      ok: true,
-      breakdown: {
-        queryCount: isAdmin ? 1 : 2,
-        queryDurationMs: userQueryMs + rbacMs,
-        authVerificationDurationMs: verifyMs,
-        rbacDurationMs: rbacMs,
-      },
-    });
-    return { ok: true, data: { user: serializeAuthUser(authUser) } };
-  } catch (err) {
-    recordPerfMetric('auth:login', performance.now() - start, {
-      category: 'auth',
-      ok: false,
-    });
-    return {
-      ok: false,
-      error: getSafeAuthErrorMessage(err, 'Authentication failed.'),
-    };
-  }
+  });
 }

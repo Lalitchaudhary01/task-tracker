@@ -1,29 +1,36 @@
 import React, { Suspense } from 'react';
+import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { LoginClient } from '@/features/auth';
 import { getAuthStatusAction } from '@/features/auth/actions/auth.actions';
 import { sanitizePostLoginRedirect } from '@/features/auth/utils/auth.utils';
 import { WorkspaceProvider } from '@/features/providers';
+import { runWithPerfTrace } from '@/lib/perf';
 
 async function LoginGateInner({
   searchParams,
 }: {
   searchParams: Promise<{ next?: string }>;
 }) {
-  const [params, status] = await Promise.all([
-    searchParams,
-    getAuthStatusAction(),
-  ]);
+  const hdrs = await headers();
+  const traceId = hdrs.get('x-trace-id') ?? undefined;
 
-  if (status.authenticated) {
-    redirect(sanitizePostLoginRedirect(params.next));
-  }
+  return runWithPerfTrace({ traceId, route: '/login' }, async () => {
+    const [params, status] = await Promise.all([
+      searchParams,
+      getAuthStatusAction(),
+    ]);
 
-  return (
-    <WorkspaceProvider skipAutoFetch>
-      <LoginClient initialStatus={status} />
-    </WorkspaceProvider>
-  );
+    if (status.authenticated) {
+      redirect(sanitizePostLoginRedirect(params.next));
+    }
+
+    return (
+      <WorkspaceProvider skipAutoFetch>
+        <LoginClient initialStatus={status} />
+      </WorkspaceProvider>
+    );
+  });
 }
 
 export default function LoginPage({

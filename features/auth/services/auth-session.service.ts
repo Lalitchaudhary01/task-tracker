@@ -1,11 +1,16 @@
-import { ensureSystemCatalog } from '@/lib/bootstrap';
-import { recordPerfMetric } from '@/lib/perf';
+import {
+  ensureSystemCatalog,
+  ensureSystemCatalogWithUserProbe,
+  isSystemCatalogVerified,
+} from '@/lib/bootstrap';
+import { recordPerfMetric, runWithPerfTrace } from '@/lib/perf';
 import { recordAuditLog } from '@/lib/audit';
 import {
   getAuthenticatedUser,
   invalidateAuthCache,
 } from '@/lib/rbac';
 import { serializeAuthUser } from '@/lib/serializers';
+import { getSessionFromCookies } from '@/lib/session';
 import type { ActionResult } from '@/types';
 import type { AuthSessionStatus } from '../types/auth.types';
 import { hasAnyWorkspaceUsers } from '../repositories';
@@ -16,46 +21,91 @@ import {
 } from '../lib/auth-errors';
 
 export async function getAuthStatusService(): Promise<AuthSessionStatus> {
-  const start = performance.now();
-  try {
-    const queryStart = performance.now();
-    const [, authUser] = await Promise.all([
-      ensureSystemCatalog(),
-      getAuthenticatedUser(),
-    ]);
+  return runWithPerfTrace({ route: '/login' }, async () => {
+    const start = performance.now();
+    let queryCount = 0;
+    let queryDurationMs = 0;
+    let authVerificationDurationMs = 0;
+    let serializationDurationMs = 0;
 
-    // Skip the extra User table probe when the caller already holds a valid session.
-    const hasAnyUsers = authUser ? true : await hasAnyWorkspaceUsers();
-    const queryDurationMs = performance.now() - queryStart;
+    try {
+      const verifyStart = performance.now();
+      const session = await getSessionFromCookies();
+      authVerificationDurationMs = performance.now() - verifyStart;
 
-    recordPerfMetric('auth:getStatus', performance.now() - start, {
-      category: 'auth',
-      ok: true,
-      breakdown: {
-        queryDurationMs,
-        queryCount: authUser ? 1 : 2,
-      },
-    });
+      let authUser = null;
+      let hasAnyUsers = false;
 
-    return {
-      authenticated: Boolean(authUser),
-      user: authUser ? serializeAuthUser(authUser) : null,
-      hasAnyUsers,
-      dbReady: true,
-    };
-  } catch (err) {
-    recordPerfMetric('auth:getStatus', performance.now() - start, {
-      category: 'auth',
-      ok: false,
-    });
-    return {
-      authenticated: false,
-      user: null,
-      hasAnyUsers: false,
-      dbReady: false,
-      dbError: sanitizeDbStatusError(err),
-    };
-  }
+      if (session) {
+        const authStart = performance.now();
+        authUser = await getAuthenticatedUser();
+        queryDurationMs += performance.now() - authStart;
+        queryCount += 1;
+
+        if (authUser) {
+          hasAnyUsers = true;
+          if (!isSystemCatalogVerified()) {
+            const catStart = performance.now();
+            await ensureSystemCatalog();
+            queryDurationMs += performance.now() - catStart;
+            queryCount += 1;
+          }
+        }
+      }
+
+      if (!authUser) {
+        const probeStart = performance.now();
+        const probe = await ensureSystemCatalogWithUserProbe();
+        if (probe.executedQuery) queryCount += 1;
+        if (probe.hasAnyUsers !== null) {
+          hasAnyUsers = probe.hasAnyUsers;
+        } else {
+          hasAnyUsers = await hasAnyWorkspaceUsers();
+          queryCount += 1;
+        }
+        queryDurationMs += performance.now() - probeStart;
+      }
+
+      const serStart = performance.now();
+      const serializedUser = authUser ? serializeAuthUser(authUser) : null;
+      serializationDurationMs = performance.now() - serStart;
+
+      recordPerfMetric('auth:getStatus', performance.now() - start, {
+        category: 'auth',
+        ok: true,
+        breakdown: {
+          queryCount,
+          queryDurationMs,
+          authVerificationDurationMs,
+          serializationDurationMs,
+        },
+      });
+
+      return {
+        authenticated: Boolean(authUser),
+        user: serializedUser,
+        hasAnyUsers,
+        dbReady: true,
+      };
+    } catch (err) {
+      recordPerfMetric('auth:getStatus', performance.now() - start, {
+        category: 'auth',
+        ok: false,
+        breakdown: {
+          queryCount,
+          queryDurationMs,
+          authVerificationDurationMs,
+        },
+      });
+      return {
+        authenticated: false,
+        user: null,
+        hasAnyUsers: false,
+        dbReady: false,
+        dbError: sanitizeDbStatusError(err),
+      };
+    }
+  });
 }
 
 export async function logoutUserService(): Promise<ActionResult> {

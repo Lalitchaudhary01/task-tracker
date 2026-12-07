@@ -32,29 +32,34 @@ const DEFAULT_DEPARTMENTS = [
 ];
 
 const globalForBootstrap = globalThis as unknown as {
-  __arthovistaBootstrapPromise?: Promise<void> | null;
+  __arthovistaBootstrapPromise?: Promise<{ hasAnyUsers: boolean }> | null;
   __arthovistaCatalogVerified?: boolean;
 };
 
+export function isSystemCatalogVerified(): boolean {
+  return Boolean(globalForBootstrap.__arthovistaCatalogVerified);
+}
+
 /**
- * Ensures structural RBAC catalog records (3 departments, 20 permissions,
- * 5 system roles with RolePermission mappings, and default WorkspaceSettings)
- * exist in PostgreSQL without inserting any fake/mock workspace data.
- * Uses a fast parallel count check on warm starts / HMR to avoid ~70 sequential round-trips.
+ * Ensures structural RBAC catalog records exist in PostgreSQL in a single
+ * round-trip on warm/initialized instances, returning whether at least one
+ * User exists so `/login` status checks need zero extra sequential queries.
  */
-export async function ensureSystemCatalog(): Promise<void> {
+export async function ensureSystemCatalogWithUserProbe(): Promise<{
+  hasAnyUsers: boolean | null;
+  executedQuery: boolean;
+}> {
   if (globalForBootstrap.__arthovistaCatalogVerified) {
-    return;
+    return { hasAnyUsers: null, executedQuery: false };
   }
 
   if (globalForBootstrap.__arthovistaBootstrapPromise) {
-    return globalForBootstrap.__arthovistaBootstrapPromise;
+    const res = await globalForBootstrap.__arthovistaBootstrapPromise;
+    return { hasAnyUsers: res.hasAnyUsers, executedQuery: false };
   }
 
   globalForBootstrap.__arthovistaBootstrapPromise = (async () => {
     try {
-      // Fast single round-trip verification when catalog is already initialized
-      // (avoids acquiring 4 separate pool connections on cold lambdas)
       const deptNames = DEFAULT_DEPARTMENTS.map((d) => d.name);
       const permKeys = PERMISSION_CATALOG.map((p) => p.key);
       const roleNames = SYSTEM_ROLE_SPECS.map((r) => r.name);
@@ -65,13 +70,15 @@ export async function ensureSystemCatalog(): Promise<void> {
           permCount: number;
           systemRoleCount: number;
           hasDefaultSettings: boolean;
+          hasAnyUsers: boolean;
         }>
       >`
         SELECT
           (SELECT COUNT(*)::int FROM "Department" WHERE "name" = ANY(${deptNames}::text[])) AS "deptCount",
           (SELECT COUNT(*)::int FROM "Permission" WHERE "key" = ANY(${permKeys}::text[])) AS "permCount",
           (SELECT COUNT(*)::int FROM "Role" WHERE "name" = ANY(${roleNames}::text[]) AND "isSystem" = true) AS "systemRoleCount",
-          EXISTS(SELECT 1 FROM "WorkspaceSettings" WHERE "id" = 'default') AS "hasDefaultSettings"
+          EXISTS(SELECT 1 FROM "WorkspaceSettings" WHERE "id" = 'default') AS "hasDefaultSettings",
+          EXISTS(SELECT 1 FROM "User") AS "hasAnyUsers"
       `;
 
       if (
@@ -82,7 +89,7 @@ export async function ensureSystemCatalog(): Promise<void> {
         catalogCheck.hasDefaultSettings
       ) {
         globalForBootstrap.__arthovistaCatalogVerified = true;
-        return;
+        return { hasAnyUsers: Boolean(catalogCheck.hasAnyUsers) };
       }
 
       // First-time / partial catalog initialization: batch creates in parallel
@@ -142,7 +149,9 @@ export async function ensureSystemCatalog(): Promise<void> {
         })
       );
 
+      const hasAnyRow = await prisma.user.findFirst({ select: { id: true } });
       globalForBootstrap.__arthovistaCatalogVerified = true;
+      return { hasAnyUsers: Boolean(hasAnyRow) };
     } catch (err) {
       globalForBootstrap.__arthovistaBootstrapPromise = null;
       globalForBootstrap.__arthovistaCatalogVerified = false;
@@ -150,7 +159,12 @@ export async function ensureSystemCatalog(): Promise<void> {
     }
   })();
 
-  return globalForBootstrap.__arthovistaBootstrapPromise;
+  const res = await globalForBootstrap.__arthovistaBootstrapPromise;
+  return { hasAnyUsers: res.hasAnyUsers, executedQuery: true };
+}
+
+export async function ensureSystemCatalog(): Promise<void> {
+  await ensureSystemCatalogWithUserProbe();
 }
 
 export function resetBootstrapCache(): void {

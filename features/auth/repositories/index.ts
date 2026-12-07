@@ -4,6 +4,7 @@ export {
   findDepartmentByName,
   findRoleIdByName,
   findUserForLoginByEmail,
+  findUserWithScopesForLoginByEmail,
   findUserIdByEmail,
   hasAnyWorkspaceUsers,
   runSerializableAuthTransaction,

@@ -10,6 +10,7 @@ import React, {
   useState,
 } from 'react';
 import {
+  ActionResult,
   ActivityLogItem,
   Attachment,
   AuditLogEntry,
@@ -38,7 +39,8 @@ import {
   isAdminMember,
 } from '@/lib/auth-client';
 import { useGlobalToasts } from '@/components/providers/ToastProvider';
-import { loginAction, logoutAction } from '@/features/auth/actions/auth.actions';
+import { logoutAction } from '@/features/auth/actions/auth.actions';
+import type { LoginActionData } from '@/features/auth/types/auth.types';
 import {
   getWorkspaceDataAction,
   markAllNotificationsReadAction,
@@ -611,7 +613,18 @@ export function WorkspaceProvider({
       password: string,
       preferredRole?: LoginRole
     ): Promise<{ ok: boolean; error?: string }> => {
-      const res = await loginAction({ email, password, role: preferredRole });
+      let res: ActionResult<LoginActionData>;
+      try {
+        const response = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, password, role: preferredRole }),
+          cache: 'no-store',
+        });
+        res = (await response.json()) as ActionResult<LoginActionData>;
+      } catch {
+        return { ok: false, error: 'Network error while signing in.' };
+      }
       if (!res.ok) {
         return { ok: false, error: res.error };
       }
