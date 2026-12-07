@@ -64,6 +64,15 @@ export const completeRecoverySchema = z.object({
     .max(200),
 });
 
+export const resetLockedOutVaultSchema = z.object({
+  confirmPhrase: z
+    .string()
+    .trim()
+    .refine((v) => v === 'RESET MY VAULT', {
+      message: 'Type RESET MY VAULT exactly to confirm resetting your vault.',
+    }),
+});
+
 export const revokeDeviceSchema = z.object({
   deviceId: z.string().min(1).max(128),
 });

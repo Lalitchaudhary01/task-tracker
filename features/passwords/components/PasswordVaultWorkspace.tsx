@@ -287,6 +287,28 @@ export function PasswordVaultWorkspace() {
     router.replace('/login');
   }, [clearMemoryKeysAndLock, logout, router]);
 
+  const handleVaultReset = useCallback(async () => {
+    setInitialEnrollChallenge(null);
+    aukKeyRef.current = null;
+    privateKeyRef.current = null;
+    vaultKeysRef.current.clear();
+    rawItemDtosRef.current.clear();
+    setUnlocked(false);
+    setVaults([]);
+    setArchivedVaults([]);
+    setItems([]);
+    setNextCursor(null);
+    const refreshedBootstrap = await getVaultBootstrapAction();
+    if (refreshedBootstrap.ok) {
+      setBootstrap(refreshedBootstrap.data);
+    }
+    pushToast({
+      title: 'Vault reset complete',
+      description: 'You can now set up a new Master Password, Secret Key, and Authenticator MFA.',
+      variant: 'success',
+    });
+  }, [pushToast]);
+
   useEffect(() => {
     let active = true;
     const vaultKeysMap = vaultKeysRef.current;
@@ -807,6 +829,7 @@ export function PasswordVaultWorkspace() {
             totpEnabled={bootstrap.totpEnabled}
             initialEnrollChallenge={initialEnrollChallenge}
             onSignOut={handleVaultSignOut}
+            onVaultReset={handleVaultReset}
             onUnlocked={handleUnlocked}
           />
         )

@@ -241,6 +241,7 @@ export async function initializeVaultAction(
 
       const vault = await tx.vault.create({
         data: {
+          ...(input.personalVaultId ? { id: input.personalVaultId } : {}),
           workspaceId,
           createdById: user.id,
           name: 'Personal Vault',
@@ -272,7 +273,22 @@ export async function initializeVaultAction(
         },
       });
 
-      return { vault, membership, envelope };
+      const recoveryKeyRow = input.initialRecoveryKey
+        ? await tx.vaultRecoveryKey.create({
+            data: {
+              userId: user.id,
+              workspaceId,
+              label: input.initialRecoveryKey.label,
+              recoverySalt: input.initialRecoveryKey.recoverySalt,
+              recoveryProofHash: hashPassword(input.initialRecoveryKey.recoveryProof),
+              encryptedBundle: input.initialRecoveryKey.encryptedBundle,
+              bundleIv: input.initialRecoveryKey.bundleIv,
+              bundleTag: input.initialRecoveryKey.bundleTag,
+            },
+          })
+        : null;
+
+      return { vault, membership, envelope, recoveryKeyRow };
     });
 
     // Never issue an unlocked session cookie before mandatory Authenticator MFA enrollment completes.
@@ -286,6 +302,15 @@ export async function initializeVaultAction(
       targetId: created.vault.id,
       metadata: { kdfAlgorithm: 'argon2id', memoryKiB: input.kdfMemoryKiB },
     });
+
+    if (created.recoveryKeyRow) {
+      await recordVaultAuditEvent({
+        workspaceId,
+        actorId: user.id,
+        eventType: 'RECOVERY_KEY_CREATED',
+        targetId: created.recoveryKeyRow.id,
+      });
+    }
 
     if (hasKeyPairInput) {
       await recordVaultAuditEvent({

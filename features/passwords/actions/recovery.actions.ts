@@ -9,6 +9,7 @@ import {
   createRecoveryKeySchema,
   fetchRecoveryBundleSchema,
   logBackupActivitySchema,
+  resetLockedOutVaultSchema,
   revokeRecoveryKeySchema,
   unlockVaultSchema,
 } from '../schemas';
@@ -435,6 +436,104 @@ export async function completeVaultRecoveryAction(
     return {
       ok: false,
       error: getActionErrorMessage(err, 'Failed to rotate vault credentials.'),
+    };
+  }
+}
+
+export async function resetLockedOutVaultAction(
+  rawInput: unknown
+): Promise<ActionResult<{ reset: boolean }>> {
+  try {
+    const user = await requireAuth();
+    const workspaceId = resolveVaultWorkspaceId(user.workspaceId);
+
+    const parsed = resetLockedOutVaultSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error:
+          parsed.error.issues[0]?.message ??
+          'Type RESET MY VAULT to confirm vault reset.',
+      };
+    }
+
+    const account = await prisma.vaultAccount.findUnique({
+      where: { userId: user.id },
+      select: { id: true, workspaceId: true },
+    });
+    if (!account || account.workspaceId !== workspaceId) {
+      return { ok: false, error: 'Vault account not found.' };
+    }
+
+    await prisma.$transaction(async (tx) => {
+      // Delete user's personal vaults and any solo vaults they created (cascades items, versions, envelopes, shares).
+      await tx.vault.deleteMany({
+        where: {
+          workspaceId,
+          createdById: user.id,
+          OR: [
+            { isPersonal: true },
+            { members: { none: { userId: { not: user.id } } } },
+          ],
+        },
+      });
+
+      // Remove membership & wrapped keys from any remaining shared vaults owned/shared with teammates.
+      await tx.vaultKeyEnvelope.deleteMany({
+        where: { userId: user.id, vault: { workspaceId } },
+      });
+      await tx.vaultMember.deleteMany({
+        where: { userId: user.id, vault: { workspaceId } },
+      });
+      await tx.vaultShareRecipient.deleteMany({
+        where: { userId: user.id, share: { workspaceId } },
+      });
+      await tx.vaultShare.deleteMany({
+        where: { createdById: user.id, workspaceId },
+      });
+
+      // Clear recovery keys, trusted devices, migration state, TOTP MFA & challenges, and VaultAccount.
+      await tx.vaultRecoveryKey.deleteMany({
+        where: { userId: user.id, workspaceId },
+      });
+      await tx.vaultDevice.deleteMany({
+        where: { userId: user.id, workspaceId },
+      });
+      await tx.vaultTotpChallenge.deleteMany({
+        where: { userId: user.id, workspaceId },
+      });
+      await tx.userTotpRecoveryCode.deleteMany({
+        where: { userId: user.id, workspaceId },
+      });
+      await tx.userTotpSecurity.deleteMany({
+        where: { userId: user.id, workspaceId },
+      });
+      await tx.vaultMigrationState.deleteMany({
+        where: { userId: user.id },
+      });
+      await tx.vaultAccount.delete({
+        where: { userId: user.id },
+      });
+    });
+
+    await Promise.all([
+      clearZkVaultSessionCookie(),
+      clearVaultTotpChallengeCookie(),
+    ]);
+
+    await recordVaultAuditEvent({
+      workspaceId,
+      actorId: user.id,
+      eventType: 'VAULT_RESET',
+      targetId: account.id,
+      metadata: { reason: 'LOCKED_OUT_START_FRESH' },
+    });
+
+    return { ok: true, data: { reset: true } };
+  } catch (err) {
+    return {
+      ok: false,
+      error: getActionErrorMessage(err, 'Failed to reset zero-knowledge vault.'),
     };
   }
 }

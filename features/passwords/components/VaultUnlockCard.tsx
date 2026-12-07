@@ -25,6 +25,7 @@ import {
   completeVaultRecoveryAction,
   fetchRecoveryBundleAction,
   listRecoveryChallengesAction,
+  resetLockedOutVaultAction,
 } from '../actions/recovery.actions';
 import { decryptRecoveryBundle, deriveRecoveryMaterials } from '../lib/backup-crypto';
 import {
@@ -69,6 +70,7 @@ interface VaultUnlockCardProps {
     aukKey?: CryptoKey;
   } | null;
   onSignOut?: () => Promise<void>;
+  onVaultReset?: () => Promise<void>;
   onUnlocked: (payload: {
     vaults: VaultSummaryDTO[];
     archivedVaults: VaultSummaryDTO[];
@@ -94,6 +96,7 @@ export function VaultUnlockCard({
   totpEnabled = false,
   initialEnrollChallenge = null,
   onSignOut,
+  onVaultReset,
   onUnlocked,
 }: VaultUnlockCardProps) {
   const pendingAukRef = useRef<CryptoKey | null>(initialEnrollChallenge?.aukKey ?? null);
@@ -121,12 +124,18 @@ export function VaultUnlockCard({
   const [error, setError] = useState('');
   const [lockedUntilIso, setLockedUntilIso] = useState<string | null>(initialLockedUntil);
   const [recoveryMode, setRecoveryMode] = useState(false);
+  const [checkingRecoveryKeys, setCheckingRecoveryKeys] = useState(false);
+  const [hasActiveRecoveryKeys, setHasActiveRecoveryKeys] = useState<boolean | null>(null);
   const [recoveryKeyInput, setRecoveryKeyInput] = useState('');
   const [newMasterPassword, setNewMasterPassword] = useState('');
   const [confirmNewMaster, setConfirmNewMaster] = useState('');
   const newSecretKey = useMemo(() => generateSecretKey(), []);
   const [copiedNewSecret, setCopiedNewSecret] = useState(false);
   const [recovering, setRecovering] = useState(false);
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
+  const [resetAcknowledged, setResetAcknowledged] = useState(false);
+  const [resetPhrase, setResetPhrase] = useState('');
+  const [resettingVault, setResettingVault] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(() =>
     initialLockedUntil
       ? Math.max(0, Math.ceil((new Date(initialLockedUntil).getTime() - Date.now()) / 1000))
@@ -255,12 +264,86 @@ export function VaultUnlockCard({
     ]
   );
 
+  const handleOpenRecoveryMode = async () => {
+    setError('');
+    setRecoveryMode(true);
+    setResetConfirmOpen(false);
+    setResetAcknowledged(false);
+    setResetPhrase('');
+    setCheckingRecoveryKeys(true);
+    try {
+      const chRes = await listRecoveryChallengesAction();
+      if (!chRes.ok) {
+        setHasActiveRecoveryKeys(null);
+        setError(chRes.error);
+        return;
+      }
+      setHasActiveRecoveryKeys(chRes.data.length > 0);
+    } catch (err) {
+      setHasActiveRecoveryKeys(null);
+      setError(
+        err instanceof Error ? err.message : 'Unable to check active Recovery Keys.'
+      );
+    } finally {
+      setCheckingRecoveryKeys(false);
+    }
+  };
+
+  const handleResetLockedOutVault = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    if (!resetAcknowledged) {
+      setError('Please confirm that you understand your encrypted vault items will be deleted.');
+      return;
+    }
+    if (resetPhrase.trim() !== 'RESET MY VAULT') {
+      setError('Type RESET MY VAULT exactly to confirm resetting your vault.');
+      return;
+    }
+
+    setResettingVault(true);
+    try {
+      const res = await resetLockedOutVaultAction({
+        confirmPhrase: resetPhrase.trim(),
+      });
+      if (!res.ok) {
+        setError(res.error);
+        return;
+      }
+      setRecoveryMode(false);
+      setResetConfirmOpen(false);
+      setResetAcknowledged(false);
+      setResetPhrase('');
+      setMasterPassword('');
+      setSecretKey('');
+      setRecoveryKeyInput('');
+      await onVaultReset?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to reset vault.');
+    } finally {
+      setResettingVault(false);
+    }
+  };
+
   const handleRecoverWithKey = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
 
-    if (!recoveryKeyInput.trim()) {
-      setError('Enter your Recovery Key (AVREC-...).');
+    const trimmedRecovery = recoveryKeyInput.trim().toUpperCase();
+    if (!trimmedRecovery) {
+      setError('Enter your Vault Recovery Key (AVREC-...).');
+      return;
+    }
+    if (/^[A-Z0-9]{4}(?:-[A-Z0-9]{4}){2}$/.test(trimmedRecovery)) {
+      setError(
+        'That looks like an Authenticator MFA Recovery Code (XXXX-XXXX-XXXX), which only replaces the 6-digit authenticator OTP. To reset your Master Password or Secret Key, enter a Vault Recovery Key starting with AVREC-.'
+      );
+      return;
+    }
+    if (!trimmedRecovery.replace(/[\s-]+/g, '').startsWith('AVREC')) {
+      setError(
+        'Vault Recovery Key must start with AVREC- (created in Backup & Recovery or during initial vault setup).'
+      );
       return;
     }
     if (newMasterPassword.length < 10) {
@@ -584,6 +667,92 @@ export function VaultUnlockCard({
     );
   }
 
+  const renderResetConfirmCard = (useFormTag: boolean) => {
+    const inner = (
+      <>
+        <div className="space-y-1 text-xs text-rose-900">
+          <p className="font-semibold">Permanently Reset Your Locked Vault?</p>
+          <p className="text-[11px] leading-relaxed text-rose-800">
+            This deletes your locked personal vault, encrypted items, recovery keys, and current
+            Authenticator MFA setup so you can create a brand-new Master Password, Secret Key, and
+            Vault Recovery Key.
+          </p>
+        </div>
+
+        <label className="flex cursor-pointer items-start gap-2 text-[11px] text-rose-900">
+          <input
+            type="checkbox"
+            checked={resetAcknowledged}
+            onChange={(e) => setResetAcknowledged(e.target.checked)}
+            className="mt-0.5 rounded border-rose-300 text-rose-600 focus:ring-rose-500"
+          />
+          <span>
+            I understand all encrypted items in my personal vault will be permanently deleted.
+          </span>
+        </label>
+
+        <div>
+          <label className="mb-1 block text-[11px] font-medium text-rose-900">
+            Type <span className="font-mono font-semibold">RESET MY VAULT</span> to confirm
+          </label>
+          <input
+            type="text"
+            value={resetPhrase}
+            onChange={(e) => setResetPhrase(e.target.value)}
+            placeholder="RESET MY VAULT"
+            autoComplete="off"
+            className="h-9 w-full rounded-[10px] border border-rose-200 bg-white px-3 font-mono text-xs text-slate-900 focus:border-rose-400 focus:outline-none"
+          />
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={resettingVault}
+            onClick={() => {
+              setResetConfirmOpen(false);
+              setResetAcknowledged(false);
+              setResetPhrase('');
+              setError('');
+            }}
+            className="inline-flex h-9 flex-1 items-center justify-center rounded-[10px] border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
+          >
+            Cancel
+          </button>
+          <button
+            type={useFormTag ? 'submit' : 'button'}
+            disabled={
+              resettingVault ||
+              !resetAcknowledged ||
+              resetPhrase.trim() !== 'RESET MY VAULT'
+            }
+            onClick={useFormTag ? undefined : (e) => void handleResetLockedOutVault(e)}
+            className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-[10px] bg-rose-600 px-3 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
+          >
+            {resettingVault ? 'Resetting Vault...' : 'Confirm & Reset Vault'}
+          </button>
+        </div>
+      </>
+    );
+
+    if (useFormTag) {
+      return (
+        <form
+          onSubmit={handleResetLockedOutVault}
+          className="space-y-3 rounded-xl border border-rose-200 bg-rose-50/60 p-3.5"
+        >
+          {inner}
+        </form>
+      );
+    }
+
+    return (
+      <div className="space-y-3 rounded-xl border border-rose-200 bg-rose-50/60 p-3.5">
+        {inner}
+      </div>
+    );
+  };
+
   return (
     <div className="mx-auto max-w-[480px] rounded-2xl border border-slate-200 bg-white p-6 shadow-xs space-y-5">
       <div className="flex items-start gap-3.5">
@@ -746,6 +915,74 @@ export function VaultUnlockCard({
           </div>
         </form>
       ) : recoveryMode ? (
+        checkingRecoveryKeys ? (
+          <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-center text-xs text-slate-600">
+            Checking active Vault Recovery Keys for this account...
+          </div>
+        ) : hasActiveRecoveryKeys === false ? (
+          <div className="space-y-3.5">
+            {error && (
+              <div
+                role="alert"
+                className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700"
+              >
+                {error}
+              </div>
+            )}
+
+            <div
+              role="alert"
+              className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900 space-y-2"
+            >
+              <p className="font-semibold">
+                No active Vault Recovery Key (AVREC-...) found for this account.
+              </p>
+              <p className="leading-relaxed text-amber-800">
+                A Master Password or Secret Key reset requires an{' '}
+                <span className="font-mono font-semibold">AVREC-...</span> Vault Recovery Key
+                generated while the vault was unlocked (under{' '}
+                <strong>Backup &amp; Recovery → Recovery Keys</strong>).
+              </p>
+              <p className="leading-relaxed text-amber-800">
+                <strong>Have your Master Password &amp; Secret Key (AV1-...), and only lost your
+                authenticator app?</strong> Go back to Standard Unlock, enter your Master Password +
+                Secret Key, and click <strong>Use a recovery code</strong> on the next screen to
+                enter your 12-character MFA code (<span className="font-mono">XXXX-XXXX-XXXX</span>).
+              </p>
+            </div>
+
+            {!resetConfirmOpen ? (
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRecoveryMode(false);
+                    setHasActiveRecoveryKeys(null);
+                    setError('');
+                  }}
+                  className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-[10px] bg-[#635BDB] px-4 text-xs font-semibold text-white hover:bg-[#5249C9]"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" />
+                  Back to Standard Unlock
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setResetConfirmOpen(true);
+                    setError('');
+                  }}
+                  className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-[10px] border border-rose-200 bg-rose-50/70 px-4 text-xs font-semibold text-rose-700 hover:bg-rose-100/70"
+                >
+                  <ShieldAlert className="h-3.5 w-3.5" />
+                  Reset Vault &amp; Start Fresh
+                </button>
+              </div>
+            ) : (
+              renderResetConfirmCard(true)
+            )}
+          </div>
+        ) : (
         <form onSubmit={handleRecoverWithKey} className="space-y-3.5">
           {error && (
             <div
@@ -779,15 +1016,19 @@ export function VaultUnlockCard({
 
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-700">
-              Recovery Key <span className="text-rose-500">*</span>
+              Vault Recovery Key <span className="text-rose-500">*</span>
             </label>
             <input
               type="text"
               value={recoveryKeyInput}
               onChange={(e) => setRecoveryKeyInput(e.target.value)}
-              placeholder="AVREC-XXXX-XXXX-..."
+              placeholder="AVREC-XXXX-XXXX-XXXX-XXXX-..."
               className="h-9 w-full rounded-[10px] border border-slate-200 px-3 font-mono text-xs"
             />
+            <p className="mt-1 text-[11px] text-slate-500">
+              Requires an <span className="font-mono">AVREC-...</span> Vault Recovery Key (not a
+              12-character Authenticator MFA code).
+            </p>
           </div>
 
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -820,13 +1061,33 @@ export function VaultUnlockCard({
             type="button"
             onClick={() => {
               setRecoveryMode(false);
+              setHasActiveRecoveryKeys(null);
+              setResetConfirmOpen(false);
+              setResetAcknowledged(false);
+              setResetPhrase('');
               setError('');
             }}
             className="w-full text-center text-xs font-medium text-slate-500 hover:text-slate-800"
           >
             Back to Standard Unlock
           </button>
+
+          {!resetConfirmOpen ? (
+            <button
+              type="button"
+              onClick={() => {
+                setResetConfirmOpen(true);
+                setError('');
+              }}
+              className="w-full text-center text-[11px] font-medium text-rose-600 hover:underline"
+            >
+              Lost your AVREC-... Recovery Key too? Reset Vault &amp; Start Fresh
+            </button>
+          ) : (
+            renderResetConfirmCard(false)
+          )}
         </form>
+        )
       ) : (
         <form onSubmit={handleUnlock} className="space-y-4">
         <input
@@ -908,10 +1169,7 @@ export function VaultUnlockCard({
 
         <button
           type="button"
-          onClick={() => {
-            setRecoveryMode(true);
-            setError('');
-          }}
+          onClick={() => void handleOpenRecoveryMode()}
           className="w-full text-center text-xs font-medium text-[#635BDB] hover:underline"
         >
           Forgot Master Password or Secret Key? Use Recovery Key

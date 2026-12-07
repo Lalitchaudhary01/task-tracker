@@ -144,6 +144,7 @@ export function MandatoryTotpEnrollmentCard({
       `Account: ${userEmail}`,
       `Generated: ${new Date().toISOString()}`,
       'Store these codes offline in a secure location. Each code can be used once.',
+      'Note: These codes only replace the 6-digit Authenticator OTP step; they do not reset a forgotten Master Password or Secret Key (use your AVREC-... Vault Recovery Key for that).',
       '',
       ...recoveryCodes.map((c, idx) => `${String(idx + 1).padStart(2, '0')}. ${c}`),
     ].join('\n');
@@ -377,7 +378,9 @@ export function MandatoryTotpEnrollmentCard({
           <div className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800">
             <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
             <span>
-              <strong>Save these single-use recovery codes now.</strong> They are displayed once and can unlock your vault if you lose your authenticator phone.
+              <strong>Save these single-use Authenticator recovery codes now.</strong> They are
+              displayed once and can replace your 6-digit authenticator OTP if you lose your phone
+              (they do not reset a forgotten Master Password or Secret Key).
             </span>
           </div>
 

@@ -1,7 +1,21 @@
 import { z } from 'zod';
 import { base64String, vaultIconSchema } from './common.schema';
 
+export const initialRecoveryKeySchema = z.object({
+  label: z.string().trim().min(2).max(64).default('Initial Emergency Recovery Key'),
+  recoverySalt: base64String(16, 64),
+  recoveryProof: base64String(32, 128),
+  encryptedBundle: base64String(32, 262144),
+  bundleIv: base64String(12, 32),
+  bundleTag: base64String(16, 40),
+});
+
 export const initializeVaultSchema = z.object({
+  personalVaultId: z
+    .string()
+    .trim()
+    .regex(/^[a-zA-Z0-9_-]{12,64}$/, 'Invalid personal vault identifier.')
+    .optional(),
   kdfSalt: base64String(16, 64),
   kdfMemoryKiB: z.number().int().min(32768).max(262144),
   kdfIterations: z.number().int().min(2).max(12),
@@ -15,6 +29,7 @@ export const initializeVaultSchema = z.object({
   encryptedPrivateKey: base64String(64, 8192).optional(),
   privateKeyIv: base64String(12, 32).optional(),
   privateKeyTag: base64String(16, 40).optional(),
+  initialRecoveryKey: initialRecoveryKeySchema.optional(),
 });
 
 export const unlockVaultSchema = z.object({

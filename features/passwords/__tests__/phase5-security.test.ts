@@ -1,5 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   generateRecoveryKey,
   parseRecoveryKey,
@@ -29,7 +31,9 @@ import { summarizeUserAgent } from '../lib/session';
 import {
   completeRecoverySchema,
   createRecoveryKeySchema,
+  initializeVaultSchema,
   logBackupActivitySchema,
+  resetLockedOutVaultSchema,
   restoreItemVersionSchema,
   revokeDeviceSchema,
   trashItemActionSchema,
@@ -296,5 +300,82 @@ describe('Phase 5: Recovery Key, Encrypted Backups, Versioning & Device Security
       true
     );
     assert.equal(revokeDeviceSchema.safeParse({ deviceId: 'dev_1' }).success, true);
+  });
+
+  it('supports automatic initial AVREC recovery key during vault setup and distinguishes MFA codes in unlock recovery UI', () => {
+    const validInitWithRecovery = initializeVaultSchema.safeParse({
+      personalVaultId: 'pv_1234567890abcdef',
+      kdfSalt: 'a'.repeat(16),
+      kdfMemoryKiB: 65536,
+      kdfIterations: 3,
+      kdfParallelism: 1,
+      authProof: 'b'.repeat(32),
+      wrappedKey: 'c'.repeat(32),
+      keyIv: 'd'.repeat(12),
+      keyTag: 'e'.repeat(16),
+      initialRecoveryKey: {
+        label: 'Initial Emergency Recovery Key',
+        recoverySalt: 'f'.repeat(16),
+        recoveryProof: 'g'.repeat(32),
+        encryptedBundle: 'h'.repeat(32),
+        bundleIv: 'i'.repeat(12),
+        bundleTag: 'j'.repeat(16),
+      },
+    });
+    assert.equal(validInitWithRecovery.success, true);
+
+    const invalidVaultId = initializeVaultSchema.safeParse({
+      personalVaultId: 'bad id!',
+      kdfSalt: 'a'.repeat(16),
+      kdfMemoryKiB: 65536,
+      kdfIterations: 3,
+      kdfParallelism: 1,
+      authProof: 'b'.repeat(32),
+      wrappedKey: 'c'.repeat(32),
+      keyIv: 'd'.repeat(12),
+      keyTag: 'e'.repeat(16),
+    });
+    assert.equal(invalidVaultId.success, false);
+
+    const setupSrc = fs.readFileSync(
+      path.join(process.cwd(), 'features/passwords/components/VaultSetupCard.tsx'),
+      'utf8'
+    );
+    assert.ok(setupSrc.includes('generateRecoveryKey'));
+    assert.ok(setupSrc.includes('initialRecoveryKey'));
+
+    const unlockSrc = fs.readFileSync(
+      path.join(process.cwd(), 'features/passwords/components/VaultUnlockCard.tsx'),
+      'utf8'
+    );
+    assert.ok(unlockSrc.includes('handleOpenRecoveryMode'));
+    assert.ok(unlockSrc.includes('Authenticator MFA Recovery Code'));
+    assert.ok(unlockSrc.includes('resetLockedOutVaultAction'));
+
+    assert.equal(
+      resetLockedOutVaultSchema.safeParse({ confirmPhrase: 'RESET MY VAULT' }).success,
+      true
+    );
+    assert.equal(
+      resetLockedOutVaultSchema.safeParse({ confirmPhrase: 'reset my vault' }).success,
+      false
+    );
+    assert.equal(
+      resetLockedOutVaultSchema.safeParse({ confirmPhrase: '' }).success,
+      false
+    );
+
+    const recoveryActionsSrc = fs.readFileSync(
+      path.join(process.cwd(), 'features/passwords/actions/recovery.actions.ts'),
+      'utf8'
+    );
+    assert.ok(recoveryActionsSrc.includes('resetLockedOutVaultAction'));
+    assert.ok(recoveryActionsSrc.includes('VAULT_RESET'));
+
+    const workspaceSrc = fs.readFileSync(
+      path.join(process.cwd(), 'features/passwords/components/PasswordVaultWorkspace.tsx'),
+      'utf8'
+    );
+    assert.ok(workspaceSrc.includes('handleVaultReset'));
   });
 });

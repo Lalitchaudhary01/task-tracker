@@ -13,8 +13,15 @@ import {
 import { triggerBrowserFileDownload } from '@/lib/utils';
 import { initializeVaultAction } from '../actions/vault.actions';
 import {
+  deriveRecoveryMaterials,
+  encryptRecoveryBundle,
+  generateRecoveryKey,
+} from '../lib/backup-crypto';
+import {
   bytesToBase64,
+  decryptPrivateKeyPkcs8Base64,
   deriveUnlockMaterials,
+  exportVaultKeyBase64,
   generateAndWrapUserKeyPair,
   generateRandomBytes,
   generateSecretKey,
@@ -47,11 +54,13 @@ export function VaultSetupCard({
   onInitialized,
 }: VaultSetupCardProps) {
   const secretKey = useMemo(() => generateSecretKey(), []);
+  const recoveryKey = useMemo(() => generateRecoveryKey(), []);
   const [masterPassword, setMasterPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showMaster, setShowMaster] = useState(false);
   const [savedSecretConfirmed, setSavedSecretConfirmed] = useState(false);
   const [copiedSecret, setCopiedSecret] = useState(false);
+  const [copiedRecoveryKey, setCopiedRecoveryKey] = useState(false);
   const [inactivityMinutes, setInactivityMinutes] = useState(15);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -66,19 +75,33 @@ export function VaultSetupCard({
     }
   };
 
+  const handleCopyRecoveryKey = async () => {
+    try {
+      await navigator.clipboard.writeText(recoveryKey);
+      setCopiedRecoveryKey(true);
+      window.setTimeout(() => setCopiedRecoveryKey(false), 2000);
+    } catch {
+      setError('Unable to copy Vault Recovery Key. Please download your Emergency Kit manually.');
+    }
+  };
+
   const handleDownloadKit = () => {
     const content = [
       'ArthoVista Password Manager — Emergency Recovery Kit',
       '====================================================',
-      `Account Name : ${userName}`,
-      `Account Email: ${userEmail}`,
-      `Created At   : ${new Date().toISOString()}`,
+      `Account Name      : ${userName}`,
+      `Account Email     : ${userEmail}`,
+      `Created At        : ${new Date().toISOString()}`,
       '',
-      `Secret Key   : ${secretKey}`,
+      `Secret Key        : ${secretKey}`,
+      '  (Required together with your Master Password to unlock your vault)',
+      '',
+      `Vault Recovery Key: ${recoveryKey}`,
+      '  (Required ONLY if you forget your Master Password or Secret Key)',
       '',
       'IMPORTANT SECURITY NOTICE:',
-      '- Store this Secret Key offline in a safe place.',
-      '- Your Master Password and Secret Key are NEVER sent to or stored on ArthoVista servers.',
+      '- Store this Emergency Kit offline in a safe place.',
+      '- Your Master Password, Secret Key, and Recovery Key are NEVER stored in plaintext on ArthoVista servers.',
       '- Workspace administrators cannot reset your Master Password or recover zero-knowledge items.',
     ].join('\n');
 
@@ -119,11 +142,41 @@ export function VaultSetupCard({
         parallelism: VAULT_KDF_DEFAULTS.parallelism,
       });
 
+      const personalVaultId = `pv_${globalThis.crypto.randomUUID().replace(/-/g, '')}`;
       const vaultKey = await generateVaultKey();
       const wrapped = await wrapVaultKey(vaultKey, aukKey);
       const keyPair = await generateAndWrapUserKeyPair(aukKey, userId);
 
+      const recoverySalt = bytesToBase64(generateRandomBytes(16));
+      const { recoveryAesKey, recoveryProof } = await deriveRecoveryMaterials({
+        recoveryKey,
+        saltB64: recoverySalt,
+        memoryKiB: VAULT_KDF_DEFAULTS.memoryKiB,
+        iterations: VAULT_KDF_DEFAULTS.iterations,
+        parallelism: VAULT_KDF_DEFAULTS.parallelism,
+      });
+      const privateKeyPkcs8B64 = await decryptPrivateKeyPkcs8Base64(
+        {
+          encryptedPrivateKey: keyPair.encryptedPrivateKey,
+          privateKeyIv: keyPair.privateKeyIv,
+          privateKeyTag: keyPair.privateKeyTag,
+        },
+        aukKey,
+        userId
+      );
+      const personalVaultKeyB64 = await exportVaultKeyBase64(vaultKey);
+      const encryptedRecovery = await encryptRecoveryBundle(
+        {
+          version: 1,
+          privateKeyPkcs8B64,
+          vaultKeys: [{ vaultId: personalVaultId, rawKeyB64: personalVaultKeyB64 }],
+        },
+        recoveryAesKey,
+        userId
+      );
+
       const res = await initializeVaultAction({
+        personalVaultId,
         kdfSalt,
         kdfMemoryKiB: VAULT_KDF_DEFAULTS.memoryKiB,
         kdfIterations: VAULT_KDF_DEFAULTS.iterations,
@@ -137,6 +190,14 @@ export function VaultSetupCard({
         encryptedPrivateKey: keyPair.encryptedPrivateKey,
         privateKeyIv: keyPair.privateKeyIv,
         privateKeyTag: keyPair.privateKeyTag,
+        initialRecoveryKey: {
+          label: 'Initial Emergency Recovery Key',
+          recoverySalt,
+          recoveryProof,
+          encryptedBundle: encryptedRecovery.encryptedBundle,
+          bundleIv: encryptedRecovery.bundleIv,
+          bundleTag: encryptedRecovery.bundleTag,
+        },
       });
 
       if (!res.ok) {
@@ -232,6 +293,40 @@ export function VaultSetupCard({
           Never stored on our servers or in browser storage. You will need both your Master
           Password and this Secret Key to unlock your vault.
         </p>
+
+        <div className="pt-2 border-t border-slate-200 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+              <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+              Your Vault Recovery Key (Password / Secret Key Reset)
+            </div>
+            <button
+              type="button"
+              onClick={handleCopyRecoveryKey}
+              className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+            >
+              {copiedRecoveryKey ? (
+                <>
+                  <Check className="h-3 w-3 text-emerald-600" />
+                  Copied
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3 w-3" />
+                  Copy
+                </>
+              )}
+            </button>
+          </div>
+          <div className="select-all rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs font-semibold tracking-wider text-slate-900 break-all">
+            {recoveryKey}
+          </div>
+          <p className="text-[11px] text-slate-500">
+            Save this <span className="font-mono">AVREC-...</span> Recovery Key (included in your
+            Emergency Kit download). It is the only way to reset a forgotten Master Password or
+            Secret Key.
+          </p>
+        </div>
       </div>
 
       <form onSubmit={handleSetup} className="space-y-4">
@@ -308,8 +403,8 @@ export function VaultSetupCard({
             className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#635BDB] focus:ring-[#635BDB]"
           />
           <span>
-            I have saved my Secret Key safely. I understand administrators cannot decrypt or
-            recover my zero-knowledge vault without my Master Password and Secret Key.
+            I have saved my Secret Key and Vault Recovery Key safely. I understand administrators
+            cannot decrypt or recover my zero-knowledge vault without them.
           </span>
         </label>
 

@@ -20,6 +20,7 @@ export type VaultAuditEventType =
   | 'VAULT_ARCHIVED'
   | 'VAULT_UNARCHIVED'
   | 'VAULT_DELETED'
+  | 'VAULT_RESET'
   | 'VAULT_UNLOCKED'
   | 'VAULT_UNLOCK_FAILED'
   | 'VAULT_LOCKED'
