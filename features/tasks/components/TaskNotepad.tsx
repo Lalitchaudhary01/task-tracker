@@ -106,8 +106,14 @@ export function TaskNotepad({ tasks }: TaskNotepadProps) {
     }, 350);
   };
 
+  const taskByIdMap = useMemo(() => {
+    const map = new Map<string, Task>();
+    for (const t of tasks) map.set(t.id, t);
+    return map;
+  }, [tasks]);
+
   const activeLinkedTask = activeNote?.taskId
-    ? tasks.find((t) => t.id === activeNote.taskId)
+    ? taskByIdMap.get(activeNote.taskId)
     : undefined;
 
   const effectiveProjectId =
@@ -254,7 +260,9 @@ export function TaskNotepad({ tasks }: TaskNotepadProps) {
           ) : (
             notes.map((note) => {
               const selected = activeNote?.id === note.id;
-              const linkedTask = tasks.find((t) => t.id === note.taskId);
+              const linkedTask = note.taskId
+                ? taskByIdMap.get(note.taskId)
+                : undefined;
               const linkedProject = getProjectById(
                 note.projectId ?? linkedTask?.projectId ?? ''
               );

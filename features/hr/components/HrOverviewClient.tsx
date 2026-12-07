@@ -2,6 +2,7 @@
 
 import React from 'react';
 import Link from 'next/link';
+import { ProgressBar } from '@/components/common/ProgressBar';
 import {
   ArrowRight,
   Building2,
@@ -164,12 +165,13 @@ export function HrOverviewClient({
                       <span>{dept.teamCount}</span> teams
                     </div>
                   </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200/70">
-                    <div
-                      className="h-full rounded-full bg-[#635BDB]"
-                      style={{ width: `${dept.total === 0 ? 0 : Math.max(6, pct)}%` }}
-                    />
-                  </div>
+                  <ProgressBar
+                    value={dept.total === 0 ? 0 : Math.max(6, pct)}
+                    size="md"
+                    label={`${dept.departmentName} headcount share`}
+                    trackClassName="bg-slate-200/70"
+                    barClassName="transition-none"
+                  />
                 </div>
               );
             })}

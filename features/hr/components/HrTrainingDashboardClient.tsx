@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useWorkspace } from '@/features/providers';
 import { PageHeader } from '@/components/common/PageHeader';
+import { ProgressBar } from '@/components/common/ProgressBar';
 import { SearchInput } from '@/components/common/SearchInput';
 import { FilterDropdown } from '@/components/common/FilterDropdown';
 import { DataTable, type ColumnDef } from '@/components/common/DataTable';
@@ -151,12 +152,11 @@ export function HrTrainingDashboardClient({
               <span className="text-slate-600">{row.latestScore}/100</span>
             )}
           </div>
-          <div className="h-1.5 w-full rounded-full bg-slate-100">
-            <div
-              className="h-full rounded-full bg-[#635BDB]"
-              style={{ width: `${row.progressPct}%` }}
-            />
-          </div>
+          <ProgressBar
+            value={row.progressPct}
+            label="Training progress"
+            barClassName="transition-none"
+          />
         </div>
       ),
     },

@@ -1,43 +1,42 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import dynamic from 'next/dynamic';
 import {
   ArrowRight,
-  BarChart3,
-  Calendar,
   CalendarCheck2,
-  CheckCircle2,
-  Clock,
-  Edit3,
-  Eye,
   History,
-  Lock,
   Plus,
   Sun,
 } from 'lucide-react';
 import { useWorkspace } from '@/features/providers';
 import { PageHeader } from '@/components/common/PageHeader';
 import { EmptyState } from '@/components/common/EmptyState';
-import { PriorityBadge } from '@/components/common/PriorityBadge';
-import { OverduePill, StatusBadge } from '@/components/common/StatusBadge';
-import { ConfirmDialog } from '@/components/common/ConfirmDialog';
+import { StatusBadge } from '@/components/common/StatusBadge';
+import { ProgressBar } from '@/components/common/ProgressBar';
+import {
+  OverlayLoadingFallback,
+  PanelLoadingFallback,
+} from '@/components/common/LazyFallback';
 import { canEditTaskItem, isSelfAssignedTask } from '@/lib/auth-client';
 import { todayYmdLocal } from '@/lib/domain-helpers';
-import { cn, formatMonthDay, formatShortDate, formatTimestamp, isTaskOverdue } from '@/lib/utils';
+import { cn, formatShortDate, isTaskOverdue } from '@/lib/utils';
 import {
   carryForwardTasksAction,
   getMyDaySummaryAction,
   type MyDaySummaryDTO,
-} from '../actions/planner.actions';
+} from '../actions';
+import { MyDayTaskRow } from './MyDayTaskRow';
 import type { Priority, Task, TaskStatus } from '@/types';
 
-const STATUSES: TaskStatus[] = [
-  'Todo',
-  'In Progress',
-  'In Review',
-  'Completed',
-  'Blocked',
-];
+const MyDayHistoryTab = dynamic(
+  () => import('./MyDayHistoryTab').then((m) => m.MyDayHistoryTab),
+  { ssr: false, loading: () => <PanelLoadingFallback /> }
+);
+const ConfirmDialog = dynamic(
+  () => import('@/components/common/ConfirmDialog').then((m) => m.ConfirmDialog),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
 
 const PRIORITIES: Priority[] = ['Low', 'Medium', 'High', 'Urgent'];
 
@@ -125,18 +124,24 @@ export function MyDayPlannerClient() {
     });
   }, [myTasks, selectedDate, todayYmd]);
 
-  const pendingTasks = useMemo(
-    () => dayTasks.filter((t) => t.status !== 'Completed'),
-    [dayTasks]
-  );
-  const completedTasks = useMemo(
-    () => dayTasks.filter((t) => t.status === 'Completed'),
-    [dayTasks]
-  );
-  const overdueCount = useMemo(
-    () => pendingTasks.filter((t) => isTaskOverdue(t, todayYmd)).length,
-    [pendingTasks, todayYmd]
-  );
+  const { pendingTasks, completedTasks, overdueCount } = useMemo(() => {
+    const pending: Task[] = [];
+    const completed: Task[] = [];
+    let overdue = 0;
+    for (const t of dayTasks) {
+      if (t.status === 'Completed') {
+        completed.push(t);
+      } else {
+        pending.push(t);
+        if (isTaskOverdue(t, todayYmd)) overdue += 1;
+      }
+    }
+    return {
+      pendingTasks: pending,
+      completedTasks: completed,
+      overdueCount: overdue,
+    };
+  }, [dayTasks, todayYmd]);
 
   const totalCount = dayTasks.length;
   const doneCount = completedTasks.length;
@@ -154,6 +159,8 @@ export function MyDayPlannerClient() {
   );
 
   const canCreateHere = permissions.canCreateTask || permissions.canCreateSelfTask;
+  const canUpdateStatus =
+    Boolean(permissions.canUpdateTaskStatus) && !permissions.isReadOnly;
 
   const handleQuickAdd = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -189,12 +196,26 @@ export function MyDayPlannerClient() {
     }
   };
 
-  const handleToggleDone = async (task: Task) => {
-    const nextStatus: TaskStatus =
-      task.status === 'Completed' ? 'Todo' : 'Completed';
-    await updateTaskStatus(task.id, nextStatus);
-    void loadSummary();
-  };
+  const handleToggleDone = useCallback(
+    (task: Task) => {
+      const nextStatus: TaskStatus =
+        task.status === 'Completed' ? 'Todo' : 'Completed';
+      void updateTaskStatus(task.id, nextStatus).then(() => loadSummary());
+    },
+    [updateTaskStatus, loadSummary]
+  );
+
+  const handleChangeStatus = useCallback(
+    (taskId: string, status: TaskStatus) => {
+      void updateTaskStatus(taskId, status).then(() => loadSummary());
+    },
+    [updateTaskStatus, loadSummary]
+  );
+
+  const handleSelectHistoryDate = useCallback((date: string) => {
+    setSelectedDate(date);
+    setActiveTab('today');
+  }, []);
 
   const handleCarryForward = async () => {
     if (carryEligibleSelfTasks.length === 0 || carrying) return;
@@ -218,149 +239,6 @@ export function MyDayPlannerClient() {
     } finally {
       setCarrying(false);
     }
-  };
-
-  const renderTaskRow = (task: Task) => {
-    const project = getProjectById(task.projectId);
-    const assigner = getMemberById(task.assignedById);
-    const overdue = isTaskOverdue(task, todayYmd);
-    const isSelf = isSelfAssignedTask(task, currentUserId);
-    const canEditThis = canEditTaskItem(currentMember, task);
-    const isDone = task.status === 'Completed';
-
-    return (
-      <div
-        key={task.id}
-        className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 hover:bg-slate-50/70"
-      >
-        <div className="flex min-w-0 flex-1 items-center gap-3">
-          <button
-            type="button"
-            disabled={!permissions.canUpdateTaskStatus || permissions.isReadOnly}
-            onClick={() => void handleToggleDone(task)}
-            aria-label={`Mark ${task.code} ${isDone ? 'pending' : 'completed'}`}
-            className={cn(
-              'flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors cursor-pointer disabled:opacity-50',
-              isDone
-                ? 'border-emerald-500 bg-emerald-500 text-white'
-                : 'border-slate-300 text-transparent hover:border-[#635BDB]'
-            )}
-          >
-            <CheckCircle2 className="h-3 w-3" />
-          </button>
-
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-mono text-[11px] text-slate-400">
-                {task.code}
-              </span>
-              <button
-                type="button"
-                onClick={() => openTaskDrawer(task.id)}
-                className={cn(
-                  'truncate text-left text-xs font-medium hover:text-[#635BDB]',
-                  isDone ? 'text-slate-400 line-through' : 'text-slate-900'
-                )}
-              >
-                {task.title}
-              </button>
-              {isSelf ? (
-                <span className="inline-flex items-center rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-[#5249C9]">
-                  Self Created
-                </span>
-              ) : (
-                <span
-                  title={`Assigned by ${assigner?.name ?? 'Admin'}. Details are read-only.`}
-                  className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-600"
-                >
-                  <Lock className="h-2.5 w-2.5" />
-                  Assigned
-                </span>
-              )}
-              {task.carriedForwardFromId && (
-                <span className="inline-flex items-center gap-1 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700">
-                  Carried Forward
-                </span>
-              )}
-            </div>
-            {(task.plannerNotes || task.estimatedMinutes || task.completedAt) && (
-              <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
-                {task.estimatedMinutes && (
-                  <span className="inline-flex items-center gap-1">
-                    <Clock className="h-3 w-3 text-slate-400" />
-                    {task.estimatedMinutes}m est.
-                  </span>
-                )}
-                {task.plannerNotes && (
-                  <span className="truncate max-w-[360px] text-slate-500">
-                    {task.plannerNotes}
-                  </span>
-                )}
-                {isDone && task.completedAt && (
-                  <span className="text-emerald-600">
-                    Done {formatTimestamp(task.completedAt)}
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {project && (
-            <span className="hidden md:inline-flex rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] text-slate-600">
-              {project.name}
-            </span>
-          )}
-          <PriorityBadge priority={task.priority} compact />
-          <select
-            aria-label={`Change status for ${task.code}`}
-            disabled={!permissions.canUpdateTaskStatus || permissions.isReadOnly}
-            value={task.status}
-            onChange={(e) => {
-              void updateTaskStatus(task.id, e.target.value as TaskStatus).then(() =>
-                loadSummary()
-              );
-            }}
-            className="h-7 rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-medium text-slate-700 focus:border-[#635BDB] focus:outline-none cursor-pointer"
-          >
-            {STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
-          <div className="flex items-center gap-1 text-xs tabular-nums">
-            <span className={overdue ? 'font-semibold text-rose-600' : 'text-slate-500'}>
-              {formatMonthDay(task.dueDate)}
-            </span>
-            {overdue && <OverduePill />}
-          </div>
-          <div className="flex items-center gap-0.5 border-l border-slate-100 pl-2">
-            <button
-              type="button"
-              onClick={() => openTaskDrawer(task.id)}
-              title="View details"
-              aria-label={`View ${task.code}`}
-              className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-            >
-              <Eye className="h-3.5 w-3.5" />
-            </button>
-            {canEditThis && (
-              <button
-                type="button"
-                onClick={() => openEditTaskModal(task)}
-                title="Edit self-created task"
-                aria-label={`Edit ${task.code}`}
-                className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-              >
-                <Edit3 className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
-    );
   };
 
   return (
@@ -429,12 +307,12 @@ export function MyDayPlannerClient() {
             <span>Completion</span>
             <span className="font-semibold text-slate-900 tabular-nums">{completionPct}%</span>
           </div>
-          <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-slate-100">
-            <div
-              className="h-full rounded-full bg-[#635BDB] transition-all"
-              style={{ width: `${completionPct}%` }}
-            />
-          </div>
+          <ProgressBar
+            value={completionPct}
+            size="md"
+            label="Today completion"
+            className="mt-2.5"
+          />
         </div>
       </section>
 
@@ -451,7 +329,7 @@ export function MyDayPlannerClient() {
           )}
         >
           <CalendarCheck2 className="h-3.5 w-3.5" />
-          Daily Plan & Check-Off
+          Daily Plan &amp; Check-Off
         </button>
         <button
           type="button"
@@ -464,7 +342,7 @@ export function MyDayPlannerClient() {
           )}
         >
           <History className="h-3.5 w-3.5" />
-          Task History & Productivity
+          Task History &amp; Productivity
         </button>
       </div>
 
@@ -596,7 +474,22 @@ export function MyDayPlannerClient() {
               </div>
             ) : (
               <div className="divide-y divide-slate-100">
-                {pendingTasks.map(renderTaskRow)}
+                {pendingTasks.map((task) => (
+                  <MyDayTaskRow
+                    key={task.id}
+                    task={task}
+                    project={getProjectById(task.projectId)}
+                    assigner={getMemberById(task.assignedById)}
+                    currentUserId={currentUserId}
+                    todayYmd={todayYmd}
+                    canUpdateStatus={canUpdateStatus}
+                    canEdit={canEditTaskItem(currentMember, task)}
+                    onToggleDone={handleToggleDone}
+                    onChangeStatus={handleChangeStatus}
+                    onOpenDrawer={openTaskDrawer}
+                    onEdit={openEditTaskModal}
+                  />
+                ))}
               </div>
             )}
           </div>
@@ -623,164 +516,47 @@ export function MyDayPlannerClient() {
               </p>
             ) : (
               <div className="divide-y divide-slate-100">
-                {completedTasks.map(renderTaskRow)}
+                {completedTasks.map((task) => (
+                  <MyDayTaskRow
+                    key={task.id}
+                    task={task}
+                    project={getProjectById(task.projectId)}
+                    assigner={getMemberById(task.assignedById)}
+                    currentUserId={currentUserId}
+                    todayYmd={todayYmd}
+                    canUpdateStatus={canUpdateStatus}
+                    canEdit={canEditTaskItem(currentMember, task)}
+                    onToggleDone={handleToggleDone}
+                    onChangeStatus={handleChangeStatus}
+                    onOpenDrawer={openTaskDrawer}
+                    onEdit={openEditTaskModal}
+                  />
+                ))}
               </div>
             )}
           </div>
         </div>
       ) : (
-        <div className="space-y-5">
-          {loadingSummary && !summary ? (
-            <div className="space-y-4">
-              <div className="h-36 animate-pulse rounded-xl border border-slate-200 bg-white" />
-              <div className="h-64 animate-pulse rounded-xl border border-slate-200 bg-white" />
-            </div>
-          ) : summary ? (
-            <>
-              {/* 7-Day Weekly Productivity Summary */}
-              <div className="rounded-xl border border-slate-200 bg-white p-4">
-                <div className="mb-4 flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <BarChart3 className="h-4 w-4 text-[#635BDB]" />
-                    <h2 className="text-xs font-semibold text-slate-900">
-                      7-Day Productivity Summary
-                    </h2>
-                  </div>
-                  <span className="text-[11px] text-slate-500">
-                    Real completed vs planned tasks per day
-                  </span>
-                </div>
-                <div className="grid grid-cols-7 gap-2.5 items-end h-32 pt-2">
-                  {summary.weeklySummary.map((day) => {
-                    const maxVal = Math.max(
-                      1,
-                      ...summary.weeklySummary.map((d) => d.plannedCount)
-                    );
-                    const plannedHeight = Math.max(8, Math.round((day.plannedCount / maxVal) * 100));
-                    const completedHeight =
-                      day.plannedCount > 0
-                        ? Math.round((day.completedCount / day.plannedCount) * plannedHeight)
-                        : 0;
-                    return (
-                      <button
-                        key={day.date}
-                        type="button"
-                        onClick={() => {
-                          setSelectedDate(day.date);
-                          setActiveTab('today');
-                        }}
-                        className="group flex h-full flex-col items-center justify-end gap-1.5 text-center"
-                      >
-                        <span className="text-[10px] font-semibold text-slate-600 tabular-nums">
-                          {day.completedCount}/{day.plannedCount}
-                        </span>
-                        <div className="relative flex h-20 w-full max-w-[38px] items-end overflow-hidden rounded-md bg-slate-100">
-                          <div
-                            className="w-full rounded-t-md bg-indigo-200 transition-all group-hover:bg-indigo-300"
-                            style={{ height: `${plannedHeight}%` }}
-                          />
-                          <div
-                            className="absolute bottom-0 left-0 right-0 rounded-t-md bg-[#635BDB]"
-                            style={{ height: `${completedHeight}%` }}
-                          />
-                        </div>
-                        <span className="text-[11px] font-medium text-slate-600">
-                          {day.label}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Date-based History Table */}
-              <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-                <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/70 px-4 py-2.5">
-                  <div className="flex items-center gap-2">
-                    <Calendar className="h-4 w-4 text-slate-500" />
-                    <span className="text-xs font-semibold text-slate-900">
-                      Daily Plan History
-                    </span>
-                  </div>
-                  <span className="text-[11px] text-slate-500">
-                    Click any row to open that day&apos;s tasks
-                  </span>
-                </div>
-                {summary.historyByDate.length === 0 ? (
-                  <div className="p-6">
-                    <EmptyState
-                      title="No daily plan history yet"
-                      description="Create your first self-assigned task or complete an assigned task to populate daily history."
-                    />
-                  </div>
-                ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs">
-                      <thead className="border-b border-slate-100 bg-slate-50/50 text-[11px] font-medium text-slate-500">
-                        <tr>
-                          <th className="px-4 py-2.5">Date</th>
-                          <th className="px-4 py-2.5">Planned</th>
-                          <th className="px-4 py-2.5">Completed</th>
-                          <th className="px-4 py-2.5">Pending</th>
-                          <th className="px-4 py-2.5">Self Created</th>
-                          <th className="px-4 py-2.5">Assigned</th>
-                          <th className="px-4 py-2.5">Carried Forward</th>
-                          <th className="px-4 py-2.5">Completion %</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {summary.historyByDate.map((row) => (
-                          <tr
-                            key={row.date}
-                            onClick={() => {
-                              setSelectedDate(row.date);
-                              setActiveTab('today');
-                            }}
-                            className="cursor-pointer hover:bg-slate-50/80"
-                          >
-                            <td className="px-4 py-2.5 font-medium text-slate-900">
-                              {formatShortDate(row.date)}
-                              {row.date === todayYmd && (
-                                <span className="ml-1.5 rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] text-[#5249C9]">
-                                  Today
-                                </span>
-                              )}
-                            </td>
-                            <td className="px-4 py-2.5 tabular-nums">{row.plannedCount}</td>
-                            <td className="px-4 py-2.5 font-semibold text-emerald-600 tabular-nums">
-                              {row.completedCount}
-                            </td>
-                            <td className="px-4 py-2.5 text-amber-600 tabular-nums">
-                              {row.pendingCount}
-                            </td>
-                            <td className="px-4 py-2.5 tabular-nums">{row.selfCreatedCount}</td>
-                            <td className="px-4 py-2.5 tabular-nums">{row.adminAssignedCount}</td>
-                            <td className="px-4 py-2.5 tabular-nums">{row.carryForwardCount}</td>
-                            <td className="px-4 py-2.5 font-semibold text-slate-800 tabular-nums">
-                              {row.completionRate}%
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-            </>
-          ) : null}
-        </div>
+        <MyDayHistoryTab
+          loading={loadingSummary}
+          summary={summary}
+          todayYmd={todayYmd}
+          onSelectDate={handleSelectHistoryDate}
+        />
       )}
 
-      <ConfirmDialog
-        open={carryConfirmOpen}
-        onClose={() => setCarryConfirmOpen(false)}
-        onConfirm={() => void handleCarryForward()}
-        title={`Carry forward ${carryEligibleSelfTasks.length} unfinished self-created task(s)?`}
-        description={`This creates a planned follow-up on ${formatShortDate(carryTargetDate)} while keeping yesterday's pending history and original creation date intact.`}
-        confirmLabel={carrying ? 'Carrying Forward...' : 'Carry Forward'}
-        variant="primary"
-        noteLabel=""
-      />
+      {carryConfirmOpen && (
+        <ConfirmDialog
+          open={carryConfirmOpen}
+          onClose={() => setCarryConfirmOpen(false)}
+          onConfirm={() => void handleCarryForward()}
+          title={`Carry forward ${carryEligibleSelfTasks.length} unfinished self-created task(s)?`}
+          description={`This creates a planned follow-up on ${formatShortDate(carryTargetDate)} while keeping yesterday's pending history and original creation date intact.`}
+          confirmLabel={carrying ? 'Carrying Forward...' : 'Carry Forward'}
+          variant="primary"
+          noteLabel=""
+        />
+      )}
     </div>
   );
 }

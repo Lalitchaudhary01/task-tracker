@@ -19,6 +19,8 @@ import { OverduePill, StatusBadge } from '@/components/common/StatusBadge';
 import { PriorityBadge } from '@/components/common/PriorityBadge';
 import { UserAvatar } from '@/components/common/UserAvatar';
 import { RoleBadge } from '@/components/common/RoleBadge';
+import { ProgressBar } from '@/components/common/ProgressBar';
+import { buildProjectTaskStatsMap, getStatsFromMap } from '@/features/projects/utils/project.utils';
 import {
   cn,
   formatMonthDay,
@@ -83,20 +85,14 @@ export function OverviewClient() {
   }, [tasks]);
 
   const projectProgressList = useMemo(() => {
+    const statsByProject = buildProjectTaskStatsMap(tasks);
     return projects.slice(0, 6).map((project) => {
-      const projTasks = tasks.filter((t) => t.projectId === project.id);
-      const completedCount = projTasks.filter(
-        (t) => t.status === 'Completed'
-      ).length;
-      const pct =
-        projTasks.length > 0
-          ? Math.round((completedCount / projTasks.length) * 100)
-          : 0;
+      const s = getStatsFromMap(statsByProject, project.id);
       return {
         project,
-        total: projTasks.length,
-        completed: completedCount,
-        pct,
+        total: s.total,
+        completed: s.completed,
+        pct: s.pct,
         owner: getMemberById(project.ownerId),
       };
     });
@@ -396,12 +392,11 @@ export function OverviewClient() {
                   </div>
 
                   <div className="mt-2.5 flex items-center gap-3">
-                    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100">
-                      <div
-                        className="h-full rounded-full bg-[#635BDB] transition-all"
-                        style={{ width: `${pct}%` }}
-                      />
-                    </div>
+                    <ProgressBar
+                      value={pct}
+                      label={`${project.name} task completion`}
+                      className="flex-1"
+                    />
                     <span className="text-[11px] font-semibold text-slate-700 tabular-nums shrink-0">
                       {pct}% ({completed}/{total})
                     </span>

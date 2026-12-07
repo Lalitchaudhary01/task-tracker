@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { useWorkspace } from '@/features/providers';
 import { PageHeader } from '@/components/common/PageHeader';
+import { ProgressBar } from '@/components/common/ProgressBar';
 import { SearchInput } from '@/components/common/SearchInput';
 import { FilterDropdown } from '@/components/common/FilterDropdown';
 import { DataTable, type ColumnDef } from '@/components/common/DataTable';
@@ -198,12 +199,10 @@ export function HrOnboardingDashboardClient({
               {row.completedItems}/{row.totalItems} tasks
             </span>
           </div>
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
-            <div
-              className="h-full rounded-full bg-[#635BDB] transition-all"
-              style={{ width: `${row.progressPct}%` }}
-            />
-          </div>
+          <ProgressBar
+            value={row.progressPct}
+            label="Onboarding progress"
+          />
           {row.overdueItems > 0 && (
             <div className="text-[10px] font-semibold text-rose-600">
               {row.overdueItems} overdue task(s)

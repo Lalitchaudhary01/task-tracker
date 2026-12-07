@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import {
   Calendar,
@@ -12,12 +13,14 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
+import {
+  OverlayLoadingFallback,
+  PanelLoadingFallback,
+} from '@/components/common/LazyFallback';
 import { Modal } from '@/components/common/Modal';
-import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { OverduePill, StatusBadge } from '@/components/common/StatusBadge';
 import { PriorityBadge } from '@/components/common/PriorityBadge';
 import { UserAvatar } from '@/components/common/UserAvatar';
-import { TaskInlineComments } from './TaskInlineComments';
 import { useWorkspace } from '@/features/providers';
 import { canDeleteTaskItem, canEditTaskItem, isSelfAssignedTask } from '@/lib/auth-client';
 import { todayYmdLocal } from '@/lib/domain-helpers';
@@ -27,10 +30,24 @@ import {
   isBlockedAttachmentExtension,
   MAX_TASK_ATTACHMENT_BYTES,
 } from '../lib/attachments';
-import {
-  TaskAttachmentPreviewModal,
-  TaskAttachmentRowActions,
-} from './TaskAttachmentPreviewModal';
+import { TaskAttachmentRowActions } from './TaskAttachmentPreviewModal';
+
+const TaskInlineComments = dynamic(
+  () => import('./TaskInlineComments').then((m) => m.TaskInlineComments),
+  { ssr: false, loading: () => <PanelLoadingFallback /> }
+);
+const ConfirmDialog = dynamic(
+  () =>
+    import('@/components/common/ConfirmDialog').then((m) => m.ConfirmDialog),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
+const TaskAttachmentPreviewModal = dynamic(
+  () =>
+    import('./TaskAttachmentPreviewModal').then(
+      (m) => m.TaskAttachmentPreviewModal
+    ),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
 
 const STATUSES: TaskStatus[] = [
   'Todo',
@@ -67,7 +84,10 @@ export function TaskDetailsDrawer() {
     useState<Attachment | null>(null);
   const [uploadingAttachment, setUploadingAttachment] = useState(false);
 
-  const task = tasks.find((t) => t.id === selectedTaskId) ?? null;
+  const task = useMemo(
+    () => tasks.find((t) => t.id === selectedTaskId) ?? null,
+    [tasks, selectedTaskId]
+  );
   const project = task ? getProjectById(task.projectId) : undefined;
   const assignee = task ? getMemberById(task.assigneeId) : undefined;
   const assignedBy = task ? getMemberById(task.assignedById) : undefined;
@@ -456,7 +476,7 @@ export function TaskDetailsDrawer() {
         )}
       </Modal>
 
-      {task && (
+      {task && confirmDeleteOpen && (
         <ConfirmDialog
           open={confirmDeleteOpen}
           onClose={() => setConfirmDeleteOpen(false)}
@@ -472,11 +492,13 @@ export function TaskDetailsDrawer() {
         />
       )}
 
-      <TaskAttachmentPreviewModal
-        attachment={previewAttachment}
-        taskId={task?.id}
-        onClose={() => setPreviewAttachment(null)}
-      />
+      {previewAttachment && (
+        <TaskAttachmentPreviewModal
+          attachment={previewAttachment}
+          taskId={task?.id}
+          onClose={() => setPreviewAttachment(null)}
+        />
+      )}
     </>
   );
 }

@@ -1,7 +1,9 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { Paperclip, Trash2, Upload } from 'lucide-react';
+import { OverlayLoadingFallback } from '@/components/common/LazyFallback';
 import { Modal } from '@/components/common/Modal';
 import { useWorkspace } from '@/features/providers';
 import { isAdminMember } from '@/lib/auth-client';
@@ -13,10 +15,15 @@ import {
   isBlockedAttachmentExtension,
   MAX_TASK_ATTACHMENT_BYTES,
 } from '../lib/attachments';
-import {
-  TaskAttachmentPreviewModal,
-  TaskAttachmentRowActions,
-} from './TaskAttachmentPreviewModal';
+import { TaskAttachmentRowActions } from './TaskAttachmentPreviewModal';
+
+const TaskAttachmentPreviewModal = dynamic(
+  () =>
+    import('./TaskAttachmentPreviewModal').then(
+      (m) => m.TaskAttachmentPreviewModal
+    ),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
 
 function readFileAsBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -517,11 +524,13 @@ function TaskFormBody({
         )}
       </div>
     </form>
-    <TaskAttachmentPreviewModal
-      attachment={previewAttachment}
-      taskId={editingTask?.id}
-      onClose={() => setPreviewAttachment(null)}
-    />
+    {previewAttachment && (
+      <TaskAttachmentPreviewModal
+        attachment={previewAttachment}
+        taskId={editingTask?.id}
+        onClose={() => setPreviewAttachment(null)}
+      />
+    )}
     </>
   );
 }

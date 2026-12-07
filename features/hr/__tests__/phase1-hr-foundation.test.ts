@@ -340,16 +340,16 @@ test('Active user assignment guard blocks inactive and soft-deleted owners, proj
   );
   assert.equal(isUserAssignable(null), false);
 
-  // Verify server actions enforce isUserAssignable for projects & tasks
+  // Verify server validation enforces isUserAssignable for projects & tasks
   const projectsSrc = fs.readFileSync(
-    path.join(ROOT, 'features/projects/actions/projects.actions.ts'),
+    path.join(ROOT, 'features/projects/services/project-validation.service.ts'),
     'utf8'
   );
   assert.equal(projectsSrc.includes('isUserAssignable'), true);
   assert.equal(projectsSrc.includes('findInactiveOrMissingUserError'), true);
 
   const tasksSrc = fs.readFileSync(
-    path.join(ROOT, 'features/tasks/actions/tasks.actions.ts'),
+    path.join(ROOT, 'features/tasks/services/task-validation.service.ts'),
     'utf8'
   );
   assert.equal(tasksSrc.includes('isUserAssignable'), true);

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { memo, useMemo, useState } from 'react';
 import { MessageSquare, NotebookPen } from 'lucide-react';
 import { PriorityBadge } from '@/components/common/PriorityBadge';
 import { StatusBadge } from '@/components/common/StatusBadge';
@@ -28,7 +28,7 @@ interface TaskKanbanBoardProps {
   onOpenTask: (taskId: string) => void;
 }
 
-export function TaskKanbanBoard({
+export const TaskKanbanBoard = memo(function TaskKanbanBoard({
   tasks,
   notes,
   isReadOnly,
@@ -42,10 +42,33 @@ export function TaskKanbanBoard({
   const [dragOverStatus, setDragOverStatus] = useState<TaskStatus | null>(null);
   const todayYmd = todayYmdLocal();
 
+  // Group tasks by status once so drag-hover state changes don't re-filter per column
+  const tasksByStatus = useMemo(() => {
+    const grouped = new Map<TaskStatus, Task[]>();
+    for (const s of STATUSES) grouped.set(s, []);
+    for (const t of tasks) {
+      const bucket = grouped.get(t.status);
+      if (bucket) bucket.push(t);
+    }
+    return grouped;
+  }, [tasks]);
+
+  // Index first non-empty note per taskId once to eliminate O(T * N) nested filters
+  const latestNoteByTaskId = useMemo(() => {
+    const map = new Map<string, WorkspaceNote>();
+    for (const n of notes) {
+      if (!n.taskId || map.has(n.taskId)) continue;
+      if (n.content.trim() || n.title.trim()) {
+        map.set(n.taskId, n);
+      }
+    }
+    return map;
+  }, [notes]);
+
   return (
     <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-5">
       {STATUSES.map((status) => {
-        const colTasks = tasks.filter((t) => t.status === status);
+        const colTasks = tasksByStatus.get(status) ?? [];
         const isDropTarget = dragOverStatus === status;
         return (
           <div
@@ -53,7 +76,7 @@ export function TaskKanbanBoard({
             onDragOver={(e) => {
               if (isReadOnly) return;
               e.preventDefault();
-              setDragOverStatus(status);
+              if (dragOverStatus !== status) setDragOverStatus(status);
             }}
             onDragLeave={() => setDragOverStatus(null)}
             onDrop={(e) => {
@@ -87,11 +110,7 @@ export function TaskKanbanBoard({
                   const project = getProjectById(task.projectId);
                   const overdue = isTaskOverdue(task, todayYmd);
                   const draggable = canChangeStatusFor(task);
-                  const taskNotes = notes.filter(
-                    (n) =>
-                      n.taskId === task.id && Boolean(n.content.trim() || n.title.trim())
-                  );
-                  const latestNote = taskNotes[0];
+                  const latestNote = latestNoteByTaskId.get(task.id);
                   return (
                     <div
                       key={task.id}
@@ -166,4 +185,4 @@ export function TaskKanbanBoard({
       })}
     </div>
   );
-}
+});

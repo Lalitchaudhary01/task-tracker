@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { AuthError } from '@/lib/rbac';
-import { addTaskAttachmentAction } from '@/features/tasks/actions/tasks.actions';
+import { addTaskAttachmentAction } from '@/features/tasks/actions';
 import { formatAttachmentSize } from '@/features/tasks/lib/attachments';
 
 export async function POST(

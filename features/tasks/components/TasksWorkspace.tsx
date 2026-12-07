@@ -1,6 +1,11 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, {
+  useCallback,
+  useDeferredValue,
+  useMemo,
+  useState,
+} from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import {
@@ -10,38 +15,46 @@ import {
   ChevronDown,
   ChevronRight,
   Download,
-  Edit3,
-  Eye,
   Kanban,
   LayoutList,
-  Lock,
-  MessageSquare,
-  NotebookPen,
   Plus,
   RotateCcw,
   Sun,
-  Trash2,
-  Users,
 } from 'lucide-react';
 import { useWorkspace } from '@/features/providers';
-import { canDeleteTaskItem, canEditTaskItem, isSelfAssignedTask } from '@/lib/auth-client';
+import {
+  canDeleteTaskItem,
+  canEditTaskItem,
+  isSelfAssignedTask,
+} from '@/lib/auth-client';
 import { todayYmdLocal } from '@/lib/domain-helpers';
 import { PageHeader } from '@/components/common/PageHeader';
 import { SearchInput } from '@/components/common/SearchInput';
 import { FilterDropdown } from '@/components/common/FilterDropdown';
-import { Modal } from '@/components/common/Modal';
-import { OverduePill, StatusBadge } from '@/components/common/StatusBadge';
-import { PriorityBadge } from '@/components/common/PriorityBadge';
-import { UserAvatar } from '@/components/common/UserAvatar';
+import { StatusBadge } from '@/components/common/StatusBadge';
 import { EmptyState } from '@/components/common/EmptyState';
-import { ConfirmDialog } from '@/components/common/ConfirmDialog';
-import { PanelLoadingFallback } from '@/components/common/LazyFallback';
-import { getMyDaySummaryAction, type MyDaySummaryDTO } from '../actions/planner.actions';
+import { PaginationBar } from '@/components/common/PaginationBar';
+import {
+  OverlayLoadingFallback,
+  PanelLoadingFallback,
+} from '@/components/common/LazyFallback';
+import { getMyDaySummaryAction, type MyDaySummaryDTO } from '../actions';
+import { TaskListRow } from './TaskListRow';
+import {
+  TaskEmployeeSummariesPanel,
+  type EmployeeDailySummaryRow,
+} from './TaskEmployeeSummariesPanel';
+import { Priority, Task, TaskStatus } from '@/types';
+import {
+  cn,
+  exportTasksToCsv,
+  formatShortDate,
+  isDueWithinDays,
+  isTaskOverdue,
+  priorityWeight,
+  statusWeight,
+} from '@/lib/utils';
 
-const TaskInlineComments = dynamic(
-  () => import('./TaskInlineComments').then((m) => m.TaskInlineComments),
-  { ssr: false }
-);
 const TaskNotepad = dynamic(
   () => import('./TaskNotepad').then((m) => m.TaskNotepad),
   { ssr: false, loading: () => <PanelLoadingFallback /> }
@@ -50,17 +63,17 @@ const TaskKanbanBoard = dynamic(
   () => import('./TaskKanbanBoard').then((m) => m.TaskKanbanBoard),
   { ssr: false, loading: () => <PanelLoadingFallback /> }
 );
-import { Priority, Task, TaskStatus } from '@/types';
-import {
-  cn,
-  exportTasksToCsv,
-  formatMonthDay,
-  formatShortDate,
-  isDueWithinDays,
-  isTaskOverdue,
-  priorityWeight,
-  statusWeight,
-} from '@/lib/utils';
+const TaskHistoryInspectionModal = dynamic(
+  () =>
+    import('./TaskHistoryInspectionModal').then(
+      (m) => m.TaskHistoryInspectionModal
+    ),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
+const ConfirmDialog = dynamic(
+  () => import('@/components/common/ConfirmDialog').then((m) => m.ConfirmDialog),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
 
 const STATUSES: TaskStatus[] = [
   'Todo',
@@ -71,6 +84,7 @@ const STATUSES: TaskStatus[] = [
 ];
 
 const PRIORITIES: Priority[] = ['Low', 'Medium', 'High', 'Urgent'];
+const TASKS_GROUP_PAGE_SIZE = 25;
 
 type ViewMode = 'list' | 'kanban';
 type SortKey = 'dueDate' | 'priority' | 'status' | 'title' | 'createdAt';
@@ -106,6 +120,7 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
     settings.defaultTaskView === 'kanban' ? 'kanban' : 'list'
   );
   const [search, setSearch] = useState('');
+  const deferredSearch = useDeferredValue(search);
   const [statusFilter, setStatusFilter] = useState('all');
   const [priorityFilter, setPriorityFilter] = useState('all');
   const [projectFilter, setProjectFilter] = useState('all');
@@ -114,36 +129,70 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
   const [dueFilter, setDueFilter] = useState('all');
   const [sortKey, setSortKey] = useState<SortKey>('dueDate');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
-  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
-  const [expandedTaskIds, setExpandedTaskIds] = useState<Set<string>>(new Set());
+  const [collapsedGroups, setCollapsedGroups] = useState<
+    Record<string, boolean>
+  >({});
+  const [groupPages, setGroupPages] = useState<Partial<Record<TaskStatus, number>>>(
+    {}
+  );
+  const [expandedTaskIds, setExpandedTaskIds] = useState<Set<string>>(
+    new Set()
+  );
   const [taskToDelete, setTaskToDelete] = useState<Task | null>(null);
   const [quickTitle, setQuickTitle] = useState('');
   const [quickPriority, setQuickPriority] = useState<Priority>('Medium');
   const [quickProjectId, setQuickProjectId] = useState('');
   const [quickAdding, setQuickAdding] = useState(false);
-  const [showEmpSummaries, setShowEmpSummaries] = useState(false);
-  const [inspectedSummary, setInspectedSummary] = useState<MyDaySummaryDTO | null>(null);
+  const [inspectedSummary, setInspectedSummary] =
+    useState<MyDaySummaryDTO | null>(null);
   const [loadingEmpSummary, setLoadingEmpSummary] = useState(false);
 
-  const toggleExpandedTask = (taskId: string) => {
+  const toggleExpandedTask = useCallback((taskId: string) => {
     setExpandedTaskIds((prev) => {
       const next = new Set(prev);
       if (next.has(taskId)) next.delete(taskId);
       else next.add(taskId);
       return next;
     });
-  };
+  }, []);
 
-  const canChangeStatusFor = (task: Task) => {
-    if (permissions.isReadOnly || !permissions.canUpdateTaskStatus) return false;
-    if (activeRole === 'EMPLOYEE') return task.assigneeId === currentUserId;
-    return true;
-  };
+  const canChangeStatusFor = useCallback(
+    (task: Task) => {
+      if (permissions.isReadOnly || !permissions.canUpdateTaskStatus) {
+        return false;
+      }
+      if (activeRole === 'EMPLOYEE') return task.assigneeId === currentUserId;
+      return true;
+    },
+    [permissions.isReadOnly, permissions.canUpdateTaskStatus, activeRole, currentUserId]
+  );
+
+  const handleToggleComplete = useCallback(
+    (taskId: string, nextStatus: TaskStatus) => {
+      void updateTaskStatus(taskId, nextStatus);
+    },
+    [updateTaskStatus]
+  );
+
+  const handleChangeStatus = useCallback(
+    (taskId: string, nextStatus: TaskStatus) => {
+      void updateTaskStatus(taskId, nextStatus);
+    },
+    [updateTaskStatus]
+  );
 
   const baseTasks = useMemo(() => {
     if (!onlyMine) return tasks;
     return tasks.filter((t) => t.assigneeId === currentUserId);
   }, [tasks, onlyMine, currentUserId]);
+
+  const projectNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const p of projects) {
+      map.set(p.id, p.name.toLowerCase());
+    }
+    return map;
+  }, [projects]);
 
   const notesByTaskId = useMemo(() => {
     const map = new Map<string, (typeof notes)[number][]>();
@@ -157,11 +206,11 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
   }, [notes]);
 
   const filteredTasks = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     return baseTasks
       .filter((t) => {
         if (q) {
-          const proj = getProjectById(t.projectId)?.name.toLowerCase() ?? '';
+          const proj = projectNameById.get(t.projectId) ?? '';
           const match =
             t.title.toLowerCase().includes(q) ||
             t.code.toLowerCase().includes(q) ||
@@ -169,9 +218,17 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
           if (!match) return false;
         }
         if (statusFilter !== 'all' && t.status !== statusFilter) return false;
-        if (priorityFilter !== 'all' && t.priority !== priorityFilter) return false;
-        if (projectFilter !== 'all' && t.projectId !== projectFilter) return false;
-        if (!onlyMine && assigneeFilter !== 'all' && t.assigneeId !== assigneeFilter) {
+        if (priorityFilter !== 'all' && t.priority !== priorityFilter) {
+          return false;
+        }
+        if (projectFilter !== 'all' && t.projectId !== projectFilter) {
+          return false;
+        }
+        if (
+          !onlyMine &&
+          assigneeFilter !== 'all' &&
+          t.assigneeId !== assigneeFilter
+        ) {
           return false;
         }
         if (sourceFilter !== 'all') {
@@ -181,7 +238,12 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
         }
         if (dueFilter === 'overdue' && !isTaskOverdue(t, todayYmd)) return false;
         if (dueFilter === 'today' && t.dueDate !== todayYmd) return false;
-        if (dueFilter === 'week' && !isDueWithinDays(t.dueDate, 7, todayYmd)) return false;
+        if (
+          dueFilter === 'week' &&
+          !isDueWithinDays(t.dueDate, 7, todayYmd)
+        ) {
+          return false;
+        }
         if (dueFilter === 'upcoming' && t.dueDate < todayYmd) return false;
         return true;
       })
@@ -209,7 +271,7 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
       });
   }, [
     baseTasks,
-    search,
+    deferredSearch,
     statusFilter,
     priorityFilter,
     projectFilter,
@@ -220,22 +282,23 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
     sortDir,
     onlyMine,
     todayYmd,
-    getProjectById,
+    projectNameById,
   ]);
 
-  const employeeDailyRows = useMemo(() => {
+  // Single-pass grouping by status prevents scanning filteredTasks once per status column
+  const tasksByStatus = useMemo(() => {
+    const grouped = new Map<TaskStatus, Task[]>(
+      STATUSES.map((s) => [s, []])
+    );
+    for (const task of filteredTasks) {
+      grouped.get(task.status)?.push(task);
+    }
+    return grouped;
+  }, [filteredTasks]);
+
+  const employeeDailyRows = useMemo<EmployeeDailySummaryRow[]>(() => {
     if (onlyMine) return [];
-    const map = new Map<
-      string,
-      {
-        userId: string;
-        name: string;
-        roleTitle: string;
-        plannedToday: number;
-        completedToday: number;
-        selfCreatedTotal: number;
-      }
-    >();
+    const map = new Map<string, EmployeeDailySummaryRow>();
     for (const t of baseTasks) {
       const m = getMemberById(t.assigneeId);
       if (!m) continue;
@@ -247,8 +310,7 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
         completedToday: 0,
         selfCreatedTotal: 0,
       };
-      const isSelf = isSelfAssignedTask(t, t.assigneeId);
-      if (isSelf) cur.selfCreatedTotal += 1;
+      if (isSelfAssignedTask(t, t.assigneeId)) cur.selfCreatedTotal += 1;
       const planDate = t.plannedDate || t.startDate || t.createdAt.slice(0, 10);
       if (planDate === todayYmd || t.dueDate === todayYmd) {
         cur.plannedToday += 1;
@@ -259,32 +321,41 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
     return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
   }, [onlyMine, baseTasks, getMemberById, todayYmd]);
 
-  const handleInspectEmployeeSummary = async (employeeId: string) => {
-    setLoadingEmpSummary(true);
-    try {
-      const res = await getMyDaySummaryAction({ employeeId, date: todayYmd });
-      if (!res.ok) {
-        pushToast({ title: res.error, variant: 'danger' });
-        return;
+  const handleInspectEmployeeSummary = useCallback(
+    async (employeeId: string) => {
+      setLoadingEmpSummary(true);
+      try {
+        const res = await getMyDaySummaryAction({ employeeId, date: todayYmd });
+        if (!res.ok) {
+          pushToast({ title: res.error, variant: 'danger' });
+          return;
+        }
+        setInspectedSummary(res.data);
+      } finally {
+        setLoadingEmpSummary(false);
       }
-      setInspectedSummary(res.data);
-    } finally {
-      setLoadingEmpSummary(false);
-    }
-  };
+    },
+    [todayYmd, pushToast]
+  );
+
+  const handleCloseInspection = useCallback(() => {
+    setInspectedSummary(null);
+  }, []);
 
   const canCreateHere = permissions.canCreateTask || permissions.canCreateSelfTask;
   const resolvedQuickProjectId = quickProjectId || projects[0]?.id || '__personal__';
-  const todaysPlanTasks = useMemo(
-    () =>
-      baseTasks.filter(
-        (t) => t.dueDate === todayYmd || t.startDate === todayYmd
-      ),
-    [baseTasks, todayYmd]
-  );
-  const todaysCompletedCount = todaysPlanTasks.filter(
-    (t) => t.status === 'Completed'
-  ).length;
+
+  const { todaysPlanCount, todaysCompletedCount } = useMemo(() => {
+    let planned = 0;
+    let completed = 0;
+    for (const t of baseTasks) {
+      if (t.dueDate === todayYmd || t.startDate === todayYmd) {
+        planned += 1;
+        if (t.status === 'Completed') completed += 1;
+      }
+    }
+    return { todaysPlanCount: planned, todaysCompletedCount: completed };
+  }, [baseTasks, todayYmd]);
 
   const handleQuickPlanSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -358,6 +429,13 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
     ? 'Team Tasks'
     : 'All Tasks';
 
+  const showEmpSummariesSection =
+    !onlyMine &&
+    (activeRole === 'ADMIN' ||
+      activeRole === 'MANAGER' ||
+      activeRole === 'TEAM_LEAD') &&
+    employeeDailyRows.length > 0;
+
   return (
     <div className="mx-auto max-w-[1400px] space-y-5">
       <PageHeader
@@ -393,14 +471,19 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
               <Download className="h-3.5 w-3.5 text-slate-500" />
               Export CSV
             </button>
-            {(permissions.canCreateTask || (onlyMine && permissions.canCreateSelfTask)) && (
+            {(permissions.canCreateTask ||
+              (onlyMine && permissions.canCreateSelfTask)) && (
               <button
                 type="button"
                 onClick={() => openCreateTaskModal()}
                 className="inline-flex h-9 items-center gap-1.5 rounded-[10px] bg-[#635BDB] px-3.5 text-xs font-medium text-white hover:bg-[#5249C9]"
               >
                 <Plus className="h-3.5 w-3.5" />
-                {onlyMine ? '+ Add My Task' : permissions.canCreateTask ? 'Create Task' : 'Add My Task'}
+                {onlyMine
+                  ? '+ Add My Task'
+                  : permissions.canCreateTask
+                  ? 'Create Task'
+                  : 'Add My Task'}
               </button>
             )}
           </>
@@ -429,14 +512,13 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
             <span
               className={cn(
                 'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold tabular-nums',
-                todaysPlanTasks.length > 0 &&
-                  todaysCompletedCount === todaysPlanTasks.length
+                todaysPlanCount > 0 && todaysCompletedCount === todaysPlanCount
                   ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
                   : 'border-slate-200 bg-white text-slate-700'
               )}
             >
               <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
-              {todaysCompletedCount} / {todaysPlanTasks.length} done today
+              {todaysCompletedCount} / {todaysPlanCount} done today
             </span>
           </div>
 
@@ -634,62 +716,13 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
       </div>
 
       {/* Admin / Manager Daily Employee Planner Summary */}
-      {!onlyMine &&
-        (activeRole === 'ADMIN' || activeRole === 'MANAGER' || activeRole === 'TEAM_LEAD') &&
-        employeeDailyRows.length > 0 && (
-          <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-            <button
-              type="button"
-              onClick={() => setShowEmpSummaries((v) => !v)}
-              className="flex w-full items-center justify-between px-4 py-2.5 text-left bg-slate-50/70 hover:bg-slate-50"
-            >
-              <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
-                <Users className="h-3.5 w-3.5 text-[#635BDB]" />
-                Employee Self-Task &amp; Daily Completion Summaries ({employeeDailyRows.length})
-              </div>
-              <span className="text-[11px] text-slate-500">
-                {showEmpSummaries ? 'Hide' : 'Show'}
-              </span>
-            </button>
-            {showEmpSummaries && (
-              <div className="grid grid-cols-1 gap-2.5 p-3.5 sm:grid-cols-2 lg:grid-cols-4 border-t border-slate-100">
-                {employeeDailyRows.map((emp) => {
-                  const pct =
-                    emp.plannedToday > 0
-                      ? Math.round((emp.completedToday / emp.plannedToday) * 100)
-                      : 0;
-                  return (
-                    <div
-                      key={emp.userId}
-                      className="rounded-lg border border-slate-200 p-3 text-xs space-y-1.5"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="min-w-0">
-                          <p className="truncate font-semibold text-slate-900">{emp.name}</p>
-                          <p className="truncate text-[11px] text-slate-500">{emp.roleTitle}</p>
-                        </div>
-                        <button
-                          type="button"
-                          disabled={loadingEmpSummary}
-                          onClick={() => void handleInspectEmployeeSummary(emp.userId)}
-                          className="shrink-0 rounded-md border border-slate-200 px-2 py-1 text-[11px] font-medium text-[#635BDB] hover:bg-indigo-50"
-                        >
-                          History
-                        </button>
-                      </div>
-                      <div className="flex items-center justify-between text-[11px] text-slate-600">
-                        <span>Today: {emp.completedToday}/{emp.plannedToday} ({pct}%)</span>
-                        <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-[#5249C9]">
-                          {emp.selfCreatedTotal} self-created
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
+      {showEmpSummariesSection && (
+        <TaskEmployeeSummariesPanel
+          rows={employeeDailyRows}
+          loading={loadingEmpSummary}
+          onInspectEmployee={(id) => void handleInspectEmployeeSummary(id)}
+        />
+      )}
 
       {/* Kanban View */}
       {viewMode === 'kanban' && (
@@ -726,9 +759,20 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
             />
           ) : (
             STATUSES.map((status) => {
-              const groupTasks = filteredTasks.filter((t) => t.status === status);
+              const groupTasks = tasksByStatus.get(status) ?? [];
               if (groupTasks.length === 0) return null;
               const isCollapsed = Boolean(collapsedGroups[status]);
+              const totalPages = Math.max(
+                1,
+                Math.ceil(groupTasks.length / TASKS_GROUP_PAGE_SIZE)
+              );
+              const currentPage = Math.min(groupPages[status] ?? 1, totalPages);
+              const startIdx = (currentPage - 1) * TASKS_GROUP_PAGE_SIZE;
+              const visibleTasks =
+                groupTasks.length > TASKS_GROUP_PAGE_SIZE
+                  ? groupTasks.slice(startIdx, startIdx + TASKS_GROUP_PAGE_SIZE)
+                  : groupTasks;
+
               return (
                 <div
                   key={status}
@@ -758,206 +802,56 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
                   </button>
 
                   {!isCollapsed && (
-                    <div className="divide-y divide-slate-100">
-                      {groupTasks.map((task) => {
-                        const assignee = getMemberById(task.assigneeId);
-                        const assigner = getMemberById(task.assignedById);
-                        const project = getProjectById(task.projectId);
-                        const overdue = isTaskOverdue(task, todayYmd);
-                        const isExpanded = expandedTaskIds.has(task.id);
-                        const canStatus = canChangeStatusFor(task);
-                        const canEditThisTask = canEditTaskItem(currentMember, task);
-                        const canDeleteThisTask = canDeleteTaskItem(currentMember, task);
-                        const taskNotes = notesByTaskId.get(task.id) ?? [];
-                        const latestNote = taskNotes[0];
-                        const latestNoteAuthor = latestNote
-                          ? getMemberById(latestNote.authorId)
-                          : undefined;
-                        return (
-                          <div key={task.id}>
-                            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 hover:bg-slate-50/70">
-                              <div className="flex min-w-0 flex-1 items-center gap-3">
-                                <button
-                                  type="button"
-                                  disabled={!canStatus}
-                                  onClick={() =>
-                                    void updateTaskStatus(
-                                      task.id,
-                                      task.status === 'Completed'
-                                        ? 'Todo'
-                                        : 'Completed'
-                                    )
-                                  }
-                                  aria-label={`Toggle completion for ${task.code}`}
-                                  className={cn(
-                                    'flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors disabled:opacity-50 disabled:cursor-not-allowed',
-                                    task.status === 'Completed'
-                                      ? 'border-emerald-500 bg-emerald-500 text-white'
-                                      : 'border-slate-300 text-transparent hover:border-[#635BDB]'
-                                  )}
-                                >
-                                  <CheckCircle2 className="h-3 w-3" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => toggleExpandedTask(task.id)}
-                                  className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-left"
-                                >
-                                  <span className="font-mono text-[11px] text-slate-400 shrink-0">
-                                    {task.code}
-                                  </span>
-                                  <span
-                                    className={cn(
-                                      'truncate text-xs font-medium hover:text-[#635BDB]',
-                                      task.status === 'Completed'
-                                        ? 'text-slate-400 line-through'
-                                        : 'text-slate-900'
-                                    )}
-                                  >
-                                    {task.title}
-                                  </span>
-                                  {isSelfAssignedTask(task, task.assigneeId) ? (
-                                    <span className="inline-flex items-center rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-[#5249C9] shrink-0">
-                                      Self Created
-                                    </span>
-                                  ) : (
-                                    <span
-                                      title={`Assigned by ${assigner?.name ?? 'Admin'}.`}
-                                      className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-500 shrink-0"
-                                    >
-                                      {activeRole === 'EMPLOYEE' && <Lock className="h-2.5 w-2.5" />}
-                                      Assigned
-                                    </span>
-                                  )}
-                                  {latestNote && (
-                                    <span
-                                      title={`${latestNoteAuthor?.name ?? latestNote.authorRole}: ${latestNote.content.trim() || latestNote.title}`}
-                                      className="inline-flex max-w-[260px] items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-[#5249C9] shrink-0"
-                                    >
-                                      <NotebookPen className="h-3 w-3 shrink-0" />
-                                      <span className="truncate">
-                                        {latestNote.authorRole === 'Admin'
-                                          ? 'Admin'
-                                          : (latestNoteAuthor?.name.split(' ')[0] ?? 'Note')}
-                                        :{' '}
-                                        {latestNote.content.trim() ||
-                                          latestNote.title.trim()}
-                                      </span>
-                                      {taskNotes.length > 1 && (
-                                        <span className="rounded bg-white px-1 text-[10px] text-[#5249C9]">
-                                          +{taskNotes.length - 1}
-                                        </span>
-                                      )}
-                                    </span>
-                                  )}
-                                </button>
-                              </div>
-
-                              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                                <span className="hidden md:inline-flex rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] text-slate-600">
-                                  {project?.name}
-                                </span>
-                                <PriorityBadge priority={task.priority} compact />
-                                <select
-                                  aria-label={`Change status for ${task.code}`}
-                                  disabled={!canStatus}
-                                  value={task.status}
-                                  onChange={(e) =>
-                                    void updateTaskStatus(
-                                      task.id,
-                                      e.target.value as TaskStatus
-                                    )
-                                  }
-                                  className="h-7 rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-medium text-slate-700 disabled:bg-slate-50 disabled:text-slate-400 focus:border-[#635BDB] focus:outline-none cursor-pointer disabled:cursor-not-allowed"
-                                >
-                                  {STATUSES.map((s) => (
-                                    <option key={s} value={s}>
-                                      {s}
-                                    </option>
-                                  ))}
-                                </select>
-                                <div className="hidden sm:flex items-center gap-1.5 w-28">
-                                  <UserAvatar member={assignee} size="xs" />
-                                  <span className="truncate text-xs text-slate-600">
-                                    {assignee?.name}
-                                  </span>
-                                </div>
-                                <div className="flex items-center gap-1">
-                                  <span
-                                    className={cn(
-                                      'text-xs tabular-nums',
-                                      overdue
-                                        ? 'font-semibold text-rose-600'
-                                        : 'text-slate-500'
-                                    )}
-                                  >
-                                    {formatMonthDay(task.dueDate)}
-                                  </span>
-                                  {overdue && <OverduePill />}
-                                </div>
-
-                                <div className="flex items-center gap-0.5 border-l border-slate-100 pl-2">
-                                  <button
-                                    type="button"
-                                    onClick={() => toggleExpandedTask(task.id)}
-                                    title="View comments"
-                                    aria-label={`Toggle comments for ${task.code}`}
-                                    aria-expanded={isExpanded}
-                                    className={cn(
-                                      'inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium transition-colors',
-                                      isExpanded
-                                        ? 'bg-indigo-50 text-[#635BDB]'
-                                        : 'text-slate-500 hover:bg-slate-100'
-                                    )}
-                                  >
-                                    <MessageSquare className="h-3.5 w-3.5" />
-                                    <span className="tabular-nums">
-                                      {task.comments.length}
-                                    </span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => openTaskDrawer(task.id)}
-                                    title="View details"
-                                    aria-label={`View ${task.code}`}
-                                    className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                                  >
-                                    <Eye className="h-3.5 w-3.5" />
-                                  </button>
-                                  {canEditThisTask && (
-                                    <button
-                                      type="button"
-                                      onClick={() => openEditTaskModal(task)}
-                                      title="Edit task"
-                                      aria-label={`Edit ${task.code}`}
-                                      className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                                    >
-                                      <Edit3 className="h-3.5 w-3.5" />
-                                    </button>
-                                  )}
-                                  {canDeleteThisTask && (
-                                    <button
-                                      type="button"
-                                      onClick={() => setTaskToDelete(task)}
-                                      title="Delete task"
-                                      aria-label={`Delete ${task.code}`}
-                                      className="rounded-md p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                                    >
-                                      <Trash2 className="h-3.5 w-3.5" />
-                                    </button>
-                                  )}
-                                </div>
-                              </div>
-                            </div>
-                            {isExpanded && (
-                              <div className="border-t border-slate-100 bg-slate-50/60 px-4 py-3">
-                                <TaskInlineComments task={task} />
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
+                    <>
+                      <div className="divide-y divide-slate-100">
+                        {visibleTasks.map((task) => {
+                          const taskNotes = notesByTaskId.get(task.id) ?? [];
+                          const latestNote = taskNotes[0];
+                          return (
+                            <TaskListRow
+                              key={task.id}
+                              task={task}
+                              assignee={getMemberById(task.assigneeId)}
+                              assigner={getMemberById(task.assignedById)}
+                              project={getProjectById(task.projectId)}
+                              taskNotes={taskNotes}
+                              latestNoteAuthor={
+                                latestNote
+                                  ? getMemberById(latestNote.authorId)
+                                  : undefined
+                              }
+                              todayYmd={todayYmd}
+                              activeRole={activeRole ?? undefined}
+                              isExpanded={expandedTaskIds.has(task.id)}
+                              canStatus={canChangeStatusFor(task)}
+                              canEdit={canEditTaskItem(currentMember, task)}
+                              canDelete={canDeleteTaskItem(currentMember, task)}
+                              onToggleExpand={toggleExpandedTask}
+                              onToggleComplete={handleToggleComplete}
+                              onChangeStatus={handleChangeStatus}
+                              onOpenDrawer={openTaskDrawer}
+                              onEdit={openEditTaskModal}
+                              onDelete={setTaskToDelete}
+                            />
+                          );
+                        })}
+                      </div>
+                      {groupTasks.length > TASKS_GROUP_PAGE_SIZE && (
+                        <PaginationBar
+                          page={currentPage}
+                          pageSize={TASKS_GROUP_PAGE_SIZE}
+                          total={groupTasks.length}
+                          itemLabel="tasks"
+                          onPageChange={(nextPage) =>
+                            setGroupPages((prev) => ({
+                              ...prev,
+                              [status]: nextPage,
+                            }))
+                          }
+                          className="border-t border-slate-100 px-4 py-2"
+                        />
+                      )}
+                    </>
                   )}
                 </div>
               );
@@ -988,81 +882,12 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
         />
       )}
 
-      <Modal
-        open={Boolean(inspectedSummary)}
-        onClose={() => setInspectedSummary(null)}
-        title={
-          inspectedSummary
-            ? `Daily Plan History · ${inspectedSummary.employeeName}`
-            : 'Daily Plan History'
-        }
-        subtitle="Real database records across assigned and self-created daily plans."
-        maxWidth="620px"
-      >
-        {inspectedSummary && (
-          <div className="space-y-4 text-xs">
-            <div className="grid grid-cols-4 gap-2.5">
-              <div className="rounded-lg border border-slate-200 p-2.5">
-                <p className="text-[11px] text-slate-500">Planned Today</p>
-                <p className="mt-0.5 text-base font-semibold text-slate-900">
-                  {inspectedSummary.todayStats.totalPlanned}
-                </p>
-              </div>
-              <div className="rounded-lg border border-slate-200 p-2.5">
-                <p className="text-[11px] text-slate-500">Completed</p>
-                <p className="mt-0.5 text-base font-semibold text-emerald-600">
-                  {inspectedSummary.todayStats.completedCount}
-                </p>
-              </div>
-              <div className="rounded-lg border border-slate-200 p-2.5">
-                <p className="text-[11px] text-slate-500">Self Created</p>
-                <p className="mt-0.5 text-base font-semibold text-[#5249C9]">
-                  {inspectedSummary.todayStats.selfCreatedCount}
-                </p>
-              </div>
-              <div className="rounded-lg border border-slate-200 p-2.5">
-                <p className="text-[11px] text-slate-500">Completion %</p>
-                <p className="mt-0.5 text-base font-semibold text-slate-900">
-                  {inspectedSummary.todayStats.completionRate}%
-                </p>
-              </div>
-            </div>
-
-            {inspectedSummary.historyByDate.length === 0 ? (
-              <p className="py-4 text-center text-slate-400">
-                No recorded daily plan entries yet.
-              </p>
-            ) : (
-              <div className="max-h-64 overflow-y-auto rounded-lg border border-slate-200">
-                <table className="w-full text-left text-xs">
-                  <thead className="border-b border-slate-100 bg-slate-50 text-[11px] text-slate-500">
-                    <tr>
-                      <th className="px-3 py-2">Date</th>
-                      <th className="px-3 py-2">Planned</th>
-                      <th className="px-3 py-2">Completed</th>
-                      <th className="px-3 py-2">Self</th>
-                      <th className="px-3 py-2">Assigned</th>
-                      <th className="px-3 py-2">%</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {inspectedSummary.historyByDate.map((row) => (
-                      <tr key={row.date}>
-                        <td className="px-3 py-2 font-medium text-slate-900">{formatShortDate(row.date)}</td>
-                        <td className="px-3 py-2">{row.plannedCount}</td>
-                        <td className="px-3 py-2 text-emerald-600 font-semibold">{row.completedCount}</td>
-                        <td className="px-3 py-2">{row.selfCreatedCount}</td>
-                        <td className="px-3 py-2">{row.adminAssignedCount}</td>
-                        <td className="px-3 py-2 font-semibold">{row.completionRate}%</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        )}
-      </Modal>
+      {inspectedSummary && (
+        <TaskHistoryInspectionModal
+          summary={inspectedSummary}
+          onClose={handleCloseInspection}
+        />
+      )}
     </div>
   );
 }

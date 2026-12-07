@@ -52,15 +52,18 @@ import {
   deleteProjectAction,
   removeProjectMemberAction,
   updateProjectAction,
-} from '@/features/projects/actions/projects.actions';
+} from '@/features/projects/actions';
 import {
   addTaskCommentAction,
   addTaskCommentReplyAction,
+  createNoteAction,
   createTaskAction,
+  deleteNoteAction,
   deleteTaskAction,
+  updateNoteAction,
   updateTaskAction,
   updateTaskStatusAction,
-} from '@/features/tasks/actions/tasks.actions';
+} from '@/features/tasks/actions';
 import {
   createTeamMemberAction,
   deleteTeamMemberAction,
@@ -71,11 +74,6 @@ import {
   deleteRoleAction,
   updateRolePermissionsAction,
 } from '@/features/roles/actions/roles.actions';
-import {
-  createNoteAction,
-  deleteNoteAction,
-  updateNoteAction,
-} from '@/features/tasks/actions/notes.actions';
 
 const SIDEBAR_PREF_KEY = 'arthovista_sidebar_collapsed';
 

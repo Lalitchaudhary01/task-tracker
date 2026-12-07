@@ -12,22 +12,38 @@ import { useWorkspace } from '@/features/providers';
 import { isRouteAllowedForUser } from '@/lib/auth-client';
 
 const CreateTaskDialog = dynamic(
-  () => import('@/features/tasks').then((m) => m.CreateTaskDialog),
+  () =>
+    import('@/features/tasks/components/CreateTaskDialog').then(
+      (m) => m.CreateTaskDialog
+    ),
   { ssr: false, loading: () => <OverlayLoadingFallback /> }
 );
 const TaskDetailsDrawer = dynamic(
-  () => import('@/features/tasks').then((m) => m.TaskDetailsDrawer),
+  () =>
+    import('@/features/tasks/components/TaskDetailsDrawer').then(
+      (m) => m.TaskDetailsDrawer
+    ),
   { ssr: false, loading: () => <OverlayLoadingFallback /> }
 );
 const CreateProjectDialog = dynamic(
-  () => import('@/features/projects').then((m) => m.CreateProjectDialog),
+  () =>
+    import('@/features/projects/components/CreateProjectDialog').then(
+      (m) => m.CreateProjectDialog
+    ),
   { ssr: false, loading: () => <OverlayLoadingFallback /> }
 );
 
 export function DashboardLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
-  const { authReady, isAuthenticated, currentMember } = useWorkspace();
+  const {
+    authReady,
+    isAuthenticated,
+    currentMember,
+    createProjectModalOpen,
+    createTaskModalOpen,
+    selectedTaskId,
+  } = useWorkspace();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   useEffect(() => {
@@ -91,9 +107,9 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
       </Modal>
 
       {/* Global Interactive Modals & Drawers */}
-      <CreateTaskDialog />
-      <TaskDetailsDrawer />
-      <CreateProjectDialog />
+      {createTaskModalOpen && <CreateTaskDialog />}
+      {Boolean(selectedTaskId) && <TaskDetailsDrawer />}
+      {createProjectModalOpen && <CreateProjectDialog />}
     </div>
   );
 }

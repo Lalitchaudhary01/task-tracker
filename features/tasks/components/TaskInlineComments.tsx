@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   CornerDownRight,
   FileEdit,
@@ -38,8 +38,12 @@ export function TaskInlineComments({
     openTaskDrawer,
   } = useWorkspace();
 
-  const linkedNotes = notes.filter(
-    (n) => n.taskId === task.id && Boolean(n.content.trim() || n.title.trim())
+  const linkedNotes = useMemo(
+    () =>
+      notes.filter(
+        (n) => n.taskId === task.id && Boolean(n.content.trim() || n.title.trim())
+      ),
+    [notes, task.id]
   );
 
   const isAdmin = Boolean(currentMember?.isAdminRole || activeRole === 'ADMIN');
