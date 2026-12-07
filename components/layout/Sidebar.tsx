@@ -322,6 +322,7 @@ export function SidebarContent({
       <Link
         key={item.href}
         href={item.href}
+        prefetch={false}
         onClick={onNavigate}
         title={collapsed ? item.label : undefined}
         className={cn(

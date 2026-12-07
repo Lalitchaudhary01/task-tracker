@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import {
@@ -75,6 +75,7 @@ export function TaskDetailsDrawer() {
     updateTaskStatus,
     deleteTask,
     openEditTaskModal,
+    ensureTaskDetailsLoaded,
     refreshWorkspace,
     pushToast,
   } = useWorkspace();
@@ -88,6 +89,12 @@ export function TaskDetailsDrawer() {
     () => tasks.find((t) => t.id === selectedTaskId) ?? null,
     [tasks, selectedTaskId]
   );
+
+  useEffect(() => {
+    if (task && task.detailsLoaded === false) {
+      void ensureTaskDetailsLoaded(task.id);
+    }
+  }, [task, ensureTaskDetailsLoaded]);
   const project = task ? getProjectById(task.projectId) : undefined;
   const assignee = task ? getMemberById(task.assigneeId) : undefined;
   const assignedBy = task ? getMemberById(task.assignedById) : undefined;

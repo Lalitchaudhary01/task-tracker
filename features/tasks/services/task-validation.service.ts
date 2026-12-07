@@ -11,7 +11,7 @@ import {
   findOrCreatePersonalProjectForUser,
   findProjectForTaskAccess,
   findTaskAccessById,
-  findTaskCodesForProject,
+  findTaskCodeSeedForProject,
 } from '../repositories/task.repository';
 import type {
   ProjectForTaskAccess,
@@ -63,6 +63,7 @@ export async function prepareProjectAndAssigneeForCreate(input: {
       project: ProjectForTaskAccess;
       assigneeId: string;
       existingCodes: Set<string>;
+      seedCount: number;
     }
   | { ok: false; error: string }
 > {
@@ -100,9 +101,17 @@ export async function prepareProjectAndAssigneeForCreate(input: {
       };
     }
 
-    const [codesRows, assigneeRow] = await Promise.all([
-      findTaskCodesForProject(personal.project.id),
-      findAssignableUserInWorkspace(assigneeId, user.workspaceId),
+    // Current authenticated user is already verified active during requireAuth()
+    const [codeSeed, assigneeRow] = await Promise.all([
+      findTaskCodeSeedForProject(personal.project.id),
+      assigneeId === user.id
+        ? Promise.resolve({
+            id: user.id,
+            name: user.name,
+            status: user.status,
+            deletedAt: user.deletedAt,
+          })
+        : findAssignableUserInWorkspace(assigneeId, user.workspaceId),
     ]);
 
     if (!isUserAssignable(assigneeRow)) {
@@ -116,7 +125,8 @@ export async function prepareProjectAndAssigneeForCreate(input: {
       ok: true,
       project: personal.project,
       assigneeId,
-      existingCodes: new Set(codesRows.map((c) => c.code)),
+      existingCodes: new Set(codeSeed.recentCodes),
+      seedCount: codeSeed.totalCount,
     };
   }
 
@@ -124,15 +134,22 @@ export async function prepareProjectAndAssigneeForCreate(input: {
     ? requestedAssigneeId || null
     : user.id;
 
-  const [project, codesRows, preloadedAssignee] = await Promise.all([
+  const [project, codeSeed, preloadedAssignee] = await Promise.all([
     findProjectForTaskAccess(requestedProjectId, user.workspaceId),
-    findTaskCodesForProject(requestedProjectId),
-    candidateAssigneeToPreload
-      ? findAssignableUserInWorkspace(
-          candidateAssigneeToPreload,
-          user.workspaceId
-        )
-      : Promise.resolve(null),
+    findTaskCodeSeedForProject(requestedProjectId),
+    candidateAssigneeToPreload === user.id
+      ? Promise.resolve({
+          id: user.id,
+          name: user.name,
+          status: user.status,
+          deletedAt: user.deletedAt,
+        })
+      : candidateAssigneeToPreload
+        ? findAssignableUserInWorkspace(
+            candidateAssigneeToPreload,
+            user.workspaceId
+          )
+        : Promise.resolve(null),
   ]);
 
   if (!project) {
@@ -165,7 +182,14 @@ export async function prepareProjectAndAssigneeForCreate(input: {
   const assigneeRow =
     assigneeId === candidateAssigneeToPreload
       ? preloadedAssignee
-      : await findAssignableUserInWorkspace(assigneeId, user.workspaceId);
+      : assigneeId === user.id
+        ? {
+            id: user.id,
+            name: user.name,
+            status: user.status,
+            deletedAt: user.deletedAt,
+          }
+        : await findAssignableUserInWorkspace(assigneeId, user.workspaceId);
 
   if (!isUserAssignable(assigneeRow)) {
     return {
@@ -178,7 +202,8 @@ export async function prepareProjectAndAssigneeForCreate(input: {
     ok: true,
     project,
     assigneeId,
-    existingCodes: new Set(codesRows.map((c) => c.code)),
+    existingCodes: new Set(codeSeed.recentCodes),
+    seedCount: codeSeed.totalCount,
   };
 }
 

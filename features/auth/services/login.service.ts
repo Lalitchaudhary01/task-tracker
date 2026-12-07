@@ -8,6 +8,7 @@ import {
 } from '@/lib/rbac';
 import { serializeAuthUser } from '@/lib/serializers';
 import { recordAuditLog } from '@/lib/audit';
+import { runAfterResponseSafely } from '@/lib/server-after';
 import type { ActionResult } from '@/types';
 import type { LoginActionData, LoginActionInput } from '../types/auth.types';
 import { loginInputSchema } from '../schemas/login.schema';
@@ -49,14 +50,18 @@ export async function loginWithCredentialsService(
       };
     }
 
+    const userQueryStart = performance.now();
     const dbUser = await findUserForLoginByEmail(email);
+    const userQueryMs = performance.now() - userQueryStart;
 
     // Always run scrypt verification even when dbUser is null to prevent
     // timing side-channels from enumerating registered workspace emails.
+    const verifyStart = performance.now();
     const passwordMatches = verifyPasswordConstantTime(
       password,
       dbUser?.passwordHash
     );
+    const verifyMs = performance.now() - verifyStart;
 
     if (
       !dbUser ||
@@ -68,6 +73,11 @@ export async function loginWithCredentialsService(
       recordPerfMetric('auth:login:rejected', performance.now() - start, {
         category: 'auth',
         ok: false,
+        breakdown: {
+          queryCount: 1,
+          queryDurationMs: userQueryMs,
+          authVerificationDurationMs: verifyMs,
+        },
       });
       return { ok: false, error: 'Invalid email or password.' };
     }
@@ -86,31 +96,43 @@ export async function loginWithCredentialsService(
       };
     }
 
+    // Run RBAC scope lookup (1 SQL query for non-admin, 0 for admin), token signing,
+    // and throttle reset together; persist audit log reliably post-response via after().
+    const rbacStart = performance.now();
     const [scopeRelations, token] = await Promise.all([
       loadAuthScopeRelations(dbUser.id, isAdmin),
       createSessionToken(dbUser.id, dbUser.tokenVersion),
       clearLoginThrottle(email, fingerprint),
     ]);
+    const rbacMs = performance.now() - rbacStart;
 
     const authUser = hydrateAuthUserFromDbRow(dbUser, scopeRelations);
     setAuthCache(authUser);
     await setAuthSessionCookie(token);
 
-    await recordAuditLog({
-      actor: authUser,
-      action: 'AUTH_LOGIN',
-      targetType: 'AUTH',
-      targetId: authUser.id,
-      targetLabel: `${authUser.name} (${authUser.email})`,
-      metadata: {
-        loginRole: authUser.loginRole,
-        systemRole: authUser.roleName,
-      },
-    });
+    await runAfterResponseSafely('auth:login:audit', () =>
+      recordAuditLog({
+        actor: authUser,
+        action: 'AUTH_LOGIN',
+        targetType: 'AUTH',
+        targetId: authUser.id,
+        targetLabel: `${authUser.name} (${authUser.email})`,
+        metadata: {
+          loginRole: authUser.loginRole,
+          systemRole: authUser.roleName,
+        },
+      })
+    );
 
     recordPerfMetric('auth:login', performance.now() - start, {
       category: 'auth',
       ok: true,
+      breakdown: {
+        queryCount: isAdmin ? 1 : 2,
+        queryDurationMs: userQueryMs + rbacMs,
+        authVerificationDurationMs: verifyMs,
+        rbacDurationMs: rbacMs,
+      },
     });
     return { ok: true, data: { user: serializeAuthUser(authUser) } };
   } catch (err) {

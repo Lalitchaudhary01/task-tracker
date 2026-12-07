@@ -18,6 +18,7 @@ import {
 export async function getAuthStatusService(): Promise<AuthSessionStatus> {
   const start = performance.now();
   try {
+    const queryStart = performance.now();
     const [, authUser] = await Promise.all([
       ensureSystemCatalog(),
       getAuthenticatedUser(),
@@ -25,10 +26,15 @@ export async function getAuthStatusService(): Promise<AuthSessionStatus> {
 
     // Skip the extra User table probe when the caller already holds a valid session.
     const hasAnyUsers = authUser ? true : await hasAnyWorkspaceUsers();
+    const queryDurationMs = performance.now() - queryStart;
 
     recordPerfMetric('auth:getStatus', performance.now() - start, {
       category: 'auth',
       ok: true,
+      breakdown: {
+        queryDurationMs,
+        queryCount: authUser ? 1 : 2,
+      },
     });
 
     return {

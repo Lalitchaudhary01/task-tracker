@@ -188,3 +188,55 @@ test('Root layout isolates WorkspaceProvider away from non-dashboard portals', (
     assert.equal(read(driveFile).includes('useWorkspace('), false);
   }
 });
+
+test('Perf telemetry captures structured breakdown without secrets and preserves fast warm cache paths', async () => {
+  const { recordPerfMetric, getRecentPerfSamples } = await import('@/lib/perf');
+  recordPerfMetric('test:breakdown_op', 42.34, {
+    category: 'auth',
+    ok: true,
+    breakdown: {
+      queryCount: 1,
+      queryDurationMs: 39.2,
+      authVerificationDurationMs: 1.1,
+      rbacDurationMs: 2.0,
+      cacheHit: false,
+    },
+  });
+
+  const match = getRecentPerfSamples()
+    .reverse()
+    .find((s) => s.operation === 'test:breakdown_op');
+  assert.ok(match);
+  assert.equal(match.queryCount, 1);
+  assert.equal(match.queryDurationMs, 39.2);
+  assert.equal(match.authVerificationDurationMs, 1.1);
+  assert.equal(match.rbacDurationMs, 2);
+  assert.equal(match.cacheHit, false);
+
+  const { loadAuthScopeRelations } = await import('@/lib/rbac');
+  const adminScopes = await loadAuthScopeRelations('any-admin', true);
+  assert.equal(adminScopes.memberProjectIds.size, 0);
+  assert.equal(adminScopes.ownedProjectIds.size, 0);
+  assert.equal(adminScopes.assignedTaskProjectIds.size, 0);
+  assert.equal(adminScopes.directLeadReportIds.size, 0);
+  assert.equal(adminScopes.directManagerReportIds.size, 0);
+});
+
+test('Workspace SSR bundle uses slim task list, lazy detail hydration, and Sidebar disables prefetch storms', () => {
+  const read = (rel: string) =>
+    fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+
+  const sidebar = read('components/layout/Sidebar.tsx');
+  assert.ok(sidebar.includes('prefetch={false}'));
+
+  const loginClient = read('features/auth/components/LoginClient.tsx');
+  assert.equal(loginClient.includes('router.prefetch('), false);
+
+  const loader = read('lib/workspace-loader.ts');
+  assert.ok(loader.includes('serializeSlimTask'));
+  assert.ok(loader.includes('loadWorkspaceCatalogAndMeta'));
+
+  const provider = read('features/providers/components/WorkspaceProvider.tsx');
+  assert.ok(provider.includes('ensureTaskDetailsLoaded'));
+  assert.ok(provider.includes('getTaskByIdAction'));
+});

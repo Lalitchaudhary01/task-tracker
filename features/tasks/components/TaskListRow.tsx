@@ -215,7 +215,11 @@ export const TaskListRow = memo(function TaskListRow({
               )}
             >
               <MessageSquare className="h-3.5 w-3.5" />
-              <span className="tabular-nums">{task.comments.length}</span>
+              <span className="tabular-nums">
+                {task.detailsLoaded === false
+                  ? (task.commentCount ?? task.comments.length)
+                  : task.comments.length}
+              </span>
             </button>
             <button
               type="button"

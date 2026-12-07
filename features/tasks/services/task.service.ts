@@ -1,7 +1,8 @@
 import { recordAuditLog } from '@/lib/audit';
 import { nowIsoLocal } from '@/lib/domain-helpers';
-import { measurePerf } from '@/lib/perf';
+import { measurePerf, recordPerfMetric } from '@/lib/perf';
 import { prisma } from '@/lib/prisma';
+import { runAfterResponseSafely } from '@/lib/server-after';
 import {
   canAccessProject,
   canAccessTask,
@@ -47,103 +48,123 @@ export async function createTaskService(
   user: AuthUser,
   input: CreateTaskInputAction
 ): Promise<ActionResult<Task>> {
-  return measurePerf(
-    'tasks:create',
-    async () => {
-      const canAssignOthers = hasPermission(user, 'tasks.assign');
-      if (
-        !canAssignOthers &&
-        input.assigneeId &&
-        input.assigneeId !== user.id
-      ) {
-        return {
-          ok: false,
-          error: 'Forbidden: you can only create self-assigned tasks for yourself.',
-        };
-      }
+  const totalStart = performance.now();
+  let queryCount = 0;
+  let queryDurationMs = 0;
+  let ok = true;
 
-      const timestamp = nowIsoLocal();
-      const todayYmd = timestamp.slice(0, 10);
+  try {
+    const canAssignOthers = hasPermission(user, 'tasks.assign');
+    if (
+      !canAssignOthers &&
+      input.assigneeId &&
+      input.assigneeId !== user.id
+    ) {
+      ok = false;
+      return {
+        ok: false,
+        error: 'Forbidden: you can only create self-assigned tasks for yourself.',
+      };
+    }
 
-      const preparedTarget = await prepareProjectAndAssigneeForCreate({
-        user,
-        requestedProjectId: input.projectId,
-        requestedAssigneeId: input.assigneeId,
-        canAssignOthers,
-        todayYmd,
-        timestamp,
+    const timestamp = nowIsoLocal();
+    const todayYmd = timestamp.slice(0, 10);
+
+    const validationStart = performance.now();
+    const preparedTarget = await prepareProjectAndAssigneeForCreate({
+      user,
+      requestedProjectId: input.projectId,
+      requestedAssigneeId: input.assigneeId,
+      canAssignOthers,
+      todayYmd,
+      timestamp,
+    });
+    const validationDurationMs = performance.now() - validationStart;
+    queryDurationMs += validationDurationMs;
+    queryCount += input.projectId === '__personal__' ? 2 : 3;
+
+    if (!preparedTarget.ok) {
+      ok = false;
+      return preparedTarget;
+    }
+
+    const { project, assigneeId, existingCodes, seedCount } = preparedTarget;
+    const preparedAttachments: Array<{
+      name: string;
+      size: string;
+      type: string;
+      mimeType: string;
+      hasFile: boolean;
+      fileData: Uint8Array<ArrayBuffer> | null;
+      uploadedAt: string;
+      uploadedById: string;
+    }> = [];
+
+    for (const att of input.attachments ?? []) {
+      const parsedBytes = parseAttachmentPayloadBytes({
+        name: att.name,
+        size: att.size,
+        mimeType: att.mimeType,
+        dataBase64: att.dataBase64,
       });
-      if (!preparedTarget.ok) {
-        return preparedTarget;
+      if (!parsedBytes.ok) {
+        ok = false;
+        return { ok: false, error: parsedBytes.error };
       }
-
-      const { project, assigneeId, existingCodes } = preparedTarget;
-      const preparedAttachments: Array<{
-        name: string;
-        size: string;
-        type: string;
-        mimeType: string;
-        hasFile: boolean;
-        fileData: Uint8Array<ArrayBuffer> | null;
-        uploadedAt: string;
-        uploadedById: string;
-      }> = [];
-
-      for (const att of input.attachments ?? []) {
-        const parsedBytes = parseAttachmentPayloadBytes({
-          name: att.name,
-          size: att.size,
-          mimeType: att.mimeType,
-          dataBase64: att.dataBase64,
-        });
-        if (!parsedBytes.ok) {
-          return { ok: false, error: parsedBytes.error };
-        }
-        preparedAttachments.push({
-          name: parsedBytes.cleanName,
-          size: parsedBytes.resolvedSize,
-          type: att.type,
-          mimeType: parsedBytes.resolvedMime,
-          hasFile: parsedBytes.hasFile,
-          fileData: parsedBytes.fileData,
-          uploadedAt: att.uploadedAt || todayYmd,
-          uploadedById: user.id,
-        });
-      }
-
-      const code = generateNextTaskCode(project.code, existingCodes);
-      const taskSource =
-        user.roleName === 'EMPLOYEE' ||
-        (!canAssignOthers && assigneeId === user.id)
-          ? 'SELF_ASSIGNED'
-          : 'ADMIN_ASSIGNED';
-      const initialStatus = input.status || 'Todo';
-      const resolvedPlannedDate =
-        input.plannedDate ?? (input.startDate || todayYmd);
-
-      const created = await createTaskWithRelations({
-        code,
-        title: input.title,
-        description: input.description.trim(),
-        projectId: project.id,
-        assignedById: user.id,
-        assigneeId,
-        priority: input.priority || 'Medium',
-        status: initialStatus,
-        startDate: input.startDate,
-        dueDate: input.dueDate || input.startDate,
-        plannedDate: resolvedPlannedDate,
-        taskSource,
-        completedAt: initialStatus === 'Completed' ? new Date() : null,
-        estimatedMinutes: input.estimatedMinutes ?? null,
-        plannerNotes: input.plannerNotes?.trim() ?? '',
-        createdAt: timestamp,
-        historyAction: `Created ${
-          taskSource === 'SELF_ASSIGNED' ? 'self-assigned ' : ''
-        }task (${initialStatus})`,
-        attachments: preparedAttachments,
+      preparedAttachments.push({
+        name: parsedBytes.cleanName,
+        size: parsedBytes.resolvedSize,
+        type: att.type,
+        mimeType: parsedBytes.resolvedMime,
+        hasFile: parsedBytes.hasFile,
+        fileData: parsedBytes.fileData,
+        uploadedAt: att.uploadedAt || todayYmd,
+        uploadedById: user.id,
       });
+    }
 
+    const code = generateNextTaskCode(project.code, existingCodes, seedCount);
+    const taskSource =
+      user.roleName === 'EMPLOYEE' ||
+      (!canAssignOthers && assigneeId === user.id)
+        ? 'SELF_ASSIGNED'
+        : 'ADMIN_ASSIGNED';
+    const initialStatus = input.status || 'Todo';
+    const resolvedPlannedDate =
+      input.plannedDate ?? (input.startDate || todayYmd);
+
+    const writeStart = performance.now();
+    const created = await createTaskWithRelations({
+      code,
+      title: input.title,
+      description: input.description.trim(),
+      projectId: project.id,
+      assignedById: user.id,
+      assigneeId,
+      priority: input.priority || 'Medium',
+      status: initialStatus,
+      startDate: input.startDate,
+      dueDate: input.dueDate || input.startDate,
+      plannedDate: resolvedPlannedDate,
+      taskSource,
+      completedAt: initialStatus === 'Completed' ? new Date() : null,
+      estimatedMinutes: input.estimatedMinutes ?? null,
+      plannerNotes: input.plannerNotes?.trim() ?? '',
+      createdAt: timestamp,
+      historyAction: `Created ${
+        taskSource === 'SELF_ASSIGNED' ? 'self-assigned ' : ''
+      }task (${initialStatus})`,
+      attachments: preparedAttachments,
+    });
+    const writeDurationMs = performance.now() - writeStart;
+    queryDurationMs += writeDurationMs;
+    queryCount += 1;
+
+    invalidateAuthCache(assigneeId);
+
+    // Execute notification & audit persistence reliably via Next.js after() (waitUntil on Vercel)
+    // or awaited inline outside request lifecycle so logs are never lost.
+    await runAfterResponseSafely('tasks:create:postWrite', async () => {
       await Promise.all([
         assigneeId !== user.id
           ? prisma.notification.create({
@@ -173,12 +194,35 @@ export async function createTaskService(
           },
         }),
       ]);
+    });
 
-      invalidateAuthCache(assigneeId);
-      return { ok: true, data: serializeTask(created) };
-    },
-    'action'
-  );
+    const serStart = performance.now();
+    const serialized = serializeTask(created);
+    const serializationDurationMs = performance.now() - serStart;
+
+    recordPerfMetric('tasks:create', performance.now() - totalStart, {
+      category: 'action',
+      ok: true,
+      breakdown: {
+        queryCount,
+        queryDurationMs,
+        rbacDurationMs: validationDurationMs,
+        serializationDurationMs,
+      },
+    });
+    return { ok: true, data: serialized };
+  } catch (err) {
+    ok = false;
+    recordPerfMetric('tasks:create', performance.now() - totalStart, {
+      category: 'action',
+      ok,
+      breakdown: {
+        queryCount,
+        queryDurationMs,
+      },
+    });
+    throw err;
+  }
 }
 
 export async function updateTaskService(

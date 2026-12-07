@@ -160,6 +160,17 @@ export function createEmptyAuthScopeRelations(): AuthScopeRelations {
   };
 }
 
+const globalForAuthInFlight = globalThis as unknown as {
+  __arthovistaAuthInFlight?: Map<string, Promise<AuthUser | null>>;
+};
+
+function getAuthInFlightMap() {
+  if (!globalForAuthInFlight.__arthovistaAuthInFlight) {
+    globalForAuthInFlight.__arthovistaAuthInFlight = new Map();
+  }
+  return globalForAuthInFlight.__arthovistaAuthInFlight;
+}
+
 export async function loadAuthScopeRelations(
   userId: string,
   isAdmin: boolean
@@ -168,37 +179,29 @@ export async function loadAuthScopeRelations(
     return createEmptyAuthScopeRelations();
   }
 
-  const [memberships, owned, assigned, leadReports, directReports] =
-    await Promise.all([
-      prisma.projectMember.findMany({
-        where: { userId },
-        select: { projectId: true },
-      }),
-      prisma.project.findMany({
-        where: { ownerId: userId },
-        select: { id: true },
-      }),
-      prisma.task.findMany({
-        where: { assigneeId: userId },
-        select: { projectId: true },
-        distinct: ['projectId'],
-      }),
-      prisma.user.findMany({
-        where: { teamLeadId: userId },
-        select: { id: true },
-      }),
-      prisma.user.findMany({
-        where: { managerId: userId },
-        select: { id: true },
-      }),
-    ]);
+  const [row] = await prisma.$queryRaw<
+    Array<{
+      memberProjectIds: string[] | null;
+      ownedProjectIds: string[] | null;
+      assignedTaskProjectIds: string[] | null;
+      directLeadReportIds: string[] | null;
+      directManagerReportIds: string[] | null;
+    }>
+  >`
+    SELECT
+      COALESCE((SELECT ARRAY_AGG("projectId") FROM "ProjectMember" WHERE "userId" = ${userId}), ARRAY[]::text[]) AS "memberProjectIds",
+      COALESCE((SELECT ARRAY_AGG("id") FROM "Project" WHERE "ownerId" = ${userId}), ARRAY[]::text[]) AS "ownedProjectIds",
+      COALESCE((SELECT ARRAY_AGG(DISTINCT "projectId") FROM "Task" WHERE "assigneeId" = ${userId}), ARRAY[]::text[]) AS "assignedTaskProjectIds",
+      COALESCE((SELECT ARRAY_AGG("id") FROM "User" WHERE "teamLeadId" = ${userId}), ARRAY[]::text[]) AS "directLeadReportIds",
+      COALESCE((SELECT ARRAY_AGG("id") FROM "User" WHERE "managerId" = ${userId}), ARRAY[]::text[]) AS "directManagerReportIds"
+  `;
 
   return {
-    memberProjectIds: new Set(memberships.map((m) => m.projectId)),
-    ownedProjectIds: new Set(owned.map((p) => p.id)),
-    assignedTaskProjectIds: new Set(assigned.map((t) => t.projectId)),
-    directLeadReportIds: new Set(leadReports.map((r) => r.id)),
-    directManagerReportIds: new Set(directReports.map((r) => r.id)),
+    memberProjectIds: new Set(row?.memberProjectIds ?? []),
+    ownedProjectIds: new Set(row?.ownedProjectIds ?? []),
+    assignedTaskProjectIds: new Set(row?.assignedTaskProjectIds ?? []),
+    directLeadReportIds: new Set(row?.directLeadReportIds ?? []),
+    directManagerReportIds: new Set(row?.directManagerReportIds ?? []),
   };
 }
 
@@ -246,38 +249,207 @@ export function hydrateAuthUserFromDbRow(
   };
 }
 
+interface ConsolidatedAuthUserRow {
+  id: string;
+  workspaceId: string;
+  name: string;
+  email: string;
+  loginRole: string;
+  roleTitle: string;
+  roleId: string;
+  roleName: string;
+  roleIsAdmin: boolean;
+  roleIsSystem: boolean;
+  departmentId: string;
+  departmentName: string;
+  teamId: string | null;
+  managerId: string | null;
+  teamLeadId: string | null;
+  employeeCode: string | null;
+  employmentType: string;
+  phone: string;
+  onboardingStatus: string;
+  offboardedAt: Date | string | null;
+  deletedAt: Date | string | null;
+  tokenVersion: number;
+  status: string;
+  availability: string;
+  avatarColor: string;
+  initials: string;
+  location: string;
+  joinedDate: string;
+  bio: string;
+  permissions: string[] | null;
+  memberProjectIds: string[] | null;
+  ownedProjectIds: string[] | null;
+  assignedTaskProjectIds: string[] | null;
+  directLeadReportIds: string[] | null;
+  directManagerReportIds: string[] | null;
+}
+
 export async function loadAuthUserById(userId: string): Promise<AuthUser | null> {
   const start = performance.now();
-  const cache = getAuthCache();
-  const cached = cache.get(userId);
+  const cacheMap = getAuthCache();
+  const cached = cacheMap.get(userId);
   if (cached && cached.expiresAt > Date.now()) {
     return cached.user;
   }
 
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
-    select: AUTH_USER_SELECT,
-  });
-
-  if (!user || user.status !== 'ACTIVE' || user.deletedAt !== null) {
-    cache.delete(userId);
-    recordPerfMetric('auth:loadUserById', performance.now() - start, {
-      category: 'auth',
-      ok: false,
-    });
-    return null;
+  const inFlightMap = getAuthInFlightMap();
+  const existingFlight = inFlightMap.get(userId);
+  if (existingFlight) {
+    return existingFlight;
   }
 
-  const isAdmin = user.role.isAdmin || user.role.name === 'ADMIN';
-  const scopes = await loadAuthScopeRelations(userId, isAdmin);
-  const authUser = hydrateAuthUserFromDbRow(user, scopes);
+  const loadPromise = (async (): Promise<AuthUser | null> => {
+    const queryStart = performance.now();
+    const [row] = await prisma.$queryRaw<ConsolidatedAuthUserRow[]>`
+      SELECT
+        u."id",
+        u."workspaceId",
+        u."name",
+        u."email",
+        u."loginRole",
+        u."roleTitle",
+        u."roleId",
+        r."name" AS "roleName",
+        r."isAdmin" AS "roleIsAdmin",
+        r."isSystem" AS "roleIsSystem",
+        u."departmentId",
+        d."name" AS "departmentName",
+        u."teamId",
+        u."managerId",
+        u."teamLeadId",
+        u."employeeCode",
+        u."employmentType",
+        u."phone",
+        u."onboardingStatus",
+        u."offboardedAt",
+        u."deletedAt",
+        u."tokenVersion",
+        u."status",
+        u."availability",
+        u."avatarColor",
+        u."initials",
+        u."location",
+        u."joinedDate",
+        u."bio",
+        COALESCE(
+          (
+            SELECT ARRAY_AGG(p."key")
+            FROM "RolePermission" rp
+            JOIN "Permission" p ON p."id" = rp."permissionId"
+            WHERE rp."roleId" = u."roleId"
+          ),
+          ARRAY[]::text[]
+        ) AS "permissions",
+        CASE WHEN (r."isAdmin" OR r."name" = 'ADMIN') THEN ARRAY[]::text[]
+          ELSE COALESCE((SELECT ARRAY_AGG(pm."projectId") FROM "ProjectMember" pm WHERE pm."userId" = u."id"), ARRAY[]::text[])
+        END AS "memberProjectIds",
+        CASE WHEN (r."isAdmin" OR r."name" = 'ADMIN') THEN ARRAY[]::text[]
+          ELSE COALESCE((SELECT ARRAY_AGG(pr."id") FROM "Project" pr WHERE pr."ownerId" = u."id"), ARRAY[]::text[])
+        END AS "ownedProjectIds",
+        CASE WHEN (r."isAdmin" OR r."name" = 'ADMIN') THEN ARRAY[]::text[]
+          ELSE COALESCE((SELECT ARRAY_AGG(DISTINCT tk."projectId") FROM "Task" tk WHERE tk."assigneeId" = u."id"), ARRAY[]::text[])
+        END AS "assignedTaskProjectIds",
+        CASE WHEN (r."isAdmin" OR r."name" = 'ADMIN') THEN ARRAY[]::text[]
+          ELSE COALESCE((SELECT ARRAY_AGG(tl."id") FROM "User" tl WHERE tl."teamLeadId" = u."id"), ARRAY[]::text[])
+        END AS "directLeadReportIds",
+        CASE WHEN (r."isAdmin" OR r."name" = 'ADMIN') THEN ARRAY[]::text[]
+          ELSE COALESCE((SELECT ARRAY_AGG(mg."id") FROM "User" mg WHERE mg."managerId" = u."id"), ARRAY[]::text[])
+        END AS "directManagerReportIds"
+      FROM "User" u
+      JOIN "Role" r ON r."id" = u."roleId"
+      JOIN "Department" d ON d."id" = u."departmentId"
+      WHERE u."id" = ${userId}
+      LIMIT 1
+    `;
+    const queryDurationMs = performance.now() - queryStart;
 
-  setAuthCache(authUser);
-  recordPerfMetric('auth:loadUserById', performance.now() - start, {
-    category: 'auth',
-    ok: true,
-  });
-  return authUser;
+    if (!row || row.status !== 'ACTIVE' || row.deletedAt !== null) {
+      cacheMap.delete(userId);
+      recordPerfMetric('auth:loadUserById', performance.now() - start, {
+        category: 'auth',
+        ok: false,
+        breakdown: {
+          queryCount: 1,
+          queryDurationMs,
+          cacheHit: false,
+        },
+      });
+      return null;
+    }
+
+    const authUser = hydrateAuthUserFromDbRow(
+      {
+        id: row.id,
+        workspaceId: row.workspaceId,
+        name: row.name,
+        email: row.email,
+        loginRole: row.loginRole,
+        roleTitle: row.roleTitle,
+        roleId: row.roleId,
+        departmentId: row.departmentId,
+        teamId: row.teamId,
+        managerId: row.managerId,
+        teamLeadId: row.teamLeadId,
+        employeeCode: row.employeeCode,
+        employmentType: row.employmentType,
+        phone: row.phone,
+        onboardingStatus: row.onboardingStatus,
+        offboardedAt:
+          row.offboardedAt instanceof Date
+            ? row.offboardedAt
+            : row.offboardedAt
+              ? new Date(row.offboardedAt)
+              : null,
+        deletedAt: null,
+        tokenVersion: row.tokenVersion,
+        status: row.status,
+        availability: row.availability,
+        avatarColor: row.avatarColor,
+        initials: row.initials,
+        location: row.location,
+        joinedDate: row.joinedDate,
+        bio: row.bio,
+        role: {
+          name: row.roleName,
+          isAdmin: row.roleIsAdmin,
+          isSystem: row.roleIsSystem,
+          rolePermissions: (row.permissions ?? []).map((key) => ({
+            permission: { key },
+          })),
+        },
+        department: { name: row.departmentName },
+      },
+      {
+        memberProjectIds: new Set(row.memberProjectIds ?? []),
+        ownedProjectIds: new Set(row.ownedProjectIds ?? []),
+        assignedTaskProjectIds: new Set(row.assignedTaskProjectIds ?? []),
+        directLeadReportIds: new Set(row.directLeadReportIds ?? []),
+        directManagerReportIds: new Set(row.directManagerReportIds ?? []),
+      }
+    );
+
+    setAuthCache(authUser);
+    recordPerfMetric('auth:loadUserById', performance.now() - start, {
+      category: 'auth',
+      ok: true,
+      breakdown: {
+        queryCount: 1,
+        queryDurationMs,
+        cacheHit: false,
+      },
+    });
+    return authUser;
+  })();
+
+  inFlightMap.set(userId, loadPromise);
+  try {
+    return await loadPromise;
+  } finally {
+    inFlightMap.delete(userId);
+  }
 }
 
 export function isSessionStateValid(
@@ -294,17 +466,21 @@ export function isSessionStateValid(
 
 export const getAuthenticatedUser = cache(
   async (): Promise<AuthUser | null> => {
+    const jwtStart = performance.now();
     const session = await getSessionFromCookies();
+    const authVerificationDurationMs = performance.now() - jwtStart;
     if (!session) return null;
 
     const authCache = getAuthCache();
     const cached = authCache.get(session.userId);
     if (cached && cached.expiresAt > Date.now()) {
-      // Lightweight persistent revocation check when warm cache hits
+      // Lightweight single-row revocation check when warm cache hits
+      const qStart = performance.now();
       const dbState = await prisma.user.findUnique({
         where: { id: session.userId },
         select: { status: true, deletedAt: true, tokenVersion: true },
       });
+      const queryDurationMs = performance.now() - qStart;
 
       if (!isSessionStateValid(session, dbState)) {
         invalidateAuthCache(session.userId);
@@ -312,12 +488,26 @@ export const getAuthenticatedUser = cache(
       }
 
       if (cached.user.tokenVersion === dbState?.tokenVersion) {
+        recordPerfMetric(
+          'auth:getAuthenticatedUser',
+          authVerificationDurationMs + queryDurationMs,
+          {
+            category: 'auth',
+            ok: true,
+            breakdown: {
+              authVerificationDurationMs,
+              queryCount: 1,
+              queryDurationMs,
+              cacheHit: true,
+            },
+          }
+        );
         return cached.user;
       }
       invalidateAuthCache(session.userId);
     }
 
-    // Cache miss or tokenVersion bump: load full AuthUser in one User query + parallel relations
+    // Cache miss or tokenVersion bump: single-query loadAuthUserById
     const fresh = await loadAuthUserById(session.userId);
     if (!fresh || !isSessionStateValid(session, fresh)) {
       invalidateAuthCache(session.userId);

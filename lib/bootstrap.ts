@@ -54,31 +54,32 @@ export async function ensureSystemCatalog(): Promise<void> {
   globalForBootstrap.__arthovistaBootstrapPromise = (async () => {
     try {
       // Fast single round-trip verification when catalog is already initialized
-      const [deptCount, permCount, systemRoleCount, defaultSettings] =
-        await Promise.all([
-          prisma.department.count({
-            where: { name: { in: DEFAULT_DEPARTMENTS.map((d) => d.name) } },
-          }),
-          prisma.permission.count({
-            where: { key: { in: PERMISSION_CATALOG.map((p) => p.key) } },
-          }),
-          prisma.role.count({
-            where: {
-              name: { in: SYSTEM_ROLE_SPECS.map((r) => r.name) },
-              isSystem: true,
-            },
-          }),
-          prisma.workspaceSettings.findUnique({
-            where: { id: 'default' },
-            select: { id: true },
-          }),
-        ]);
+      // (avoids acquiring 4 separate pool connections on cold lambdas)
+      const deptNames = DEFAULT_DEPARTMENTS.map((d) => d.name);
+      const permKeys = PERMISSION_CATALOG.map((p) => p.key);
+      const roleNames = SYSTEM_ROLE_SPECS.map((r) => r.name);
+
+      const [catalogCheck] = await prisma.$queryRaw<
+        Array<{
+          deptCount: number;
+          permCount: number;
+          systemRoleCount: number;
+          hasDefaultSettings: boolean;
+        }>
+      >`
+        SELECT
+          (SELECT COUNT(*)::int FROM "Department" WHERE "name" = ANY(${deptNames}::text[])) AS "deptCount",
+          (SELECT COUNT(*)::int FROM "Permission" WHERE "key" = ANY(${permKeys}::text[])) AS "permCount",
+          (SELECT COUNT(*)::int FROM "Role" WHERE "name" = ANY(${roleNames}::text[]) AND "isSystem" = true) AS "systemRoleCount",
+          EXISTS(SELECT 1 FROM "WorkspaceSettings" WHERE "id" = 'default') AS "hasDefaultSettings"
+      `;
 
       if (
-        deptCount >= DEFAULT_DEPARTMENTS.length &&
-        permCount >= PERMISSION_CATALOG.length &&
-        systemRoleCount >= SYSTEM_ROLE_SPECS.length &&
-        Boolean(defaultSettings)
+        catalogCheck &&
+        catalogCheck.deptCount >= DEFAULT_DEPARTMENTS.length &&
+        catalogCheck.permCount >= PERMISSION_CATALOG.length &&
+        catalogCheck.systemRoleCount >= SYSTEM_ROLE_SPECS.length &&
+        catalogCheck.hasDefaultSettings
       ) {
         globalForBootstrap.__arthovistaCatalogVerified = true;
         return;

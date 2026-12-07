@@ -41,6 +41,13 @@ export const TASK_DTO_INCLUDE = {
   history: { orderBy: { timestamp: 'asc' as const } },
 } satisfies Prisma.TaskInclude;
 
+export const TASK_CREATE_RETURN_INCLUDE = {
+  attachments: {
+    select: TASK_ATTACHMENT_METADATA_SELECT,
+  },
+  history: { orderBy: { timestamp: 'asc' as const } },
+} satisfies Prisma.TaskInclude;
+
 const PROJECT_TASK_ACCESS_SELECT = {
   id: true,
   code: true,
@@ -109,6 +116,31 @@ export async function findTaskCodesForProject(
     where: { projectId },
     select: { code: true },
   });
+}
+
+export async function findTaskCodeSeedForProject(
+  projectId: string
+): Promise<{ totalCount: number; recentCodes: string[] }> {
+  const [row] = await prisma.$queryRaw<
+    Array<{ totalCount: number; recentCodes: string[] | null }>
+  >`
+    SELECT
+      (SELECT COUNT(*)::int FROM "Task" WHERE "projectId" = ${projectId}) AS "totalCount",
+      COALESCE(
+        ARRAY(
+          SELECT "code"
+          FROM "Task"
+          WHERE "projectId" = ${projectId}
+          ORDER BY "createdAt" DESC
+          LIMIT 50
+        ),
+        ARRAY[]::text[]
+      ) AS "recentCodes"
+  `;
+  return {
+    totalCount: Number(row?.totalCount ?? 0),
+    recentCodes: row?.recentCodes ?? [],
+  };
 }
 
 export async function findAssignableUserInWorkspace(
@@ -213,7 +245,7 @@ export async function createTaskWithRelations(data: {
     uploadedById: string;
   }>;
 }): Promise<DbTaskWithRelations> {
-  return prisma.task.create({
+  const created = await prisma.task.create({
     data: {
       code: data.code,
       title: data.title,
@@ -242,8 +274,13 @@ export async function createTaskWithRelations(data: {
         },
       },
     },
-    include: TASK_DTO_INCLUDE,
+    include: TASK_CREATE_RETURN_INCLUDE,
   });
+
+  return {
+    ...created,
+    comments: [],
+  };
 }
 
 export async function findTaskAttachmentIds(

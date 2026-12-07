@@ -159,10 +159,14 @@ export const TaskKanbanBoard = memo(function TaskKanbanBoard({
                           </span>
                         </div>
                         <div className="flex items-center gap-2">
-                          {task.comments.length > 0 && (
+                          {(task.detailsLoaded === false
+                            ? (task.commentCount ?? task.comments.length)
+                            : task.comments.length) > 0 && (
                             <span className="inline-flex items-center gap-0.5 text-[10px] text-[#635BDB]">
                               <MessageSquare className="h-2.5 w-2.5" />
-                              {task.comments.length}
+                              {task.detailsLoaded === false
+                                ? (task.commentCount ?? task.comments.length)
+                                : task.comments.length}
                             </span>
                           )}
                           <span

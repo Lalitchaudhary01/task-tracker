@@ -220,6 +220,70 @@ export interface DbTaskWithRelations {
   }>;
 }
 
+export interface DbSlimTaskRow {
+  id: string;
+  code: string;
+  title: string;
+  description: string;
+  projectId: string;
+  assignedById: string;
+  assigneeId: string;
+  priority: string;
+  status: string;
+  startDate: string;
+  dueDate: string;
+  plannedDate?: string | null;
+  taskSource?: string;
+  completedAt?: Date | string | null;
+  carriedForwardFromId?: string | null;
+  estimatedMinutes?: number | null;
+  plannerNotes?: string;
+  createdAt: string;
+  _count: {
+    attachments: number;
+    comments: number;
+    history: number;
+  };
+}
+
+export function serializeSlimTask(t: DbSlimTaskRow): Task {
+  const hasAnyNested =
+    t._count.attachments > 0 ||
+    t._count.comments > 0 ||
+    t._count.history > 0;
+  return {
+    id: t.id,
+    code: t.code,
+    title: t.title,
+    description: t.description,
+    projectId: t.projectId,
+    assignedById: t.assignedById,
+    assigneeId: t.assigneeId,
+    priority: t.priority as Priority,
+    status: t.status as TaskStatus,
+    startDate: t.startDate,
+    dueDate: t.dueDate,
+    plannedDate: t.plannedDate ?? t.startDate,
+    taskSource:
+      t.taskSource === 'SELF_ASSIGNED' ? 'SELF_ASSIGNED' : 'ADMIN_ASSIGNED',
+    completedAt:
+      t.completedAt instanceof Date
+        ? t.completedAt.toISOString()
+        : t.completedAt ?? null,
+    carriedForwardFromId: t.carriedForwardFromId ?? null,
+    estimatedMinutes: t.estimatedMinutes ?? null,
+    plannerNotes: t.plannerNotes ?? '',
+    createdAt: t.createdAt,
+    attachments: [],
+    comments: [],
+    history: [],
+    attachmentCount: t._count.attachments,
+    commentCount: t._count.comments,
+    historyCount: t._count.history,
+    detailsLoaded: !hasAnyNested,
+  };
+}
+
 export function serializeTask(t: DbTaskWithRelations): Task {
   return {
     id: t.id,
@@ -243,6 +307,10 @@ export function serializeTask(t: DbTaskWithRelations): Task {
     estimatedMinutes: t.estimatedMinutes ?? null,
     plannerNotes: t.plannerNotes ?? '',
     createdAt: t.createdAt,
+    attachmentCount: t.attachments.length,
+    commentCount: t.comments.length,
+    historyCount: t.history.length,
+    detailsLoaded: true,
     attachments: t.attachments.map((a) => ({
       id: a.id,
       name: a.name,

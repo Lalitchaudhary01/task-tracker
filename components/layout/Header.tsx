@@ -194,6 +194,7 @@ export function Header({ onOpenMobileNav }: HeaderProps) {
                 ) : (
                   <Link
                     href={crumb.href}
+                    prefetch={false}
                     className="font-medium text-slate-500 hover:text-slate-800 truncate max-w-[180px]"
                   >
                     {crumb.label}
@@ -501,6 +502,7 @@ export function Header({ onOpenMobileNav }: HeaderProps) {
                 <div className="pt-1.5 space-y-0.5">
                   <Link
                     href="/dashboard/profile"
+                    prefetch={false}
                     onClick={() => setProfileOpen(false)}
                     className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
                   >
@@ -510,6 +512,7 @@ export function Header({ onOpenMobileNav }: HeaderProps) {
                   {permissions.canViewSettings && (
                     <Link
                       href="/dashboard/settings"
+                      prefetch={false}
                       onClick={() => setProfileOpen(false)}
                       className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
                     >

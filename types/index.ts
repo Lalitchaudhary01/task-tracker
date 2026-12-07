@@ -296,6 +296,10 @@ export interface Task {
   attachments: Attachment[];
   comments: CommentItem[];
   history: TimelineEntry[];
+  attachmentCount?: number;
+  commentCount?: number;
+  historyCount?: number;
+  detailsLoaded?: boolean;
 }
 
 export interface Project {

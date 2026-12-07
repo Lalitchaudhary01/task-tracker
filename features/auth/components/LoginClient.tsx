@@ -67,9 +67,8 @@ export function LoginClient({
   }, [authReady, isAuthenticated, router]);
 
   useEffect(() => {
-    const nextPath = getSafeNextPath();
-    router.prefetch(nextPath);
     if (initialStatus) return;
+    const nextPath = getSafeNextPath();
 
     let active = true;
     getAuthStatusAction()

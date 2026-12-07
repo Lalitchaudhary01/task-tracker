@@ -60,6 +60,7 @@ import {
   createTaskAction,
   deleteNoteAction,
   deleteTaskAction,
+  getTaskByIdAction,
   updateNoteAction,
   updateTaskAction,
   updateTaskStatusAction,
@@ -327,6 +328,7 @@ interface WorkspaceContextValue {
   // Global modal/drawer orchestration
   selectedTaskId: string | null;
   openTaskDrawer: (taskId: string | null) => void;
+  ensureTaskDetailsLoaded: (taskId: string) => Promise<void>;
   createTaskModalOpen: boolean;
   createTaskDefaultProjectId: string | undefined;
   openCreateTaskModal: (defaultProjectId?: string) => void;
@@ -440,6 +442,7 @@ export function WorkspaceProvider({
   const notesRef = useRef<WorkspaceNote[]>(notes);
   const currentMemberRef = useRef<TeamMember | null>(currentMember);
   const refreshInFlightRef = useRef<Promise<void> | null>(null);
+  const taskDetailsInFlightRef = useRef<Map<string, Promise<void>>>(new Map());
 
   useEffect(() => {
     tasksRef.current = tasks;
@@ -1514,9 +1517,46 @@ export function WorkspaceProvider({
     [pushToast]
   );
 
-  const openTaskDrawer = useCallback((taskId: string | null) => {
-    setSelectedTaskId(taskId);
+  const ensureTaskDetailsLoaded = useCallback(async (taskId: string) => {
+    const existing = tasksRef.current.find((t) => t.id === taskId);
+    if (!existing || existing.detailsLoaded !== false) {
+      return;
+    }
+
+    const inFlight = taskDetailsInFlightRef.current.get(taskId);
+    if (inFlight) {
+      return inFlight;
+    }
+
+    const promise = (async () => {
+      try {
+        const res = await getTaskByIdAction(taskId);
+        if (!res.ok) return;
+        const hydrated = { ...res.data, detailsLoaded: true };
+        setTasks((prev) =>
+          prev.map((t) => (t.id === taskId ? hydrated : t))
+        );
+        setEditingTask((prev) =>
+          prev && prev.id === taskId ? hydrated : prev
+        );
+      } finally {
+        taskDetailsInFlightRef.current.delete(taskId);
+      }
+    })();
+
+    taskDetailsInFlightRef.current.set(taskId, promise);
+    return promise;
   }, []);
+
+  const openTaskDrawer = useCallback(
+    (taskId: string | null) => {
+      setSelectedTaskId(taskId);
+      if (taskId) {
+        void ensureTaskDetailsLoaded(taskId);
+      }
+    },
+    [ensureTaskDetailsLoaded]
+  );
 
   const openCreateTaskModal = useCallback((defaultProjectId?: string) => {
     setEditingTask(null);
@@ -1524,11 +1564,17 @@ export function WorkspaceProvider({
     setCreateTaskModalOpen(true);
   }, []);
 
-  const openEditTaskModal = useCallback((task: Task | null) => {
-    setEditingTask(task);
-    setCreateTaskDefaultProjectId(task?.projectId);
-    setCreateTaskModalOpen(Boolean(task));
-  }, []);
+  const openEditTaskModal = useCallback(
+    (task: Task | null) => {
+      setEditingTask(task);
+      setCreateTaskDefaultProjectId(task?.projectId);
+      setCreateTaskModalOpen(Boolean(task));
+      if (task && task.detailsLoaded === false) {
+        void ensureTaskDetailsLoaded(task.id);
+      }
+    },
+    [ensureTaskDetailsLoaded]
+  );
 
   const closeCreateTaskModal = useCallback(() => {
     setCreateTaskModalOpen(false);
@@ -1600,6 +1646,7 @@ export function WorkspaceProvider({
       updateSettings,
       selectedTaskId,
       openTaskDrawer,
+      ensureTaskDetailsLoaded,
       createTaskModalOpen,
       createTaskDefaultProjectId,
       openCreateTaskModal,
@@ -1668,6 +1715,7 @@ export function WorkspaceProvider({
       updateSettings,
       selectedTaskId,
       openTaskDrawer,
+      ensureTaskDetailsLoaded,
       createTaskModalOpen,
       createTaskDefaultProjectId,
       openCreateTaskModal,

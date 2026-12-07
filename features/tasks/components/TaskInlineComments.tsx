@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   CornerDownRight,
   FileEdit,
@@ -36,7 +36,14 @@ export function TaskInlineComments({
     addTaskComment,
     addTaskCommentReply,
     openTaskDrawer,
+    ensureTaskDetailsLoaded,
   } = useWorkspace();
+
+  useEffect(() => {
+    if (task.detailsLoaded === false) {
+      void ensureTaskDetailsLoaded(task.id);
+    }
+  }, [task.id, task.detailsLoaded, ensureTaskDetailsLoaded]);
 
   const linkedNotes = useMemo(
     () =>
