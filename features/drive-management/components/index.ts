@@ -1,4 +1,5 @@
 export { DriveOverviewClient } from './DriveOverviewClient';
+export { DrivePortalLayout } from './DrivePortalLayout';
 export { DriveSectionHeader } from './DriveSectionHeader';
 export { DriveClientsClient } from './DriveClientsClient';
 export { DriveFoldersDocumentsClient } from './DriveFoldersDocumentsClient';

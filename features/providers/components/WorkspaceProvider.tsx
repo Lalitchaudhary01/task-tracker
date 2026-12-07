@@ -32,7 +32,12 @@ import {
   WorkspaceOption,
   WorkspaceSettings,
 } from '@/types';
-import { hasClientPermission, hasClientRole, isAdminMember } from '@/lib/auth-client';
+import {
+  hasClientPermission,
+  hasClientRole,
+  isAdminMember,
+} from '@/lib/auth-client';
+import { useGlobalToasts } from '@/components/providers/ToastProvider';
 import { loginAction, logoutAction } from '@/features/auth/actions/auth.actions';
 import {
   getWorkspaceDataAction,
@@ -140,6 +145,11 @@ export interface CreateUserInput {
   bio?: string;
   availability?: TeamMember['availability'];
   status?: 'ACTIVE' | 'INACTIVE';
+  employeeCode?: string | null;
+  employmentType?: TeamMember['employmentType'];
+  phone?: string;
+  onboardingTemplateId?: string | null;
+  joiningDate?: string;
 }
 
 export interface UpdateUserInput {
@@ -160,6 +170,10 @@ export interface UpdateUserInput {
   initials?: string;
   availability?: TeamMember['availability'];
   status?: 'ACTIVE' | 'INACTIVE';
+  employeeCode?: string | null;
+  employmentType?: TeamMember['employmentType'];
+  phone?: string;
+  onboardingStatus?: TeamMember['onboardingStatus'];
 }
 
 export interface DerivedPermissions {
@@ -204,6 +218,7 @@ interface WorkspaceContextValue {
   setActiveWorkspaceId: (id: string) => void;
   currentUserId: string;
   currentMember: TeamMember | null;
+  hasFinanceAccess: boolean;
   activeRole: UserRole | null;
   hasPermission: (permission: PermissionKey) => boolean;
   hasRole: (role: UserRole | UserRole[]) => boolean;
@@ -272,7 +287,13 @@ interface WorkspaceContextValue {
   // User management operations
   createUser: (input: CreateUserInput) => Promise<TeamMember | null>;
   updateUser: (id: string, updates: UpdateUserInput) => Promise<TeamMember | null>;
-  deleteUser: (id: string) => Promise<boolean>;
+  deleteUser: (
+    id: string,
+    options?: {
+      reassignToUserId?: string | null;
+      acknowledgeOutstanding?: boolean;
+    }
+  ) => Promise<boolean>;
   addTeamMember: (input: CreateUserInput) => Promise<TeamMember | null>;
   updateTeamMember: (id: string, updates: UpdateUserInput) => Promise<TeamMember | null>;
 
@@ -327,44 +348,84 @@ interface WorkspaceContextValue {
   getProjectById: (id?: string) => Project | undefined;
 }
 
-interface ToastContextValue {
-  toasts: ToastMessage[];
-  pushToast: (toast: Omit<ToastMessage, 'id'>) => void;
-  dismissToast: (id: string) => void;
+interface WorkspaceProviderProps {
+  children: React.ReactNode;
+  initialBundle?: WorkspaceBundle | null;
+  skipAutoFetch?: boolean;
 }
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
-const ToastContext = createContext<ToastContextValue | null>(null);
 
-function makeToastId(): string {
-  return `toast-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-}
+export function WorkspaceProvider({
+  children,
+  initialBundle = null,
+  skipAutoFetch = false,
+}: WorkspaceProviderProps) {
+  const { pushToast, dismissToast } = useGlobalToasts();
 
-export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
-  const [authReady, setAuthReady] = useState(false);
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
-  const [activeWorkspaceId, setActiveWorkspaceId] = useState('arthovista-hq');
-  const [currentMember, setCurrentMember] = useState<TeamMember | null>(null);
+  const [authReady, setAuthReady] = useState(
+    () => Boolean(initialBundle) || skipAutoFetch
+  );
+  const [isAuthenticated, setIsAuthenticated] = useState(() =>
+    Boolean(initialBundle)
+  );
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState(
+    () => initialBundle?.workspace.id ?? 'arthovista-hq'
+  );
+  const [currentMember, setCurrentMember] = useState<TeamMember | null>(
+    () => initialBundle?.currentUser ?? null
+  );
+  const [hasFinanceAccess, setHasFinanceAccess] = useState(() =>
+    initialBundle
+      ? (initialBundle.hasFinanceAccess ??
+        Boolean(initialBundle.currentUser.isAdminRole))
+      : false
+  );
   const [sidebarCollapsed, setSidebarCollapsedState] = useState(false);
 
-  const [tasks, setTasks] = useState<Task[]>([]);
-  const [projects, setProjects] = useState<Project[]>([]);
-  const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
-  const [departments, setDepartments] = useState<DepartmentItem[]>([]);
-  const [teams, setTeams] = useState<TeamItem[]>([]);
-  const [roles, setRoles] = useState<RoleDefinition[]>([]);
-  const [permissionsCatalog, setPermissionsCatalog] = useState<PermissionDefinition[]>([]);
-  const [activities, setActivities] = useState<ActivityLogItem[]>([]);
-  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
-  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
-  const [settings, setSettings] = useState<WorkspaceSettings>(DEFAULT_SETTINGS);
-  const [notes, setNotes] = useState<WorkspaceNote[]>([]);
-  const [workspaceMeta, setWorkspaceMeta] = useState<WorkspaceOption>({
-    id: 'arthovista-hq',
-    name: 'ArthoVista Workspace',
-    plan: 'Enterprise',
-    memberCount: 0,
-  });
+  const [tasks, setTasks] = useState<Task[]>(() => initialBundle?.tasks ?? []);
+  const [projects, setProjects] = useState<Project[]>(
+    () => initialBundle?.projects ?? []
+  );
+  const [teamMembers, setTeamMembers] = useState<TeamMember[]>(
+    () => initialBundle?.teamMembers ?? []
+  );
+  const [departments, setDepartments] = useState<DepartmentItem[]>(
+    () => initialBundle?.departments ?? []
+  );
+  const [teams, setTeams] = useState<TeamItem[]>(
+    () => initialBundle?.teams ?? []
+  );
+  const [roles, setRoles] = useState<RoleDefinition[]>(
+    () => initialBundle?.roles ?? []
+  );
+  const [permissionsCatalog, setPermissionsCatalog] = useState<
+    PermissionDefinition[]
+  >(() => initialBundle?.permissionsCatalog ?? []);
+  const [activities, setActivities] = useState<ActivityLogItem[]>(
+    () => initialBundle?.activities ?? []
+  );
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>(
+    () => initialBundle?.auditLogs ?? []
+  );
+  const [notifications, setNotifications] = useState<NotificationItem[]>(
+    () => initialBundle?.notifications ?? []
+  );
+  const [settings, setSettings] = useState<WorkspaceSettings>(
+    () => initialBundle?.settings ?? DEFAULT_SETTINGS
+  );
+  const [notes, setNotes] = useState<WorkspaceNote[]>(
+    () => initialBundle?.notes ?? []
+  );
+  const [workspaceMeta, setWorkspaceMeta] = useState<WorkspaceOption>(
+    () =>
+      initialBundle?.workspace ?? {
+        id: 'arthovista-hq',
+        name: 'ArthoVista Workspace',
+        plan: 'Enterprise',
+        memberCount: 0,
+      }
+  );
 
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [createTaskModalOpen, setCreateTaskModalOpen] = useState(false);
@@ -373,7 +434,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   >(undefined);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [createProjectModalOpen, setCreateProjectModalOpen] = useState(false);
-  const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const tasksRef = useRef<Task[]>(tasks);
   const projectsRef = useRef<Project[]>(projects);
@@ -407,20 +467,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     currentMemberRef.current = currentMember;
   }, [currentMember]);
 
-  const dismissToast = useCallback((id: string) => {
-    setToasts((prev) => prev.filter((t) => t.id !== id));
-  }, []);
-
-  const pushToast = useCallback((toast: Omit<ToastMessage, 'id'>) => {
-    const id = makeToastId();
-    setToasts((prev) => [...prev.slice(-3), { ...toast, id }]);
-    if (typeof window !== 'undefined') {
-      window.setTimeout(() => {
-        setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 3800);
-    }
-  }, []);
-
   const setSidebarCollapsed = useCallback((collapsed: boolean) => {
     setSidebarCollapsedState(collapsed);
     try {
@@ -445,6 +491,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const clearWorkspaceState = useCallback(() => {
     setIsAuthenticated(false);
     setCurrentMember(null);
+    setHasFinanceAccess(false);
     setTasks([]);
     setProjects([]);
     setTeamMembers([]);
@@ -464,6 +511,9 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
 
   const applyWorkspaceBundle = useCallback((bundle: WorkspaceBundle) => {
     setCurrentMember(bundle.currentUser);
+    setHasFinanceAccess(
+      bundle.hasFinanceAccess ?? Boolean(bundle.currentUser.isAdminRole)
+    );
     setWorkspaceMeta(bundle.workspace);
     setActiveWorkspaceId(bundle.workspace.id);
     setProjects(bundle.projects);
@@ -517,8 +567,12 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       }
     });
 
-    // Skip heavy full-workspace load on /login (LoginClient checks auth status directly)
-    if (typeof window !== 'undefined' && window.location.pathname === '/login') {
+    // Skip client RPC when SSR initialBundle was hydrated or route skips auto-fetch
+    if (
+      skipAutoFetch ||
+      initialBundle !== null ||
+      (typeof window !== 'undefined' && window.location.pathname === '/login')
+    ) {
       queueMicrotask(() => {
         if (active) setAuthReady(true);
       });
@@ -546,7 +600,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
     return () => {
       active = false;
     };
-  }, [applyWorkspaceBundle, clearWorkspaceState]);
+  }, [applyWorkspaceBundle, clearWorkspaceState, initialBundle, skipAutoFetch]);
 
   const loginWithCredentials = useCallback(
     async (
@@ -558,7 +612,13 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       if (!res.ok) {
         return { ok: false, error: res.error };
       }
-      applyWorkspaceBundle(res.data.workspace);
+      if (res.data.workspace) {
+        applyWorkspaceBundle(res.data.workspace);
+      } else {
+        setCurrentMember(res.data.user);
+        setIsAuthenticated(true);
+        setAuthReady(true);
+      }
       pushToast({
         title: `Signed in as ${res.data.user.name}`,
         description: `${res.data.user.loginRole} · ${res.data.user.systemRole}`,
@@ -1312,14 +1372,24 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   );
 
   const deleteUser = useCallback(
-    async (id: string): Promise<boolean> => {
-      const res = await deleteTeamMemberAction(id);
+    async (
+      id: string,
+      options?: {
+        reassignToUserId?: string | null;
+        acknowledgeOutstanding?: boolean;
+      }
+    ): Promise<boolean> => {
+      const res = await deleteTeamMemberAction(id, options);
       if (!res.ok) {
         pushToast({ title: 'Delete user denied', description: res.error, variant: 'danger' });
         return false;
       }
       setTeamMembers((prev) => prev.filter((m) => m.id !== id));
-      pushToast({ title: 'User removed', variant: 'warning' });
+      pushToast({
+        title: 'User soft-deleted safely',
+        description: 'Historical projects, tasks, and audit logs were preserved.',
+        variant: 'warning',
+      });
       return true;
     },
     [pushToast]
@@ -1471,15 +1541,6 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   const openCreateProjectModal = useCallback(() => setCreateProjectModalOpen(true), []);
   const closeCreateProjectModal = useCallback(() => setCreateProjectModalOpen(false), []);
 
-  const toastValue = useMemo<ToastContextValue>(
-    () => ({
-      toasts,
-      pushToast,
-      dismissToast,
-    }),
-    [toasts, pushToast, dismissToast]
-  );
-
   const value = useMemo<WorkspaceContextValue>(
     () => ({
       authReady,
@@ -1493,6 +1554,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       setActiveWorkspaceId,
       currentUserId: currentMember?.id ?? '',
       currentMember,
+      hasFinanceAccess,
       activeRole: currentMember?.systemRole ?? null,
       hasPermission,
       hasRole,
@@ -1558,6 +1620,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
       authReady,
       isAuthenticated,
       currentMember,
+      hasFinanceAccess,
       loginWithCredentials,
       logout,
       refreshWorkspace,
@@ -1624,9 +1687,7 @@ export function WorkspaceProvider({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <WorkspaceContext.Provider value={value}>
-      <ToastContext.Provider value={toastValue}>{children}</ToastContext.Provider>
-    </WorkspaceContext.Provider>
+    <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>
   );
 }
 
@@ -1639,9 +1700,5 @@ export function useWorkspace() {
 }
 
 export function useWorkspaceToasts() {
-  const ctx = useContext(ToastContext);
-  if (!ctx) {
-    throw new Error('useWorkspaceToasts must be used inside WorkspaceProvider');
-  }
-  return ctx;
+  return useGlobalToasts();
 }

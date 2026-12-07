@@ -1,7 +1,8 @@
 'use server';
 
-import { getActionErrorMessage, requireAdmin } from '@/lib/rbac';
+import { getActionErrorMessage } from '@/lib/rbac';
 import type { ActionResult } from '@/types';
+import { requireDrivePortalPermission } from '../lib/authorization';
 import { recordDriveActivityLog } from '../lib/audit';
 import { reportFilterSchema } from '../schemas';
 import {
@@ -18,7 +19,7 @@ export async function getDriveAnalyticsOverviewAction(): Promise<
   ActionResult<DriveAnalyticsOverviewDTO>
 > {
   try {
-    await requireAdmin();
+    await requireDrivePortalPermission('drive.security.view');
     const data = await loadDriveAnalyticsOverview('default');
     return { ok: true, data };
   } catch (err) {
@@ -30,7 +31,7 @@ export async function generateDriveReportAction(
   rawInput: unknown
 ): Promise<ActionResult<DriveReportTableResultDTO>> {
   try {
-    await requireAdmin();
+    await requireDrivePortalPermission('drive.security.view');
     const parsed = reportFilterSchema.safeParse(rawInput);
     if (!parsed.success) {
       return { ok: false, error: 'Invalid report filter parameters.' };
@@ -46,7 +47,7 @@ export async function exportDriveReportCsvAction(
   rawInput: unknown
 ): Promise<ActionResult<{ filename: string; csvContent: string; rowCount: number }>> {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireDrivePortalPermission('drive.security.view');
     const parsed = reportFilterSchema.safeParse(rawInput);
     if (!parsed.success) {
       return { ok: false, error: 'Invalid report export parameters.' };

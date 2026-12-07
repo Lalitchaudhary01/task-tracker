@@ -10,7 +10,9 @@ export async function proxy(request: NextRequest) {
   if (
     pathname.startsWith('/dashboard') ||
     pathname.startsWith('/admin') ||
-    pathname.startsWith('/finance')
+    pathname.startsWith('/finance') ||
+    pathname.startsWith('/hr') ||
+    pathname.startsWith('/analytics')
   ) {
     if (!session) {
       const loginUrl = new URL('/login', request.url);
@@ -23,5 +25,15 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/dashboard/:path*', '/admin/:path*', '/finance', '/finance/:path*'],
+  matcher: [
+    '/dashboard',
+    '/dashboard/:path*',
+    '/admin/:path*',
+    '/finance',
+    '/finance/:path*',
+    '/hr',
+    '/hr/:path*',
+    '/analytics',
+    '/analytics/:path*',
+  ],
 };

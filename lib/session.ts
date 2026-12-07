@@ -1,4 +1,5 @@
 import { cookies } from 'next/headers';
+import { cache } from 'react';
 
 export const SESSION_COOKIE_NAME = 'arthovista_session';
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
@@ -16,6 +17,7 @@ function getSecret(): string {
 
 export interface SessionPayload {
   userId: string;
+  tokenVersion: number;
   exp: number;
 }
 
@@ -57,17 +59,23 @@ function importHmacKey(): Promise<CryptoKey> {
   return cachedKeyPromise;
 }
 
-export async function createSessionToken(userId: string): Promise<string> {
+export async function createSessionToken(
+  userId: string,
+  tokenVersion = 1
+): Promise<string> {
+  const safeTokenVersion =
+    Number.isInteger(tokenVersion) && tokenVersion >= 1 ? tokenVersion : 1;
   const payload: SessionPayload = {
     userId,
+    tokenVersion: safeTokenVersion,
     exp: Math.floor(Date.now() / 1000) + SESSION_TTL_SECONDS,
   };
-  const encoded = toBase64Url(new TextEncoder().encode(JSON.stringify(payload)));
+  const encoded = toBase64Url(textEncoder.encode(JSON.stringify(payload)));
   const key = await importHmacKey();
   const sig = await crypto.subtle.sign(
     'HMAC',
     key,
-    new TextEncoder().encode(encoded)
+    textEncoder.encode(encoded)
   );
   return `${encoded}.${toBase64Url(new Uint8Array(sig))}`;
 }
@@ -86,13 +94,21 @@ export async function verifySessionToken(
       'HMAC',
       key,
       sigBytes.buffer as ArrayBuffer,
-      new TextEncoder().encode(encoded)
+      textEncoder.encode(encoded)
     );
     if (!valid) return null;
 
     const payloadJson = new TextDecoder().decode(fromBase64Url(encoded));
     const parsed = JSON.parse(payloadJson) as SessionPayload;
-    if (!parsed.userId || typeof parsed.exp !== 'number') return null;
+    if (
+      !parsed.userId ||
+      typeof parsed.exp !== 'number' ||
+      typeof parsed.tokenVersion !== 'number' ||
+      !Number.isInteger(parsed.tokenVersion) ||
+      parsed.tokenVersion < 1
+    ) {
+      return null;
+    }
     if (parsed.exp < Math.floor(Date.now() / 1000)) return null;
     return parsed;
   } catch {
@@ -100,11 +116,13 @@ export async function verifySessionToken(
   }
 }
 
-export async function getSessionFromCookies(): Promise<SessionPayload | null> {
-  const cookieStore = await cookies();
-  const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
-  return verifySessionToken(token);
-}
+export const getSessionFromCookies = cache(
+  async (): Promise<SessionPayload | null> => {
+    const cookieStore = await cookies();
+    const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+    return verifySessionToken(token);
+  }
+);
 
 export const SESSION_COOKIE_OPTIONS = {
   httpOnly: true,

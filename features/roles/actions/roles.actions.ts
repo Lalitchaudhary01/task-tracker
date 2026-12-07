@@ -1,7 +1,10 @@
 'use server';
 
 import { prisma } from '@/lib/prisma';
-import { ADMIN_ONLY_PERMISSION_KEYS } from '@/lib/permissions-catalog';
+import {
+  ADMIN_ONLY_PERMISSION_KEYS,
+  DEFAULT_ADMIN_PERMISSION_KEYS,
+} from '@/lib/permissions-catalog';
 import {
   createRoleSchema,
   roleIdSchema,
@@ -153,9 +156,64 @@ export async function updateRolePermissionsAction(
     }
 
     if (role.isAdmin || role.name === 'ADMIN') {
+      // Non-HR core permissions remain locked on ADMIN, while HR permissions
+      // are managed explicitly so HR access is never auto-granted to every admin.
+      const requestedHrKeys = new Set(
+        permissions.filter((k) => k.startsWith('hr.'))
+      );
+      const effectiveKeys = [
+        ...DEFAULT_ADMIN_PERMISSION_KEYS,
+        ...Array.from(requestedHrKeys),
+      ];
+      const permissionRows = await prisma.permission.findMany({
+        where: { key: { in: effectiveKeys } },
+      });
+
+      const updated = await prisma.$transaction(async (tx) => {
+        await tx.rolePermission.deleteMany({ where: { roleId } });
+        if (permissionRows.length > 0) {
+          await tx.rolePermission.createMany({
+            data: permissionRows.map((p) => ({
+              roleId,
+              permissionId: p.id,
+            })),
+          });
+        }
+        return tx.role.findUniqueOrThrow({
+          where: { id: roleId },
+          include: {
+            _count: { select: { users: true } },
+            rolePermissions: { include: { permission: true } },
+          },
+        });
+      });
+
+      await recordAuditLog({
+        actor,
+        action: 'ROLE_PERMISSIONS_UPDATED',
+        targetType: 'ROLE',
+        targetId: updated.id,
+        targetLabel: updated.name,
+        metadata: {
+          hrPermissions: Array.from(requestedHrKeys),
+        },
+      });
+
+      invalidateAuthCache();
       return {
-        ok: false,
-        error: 'The ADMIN system role permanently holds full workspace authority.',
+        ok: true,
+        data: {
+          id: updated.id,
+          name: updated.name,
+          description: updated.description,
+          isSystem: updated.isSystem,
+          isAdmin: updated.isAdmin,
+          userCount: updated._count.users,
+          permissions: updated.rolePermissions.map(
+            (rp) => rp.permission.key as PermissionKey
+          ),
+          createdAt: updated.createdAt.toISOString(),
+        },
       };
     }
 

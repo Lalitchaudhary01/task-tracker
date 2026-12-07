@@ -11,7 +11,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { triggerBrowserFileDownload } from '@/lib/utils';
-import { initializeVaultAction, registerUserKeyPairAction } from '../actions/vault.actions';
+import { initializeVaultAction } from '../actions/vault.actions';
 import {
   bytesToBase64,
   deriveUnlockMaterials,
@@ -22,7 +22,7 @@ import {
   VAULT_KDF_DEFAULTS,
   wrapVaultKey,
 } from '../lib/crypto';
-import type { VaultSummaryDTO } from '../types';
+import type { TotpEnrollmentSetupDTO, VaultSummaryDTO } from '../types';
 
 interface VaultSetupCardProps {
   userId: string;
@@ -34,8 +34,8 @@ interface VaultSetupCardProps {
     vaultKey: CryptoKey;
     aukKey: CryptoKey;
     privateKey: CryptoKey;
-    expiresAt: number;
-    inactivityMinutes: number;
+    challengeExpiresAt: number;
+    setup: TotpEnrollmentSetupDTO;
   }) => void;
 }
 
@@ -121,6 +121,7 @@ export function VaultSetupCard({
 
       const vaultKey = await generateVaultKey();
       const wrapped = await wrapVaultKey(vaultKey, aukKey);
+      const keyPair = await generateAndWrapUserKeyPair(aukKey, userId);
 
       const res = await initializeVaultAction({
         kdfSalt,
@@ -132,6 +133,10 @@ export function VaultSetupCard({
         keyIv: wrapped.keyIv,
         keyTag: wrapped.keyTag,
         inactivityMinutes,
+        publicKey: keyPair.publicKey,
+        encryptedPrivateKey: keyPair.encryptedPrivateKey,
+        privateKeyIv: keyPair.privateKeyIv,
+        privateKeyTag: keyPair.privateKeyTag,
       });
 
       if (!res.ok) {
@@ -139,15 +144,7 @@ export function VaultSetupCard({
         return;
       }
 
-      const keyPair = await generateAndWrapUserKeyPair(aukKey, userId);
-      await registerUserKeyPairAction({
-        publicKey: keyPair.publicKey,
-        encryptedPrivateKey: keyPair.encryptedPrivateKey,
-        privateKeyIv: keyPair.privateKeyIv,
-        privateKeyTag: keyPair.privateKeyTag,
-      });
-
-      // Clear plaintext password inputs before handing over the memory-only Vault Key.
+      // Clear plaintext password inputs before handing over the memory-only key material to mandatory MFA setup.
       setMasterPassword('');
       setConfirmPassword('');
       onInitialized({
@@ -155,8 +152,8 @@ export function VaultSetupCard({
         vaultKey,
         aukKey,
         privateKey: keyPair.privateKeyCryptoKey,
-        expiresAt: res.data.expiresAt,
-        inactivityMinutes: res.data.inactivityMinutes,
+        challengeExpiresAt: res.data.challengeExpiresAt,
+        setup: res.data.setup,
       });
     } catch (err) {
       setError(

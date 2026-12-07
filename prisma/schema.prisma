@@ -9,19 +9,33 @@ datasource db {
 
 model Department {
   id          String    @id @default(cuid())
+  workspaceId String    @default("default")
   name        String    @unique
   description String    @default("")
+  isActive    Boolean   @default(true)
+  headId      String?
+  head        User?     @relation("DepartmentHead", fields: [headId], references: [id], onDelete: SetNull)
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
-  users       User[]
-  teams       Team[]
-  projects    Project[]
+  users               User[]
+  teams               Team[]
+  projects            Project[]
+  onboardingTemplates OnboardingTemplate[]
+  trainingCourses     TrainingCourse[]
+  trainingAssignments TrainingAssignment[]
+  analyticsGoals      AnalyticsGoal[]       @relation("GoalDepartment")
+
+  @@index([workspaceId, isActive])
+  @@index([headId])
 }
 
 model Team {
   id           String     @id @default(cuid())
+  workspaceId  String     @default("default")
   name         String
+  description  String     @default("")
+  isActive     Boolean    @default(true)
   departmentId String
   department   Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
   leadId       String?
@@ -29,9 +43,11 @@ model Team {
   createdAt    DateTime   @default(now())
   updatedAt    DateTime   @updatedAt
 
-  members      User[]     @relation("TeamMembership")
+  members             User[]               @relation("TeamMembership")
+  trainingAssignments TrainingAssignment[]
 
   @@unique([departmentId, name])
+  @@index([workspaceId, departmentId, isActive])
   @@index([departmentId])
   @@index([leadId])
 }
@@ -45,8 +61,10 @@ model Role {
   createdAt   DateTime         @default(now())
   updatedAt   DateTime         @updatedAt
 
-  users           User[]
-  rolePermissions RolePermission[]
+  users               User[]
+  rolePermissions     RolePermission[]
+  onboardingTemplates OnboardingTemplate[]
+  trainingCourses     TrainingCourse[]
 }
 
 model Permission {
@@ -79,6 +97,7 @@ model RolePermission {
 
 model User {
   id           String     @id @default(cuid())
+  workspaceId  String     @default("default")
   name         String
   email        String     @unique
   passwordHash String
@@ -96,7 +115,16 @@ model User {
   teamLeadId   String?
   teamLead     User?      @relation("TeamLeadReports", fields: [teamLeadId], references: [id], onDelete: SetNull)
   leadReports  User[]     @relation("TeamLeadReports")
-  ledTeams     Team[]     @relation("TeamLead")
+  ledTeams          Team[]       @relation("TeamLead")
+  headedDepartments Department[] @relation("DepartmentHead")
+
+  employeeCode     String?
+  employmentType   String    @default("FULL_TIME") // FULL_TIME | PART_TIME | CONTRACT | INTERN
+  phone            String    @default("")
+  onboardingStatus String    @default("NOT_STARTED") // NOT_STARTED | IN_PROGRESS | COMPLETED
+  offboardedAt     DateTime?
+  deletedAt        DateTime?
+  tokenVersion     Int       @default(1)
 
   status       String     @default("ACTIVE")
   availability String     @default("Available")
@@ -133,6 +161,9 @@ model User {
   itemVersions       VaultItemVersion[]
   recoveryKeys       VaultRecoveryKey[]
   vaultDevices       VaultDevice[]
+  totpSecurity       UserTotpSecurity?
+  totpRecoveryCodes  UserTotpRecoveryCode[]
+  vaultTotpChallenges VaultTotpChallenge[]
   ownedDriveClients  DriveClient[]           @relation("DriveClientOwner")
   ownedDriveFolders  DriveFolder[]           @relation("DriveFolderOwner")
   ownedDriveDocs     DriveDocument[]         @relation("DriveDocumentOwner")
@@ -179,7 +210,59 @@ model User {
   createdContractVersions        FinanceContractVersion[]    @relation("ContractVersionCreator")
   approvedContractVersions       FinanceContractVersion[]    @relation("ContractVersionApprover")
   contractHistoryEvents          FinanceContractHistory[]    @relation("ContractHistoryActor")
+  employeeDocuments              EmployeeDocument[]          @relation("EmployeeDocuments")
+  verifiedEmployeeDocuments      EmployeeDocument[]          @relation("EmployeeDocVerifier")
+  uploadedEmployeeDocuments      EmployeeDocument[]          @relation("EmployeeDocUploader")
+  archivedEmployeeDocuments      EmployeeDocument[]          @relation("EmployeeDocArchiver")
+  uploadedEmployeeDocVersions    EmployeeDocumentVersion[]   @relation("EmployeeDocVersionUploader")
+  createdOffboardingTemplates    OffboardingChecklistTemplate[] @relation("OffboardingTemplateCreator")
+  offboardingCases               OffboardingCase[]           @relation("OffboardingEmployee")
+  initiatedOffboardings          OffboardingCase[]           @relation("OffboardingInitiator")
+  ownedOffboardings              OffboardingCase[]           @relation("OffboardingHrOwner")
+  managedOffboardings            OffboardingCase[]           @relation("OffboardingManager")
+  completedOffboardings          OffboardingCase[]           @relation("OffboardingCompleter")
+  assignedOffboardingTasks       OffboardingTask[]           @relation("OffboardingTaskAssignee")
+  completedOffboardingTasks      OffboardingTask[]           @relation("OffboardingTaskCompleter")
+  assignedOffboardingApprovals   OffboardingApproval[]       @relation("OffboardingApproverAssigned")
+  decidedOffboardingApprovals    OffboardingApproval[]       @relation("OffboardingApproverDecided")
+  offboardingHistoryEvents       OffboardingHistory[]        @relation("OffboardingHistoryActor")
+  createdOnboardingTemplates     OnboardingTemplate[]        @relation("OnboardingTemplateCreator")
+  onboardingTemplateItems        OnboardingTemplateItem[]    @relation("OnboardingTemplateItemAssignee")
+  onboardingRecords              EmployeeOnboarding[]        @relation("OnboardingEmployee")
+  assignedOnboardings            EmployeeOnboarding[]        @relation("OnboardingAssigner")
+  ownedOnboardings               EmployeeOnboarding[]        @relation("OnboardingHrOwner")
+  managedOnboardings             EmployeeOnboarding[]        @relation("OnboardingManager")
+  completedOnboardings           EmployeeOnboarding[]        @relation("OnboardingCompleter")
+  assignedOnboardingItems        EmployeeOnboardingItem[]    @relation("OnboardingItemAssignee")
+  completedOnboardingItems       EmployeeOnboardingItem[]    @relation("OnboardingItemCompleter")
+  onboardingAcknowledgements     OnboardingAcknowledgement[] @relation("OnboardingAckEmployee")
+  createdTrainingCourses         TrainingCourse[]            @relation("TrainingCourseCreator")
+  trainingAssignments            TrainingAssignment[]        @relation("TrainingEmployee")
+  assignedTrainings              TrainingAssignment[]        @relation("TrainingAssigner")
+  trainedAssignments             TrainingAssignment[]        @relation("TrainingTrainer")
+  trainingProgressEntries        TrainingProgress[]          @relation("TrainingProgressEmployee")
+  submittedAssessments           TrainingAssessment[]        @relation("TrainingAssessmentEmployee")
+  reviewedAssessments            TrainingAssessment[]        @relation("TrainingAssessmentReviewer")
+  trainingCertificates           TrainingCertificate[]       @relation("TrainingCertificateEmployee")
+  issuedCertificates             TrainingCertificate[]       @relation("TrainingCertificateIssuer")
+  createdAnalyticsReports        AnalyticsSavedReport[]      @relation("AnalyticsReportCreator")
+  updatedAnalyticsReports        AnalyticsSavedReport[]      @relation("AnalyticsReportUpdater")
+  ownedAnalyticsGoals            AnalyticsGoal[]             @relation("GoalOwner")
+  createdAnalyticsGoals          AnalyticsGoal[]             @relation("GoalCreator")
+  updatedAnalyticsGoals          AnalyticsGoal[]             @relation("GoalUpdater")
+  cancelledAnalyticsGoals        AnalyticsGoal[]             @relation("GoalCanceller")
+  analyticsGoalHistoryEvents     AnalyticsGoalHistory[]      @relation("GoalHistoryActor")
+  createdScheduledReports        AnalyticsScheduledReport[]  @relation("ScheduledReportCreator")
+  updatedScheduledReports        AnalyticsScheduledReport[]  @relation("ScheduledReportUpdater")
+  pausedScheduledReports         AnalyticsScheduledReport[]  @relation("ScheduledReportPauser")
+  cancelledScheduledReports      AnalyticsScheduledReport[]  @relation("ScheduledReportCanceller")
+  scheduledReportRecipients      AnalyticsScheduledReportRecipient[] @relation("ScheduledReportRecipientUser")
+  triggeredReportExecutions      AnalyticsReportExecution[]  @relation("ScheduledReportExecutionActor")
 
+  @@unique([workspaceId, employeeCode])
+  @@index([workspaceId, status, deletedAt])
+  @@index([employmentType])
+  @@index([deletedAt])
   @@index([roleId])
   @@index([departmentId])
   @@index([teamId])
@@ -212,7 +295,8 @@ model Project {
   contracts        FinanceContract[]
 
   @@index([ownerId])
-  @@index([departmentId])
+  @@index([departmentId, createdAt])
+  @@index([createdAt])
   @@index([status])
 }
 
@@ -258,9 +342,10 @@ model Task {
   comments     TaskComment[]
   history      TaskHistory[]
 
-  @@index([projectId])
-  @@index([assigneeId])
+  @@index([projectId, createdAt])
+  @@index([assigneeId, createdAt])
   @@index([assignedById])
+  @@index([createdAt])
   @@index([status])
   @@index([projectId, status])
   @@index([assigneeId, plannedDate])
@@ -275,11 +360,15 @@ model TaskAttachment {
   name         String
   size         String
   type         String
+  mimeType     String?
+  hasFile      Boolean @default(false)
+  fileData     Bytes?
   uploadedAt   String
   uploadedById String?
   uploadedBy   User?   @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
 
   @@index([taskId])
+  @@index([uploadedById])
 }
 
 model TaskComment {
@@ -325,6 +414,7 @@ model TaskHistory {
   timestamp String
 
   @@index([taskId])
+  @@index([actorId])
 }
 
 model WorkspaceNote {
@@ -343,6 +433,7 @@ model WorkspaceNote {
   @@index([projectId])
   @@index([taskId])
   @@index([mentionedUserId])
+  @@index([updatedAt])
 }
 
 model Notification {
@@ -360,6 +451,7 @@ model Notification {
 
   @@index([userId, read])
   @@index([userId, createdAt])
+  @@index([userId, targetId, targetType, read])
 }
 
 model WorkspaceSettings {
@@ -375,6 +467,10 @@ model WorkspaceSettings {
   emailNotifications Boolean  @default(true)
   deadlineReminders  Boolean  @default(true)
   commentMentions    Boolean  @default(true)
+  hrEmployeeCodePrefix              String  @default("AV-EMP")
+  hrDefaultEmploymentType           String  @default("FULL_TIME")
+  hrRequireReassignmentOnDeactivate Boolean @default(true)
+  hrRequiredDocCategories           String  @default("IDENTITY_PROOF,PAN_CARD,OFFER_LETTER,NDA_EMPLOYMENT_AGREEMENT")
   updatedAt          DateTime @updatedAt
 }
 
@@ -670,6 +766,66 @@ model VaultDevice {
   @@index([userId, revokedAt])
 }
 
+model UserTotpSecurity {
+  id                     String    @id @default(cuid())
+  userId                 String    @unique
+  user                   User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspaceId            String    @default("default")
+  isEnabled              Boolean   @default(false)
+  encryptedSecret        String    @default("")
+  secretIv               String    @default("")
+  secretTag              String    @default("")
+  algorithm              String    @default("SHA1")
+  digits                 Int       @default(6)
+  period                 Int       @default(30)
+  enrolledAt             DateTime?
+  lastVerifiedAt         DateTime?
+  lastAcceptedTimeStep   Int?
+  failedAttempts         Int       @default(0)
+  lockedUntil            DateTime?
+  pendingEncryptedSecret String    @default("")
+  pendingSecretIv        String    @default("")
+  pendingSecretTag       String    @default("")
+  pendingExpiresAt       DateTime?
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+
+  recoveryCodes UserTotpRecoveryCode[]
+
+  @@index([workspaceId, isEnabled])
+}
+
+model UserTotpRecoveryCode {
+  id             String           @id @default(cuid())
+  totpSecurityId String
+  totpSecurity   UserTotpSecurity @relation(fields: [totpSecurityId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspaceId    String           @default("default")
+  codeHash       String
+  usedAt         DateTime?
+  createdAt      DateTime         @default(now())
+
+  @@index([userId, usedAt])
+  @@index([totpSecurityId, usedAt])
+}
+
+model VaultTotpChallenge {
+  id                  String    @id @default(cuid())
+  userId              String
+  user                User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspaceId         String    @default("default")
+  challengeTokenHash  String    @unique
+  sessionTokenVersion Int       @default(1)
+  attempts            Int       @default(0)
+  expiresAt           DateTime
+  consumedAt          DateTime?
+  createdAt           DateTime  @default(now())
+
+  @@index([userId, workspaceId, consumedAt])
+  @@index([expiresAt])
+}
+
 // ==========================================
 // DRIVE MANAGEMENT MODELS
 // ==========================================
@@ -712,7 +868,7 @@ model DriveClient {
   collectionActivities FinanceCollectionActivity[]
   contracts           FinanceContract[]
 
-  @@index([workspaceId, status])
+  @@index([workspaceId, status, createdAt])
   @@index([ownerId])
 }
 
@@ -887,6 +1043,7 @@ model DriveAccessRequest {
 
   @@index([workspaceId, status, createdAt])
   @@index([requesterId, status])
+  @@index([workspaceId, clientId])
   @@index([folderId])
 }
 
@@ -913,6 +1070,8 @@ model DriveActivityLog {
   @@index([actorId, createdAt])
   @@index([action])
   @@index([clientId])
+  @@index([workspaceId, folderId])
+  @@index([workspaceId, documentId])
 }
 
 model DriveSecurityFinding {
@@ -1027,7 +1186,6 @@ model DriveSyncJobLog {
   @@index([clientId])
 }
 
-
 model FinanceProfile {
   id                   String   @id @default(cuid())
   workspaceId          String   @unique @default("default")
@@ -1109,6 +1267,7 @@ model PaymentSchedule {
 
   @@index([workspaceId, status, createdAt])
   @@index([workspaceId, clientId])
+  @@index([projectId])
   @@index([assignedEmployeeId])
   @@index([createdById])
 }
@@ -1256,6 +1415,8 @@ model PaymentTransaction {
   @@index([workspaceId, gatewayStatus, createdAt])
   @@index([paymentInstallmentId, gatewayStatus])
   @@index([paymentScheduleId])
+  @@index([workspaceId, clientId])
+  @@index([financePaymentLinkId])
   @@index([razorpayPaymentLinkId])
 }
 
@@ -1313,6 +1474,7 @@ model PaymentRefund {
 
   @@index([workspaceId, status, createdAt])
   @@index([paymentTransactionId, status])
+  @@index([paymentScheduleId])
   @@index([paymentInstallmentId])
 }
 
@@ -1344,6 +1506,9 @@ model PaymentReconciliationIssue {
 
   @@index([workspaceId, status, severity])
   @@index([issueType])
+  @@index([paymentTransactionId])
+  @@index([paymentRefundId])
+  @@index([financePaymentLinkId])
   @@index([razorpayPaymentId])
 }
 
@@ -1390,6 +1555,7 @@ model ProjectMilestone {
   @@index([workspaceId, status, releaseState])
   @@index([projectId, sequenceNumber])
   @@index([paymentScheduleId])
+  @@index([workspaceId, clientId])
 }
 
 model MilestoneInstallmentMap {
@@ -1547,6 +1713,7 @@ model FinanceReminderJob {
   @@unique([workspaceId, paymentInstallmentId, occurrenceKey, channel])
   @@index([workspaceId, status, scheduledFor])
   @@index([workspaceId, clientId, createdAt])
+  @@index([paymentScheduleId])
   @@index([nextRetryAt, status])
   @@index([lockedAt])
 }
@@ -1676,6 +1843,7 @@ model FinanceContract {
   @@index([workspaceId, clientId])
   @@index([projectId])
   @@index([paymentScheduleId])
+  @@index([driveDocumentId])
   @@index([createdById])
 }
 
@@ -1727,4 +1895,805 @@ model FinanceContractHistory {
 
   @@index([workspaceId, contractId, createdAt])
   @@index([actionType, createdAt])
+}
+
+// ==========================================
+// HR EMPLOYEE DOCUMENT MANAGEMENT (PHASE 2)
+// ==========================================
+
+enum EmployeeDocumentCategory {
+  OFFER_LETTER
+  APPOINTMENT_LETTER
+  IDENTITY_PROOF
+  ADDRESS_PROOF
+  PAN_CARD
+  AADHAAR_CARD
+  BANK_DETAILS
+  EDUCATIONAL_CERTIFICATES
+  EXPERIENCE_LETTER
+  NDA_EMPLOYMENT_AGREEMENT
+  SALARY_SLIPS
+  APPRAISAL_LETTERS
+  RESIGNATION_LETTER
+  RELIEVING_LETTER
+  OTHER
+}
+
+enum EmployeeDocumentVerificationStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+  RENEWAL_REQUIRED
+}
+
+enum EmployeeDocumentVisibility {
+  HR_AND_EMPLOYEE
+  HR_ONLY
+}
+
+model EmployeeDocument {
+  id                 String                             @id @default(cuid())
+  workspaceId        String                             @default("default")
+  employeeId         String
+  employee           User                               @relation("EmployeeDocuments", fields: [employeeId], references: [id], onDelete: Restrict)
+  category           EmployeeDocumentCategory
+  title              String
+  description        String                             @default("")
+  originalFileName   String
+  mimeType           String
+  fileSize           Int
+  storageKey         String
+  storageProvider    String                             @default("LOCAL_PRIVATE")
+  checksum           String
+  currentVersion     Int                                @default(1)
+  isRequired         Boolean                            @default(false)
+  expiryDate         DateTime?
+  verificationStatus EmployeeDocumentVerificationStatus @default(PENDING)
+  verificationNotes  String                             @default("")
+  verifiedById       String?
+  verifiedBy         User?                              @relation("EmployeeDocVerifier", fields: [verifiedById], references: [id], onDelete: SetNull)
+  verifiedAt         DateTime?
+  uploadedById       String
+  uploadedBy         User                               @relation("EmployeeDocUploader", fields: [uploadedById], references: [id], onDelete: Restrict)
+  visibility         EmployeeDocumentVisibility         @default(HR_AND_EMPLOYEE)
+  archivedAt         DateTime?
+  archivedById       String?
+  archivedBy         User?                              @relation("EmployeeDocArchiver", fields: [archivedById], references: [id], onDelete: SetNull)
+  createdAt          DateTime                           @default(now())
+  updatedAt          DateTime                           @updatedAt
+
+  versions                EmployeeDocumentVersion[]
+  offboardingTasks        OffboardingTask[]
+  onboardingItems         EmployeeOnboardingItem[]
+  trainingCourseMaterials TrainingCourse[]
+  trainingCertificates    TrainingCertificate[]
+
+  @@index([workspaceId, employeeId, archivedAt])
+  @@index([workspaceId, category, archivedAt])
+  @@index([workspaceId, expiryDate, archivedAt])
+  @@index([verificationStatus])
+  @@index([uploadedById])
+}
+
+model EmployeeDocumentVersion {
+  id               String           @id @default(cuid())
+  workspaceId      String           @default("default")
+  documentId       String
+  document         EmployeeDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  versionNumber    Int
+  originalFileName String
+  mimeType         String
+  fileSize         Int
+  storageKey       String
+  storageProvider  String           @default("LOCAL_PRIVATE")
+  checksum         String
+  changeNote       String           @default("")
+  uploadedById     String
+  uploadedBy       User             @relation("EmployeeDocVersionUploader", fields: [uploadedById], references: [id], onDelete: Restrict)
+  createdAt        DateTime         @default(now())
+
+  @@unique([documentId, versionNumber])
+  @@index([workspaceId, documentId, createdAt])
+}
+
+// ==========================================
+// HR EMPLOYEE OFFBOARDING MANAGEMENT (PHASE 3)
+// ==========================================
+
+enum OffboardingExitType {
+  RESIGNATION
+  TERMINATION
+  CONTRACT_END
+  OTHER
+}
+
+enum OffboardingCaseStatus {
+  INITIATED
+  IN_PROGRESS
+  PENDING_APPROVAL
+  COMPLETED
+  CANCELLED
+}
+
+enum OffboardingTaskStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  SKIPPED
+}
+
+enum OffboardingApprovalType {
+  HR
+  MANAGER
+  FINANCE
+}
+
+enum OffboardingApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model OffboardingChecklistTemplate {
+  id          String               @id @default(cuid())
+  workspaceId String               @default("default")
+  name        String
+  description String               @default("")
+  exitType    OffboardingExitType?
+  isDefault   Boolean              @default(false)
+  isActive    Boolean              @default(true)
+  createdById String?
+  createdBy   User?                @relation("OffboardingTemplateCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+
+  items OffboardingChecklistTemplateItem[]
+  cases OffboardingCase[]
+
+  @@unique([workspaceId, name])
+  @@index([workspaceId, isActive, isDefault])
+}
+
+model OffboardingChecklistTemplateItem {
+  id              String                       @id @default(cuid())
+  workspaceId     String                       @default("default")
+  templateId      String
+  template        OffboardingChecklistTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  title           String
+  description     String                       @default("")
+  defaultRoleHint String                       @default("HR") // HR | MANAGER | FINANCE | IT
+  dueDaysOffset   Int                          @default(0)
+  isRequired      Boolean                      @default(true)
+  sortOrder       Int                          @default(0)
+  createdAt       DateTime                     @default(now())
+  updatedAt       DateTime                     @updatedAt
+
+  tasks OffboardingTask[]
+
+  @@index([templateId, sortOrder])
+}
+
+model OffboardingCase {
+  id                  String                        @id @default(cuid())
+  workspaceId         String                        @default("default")
+  caseNumber          String
+  employeeId          String
+  employee            User                          @relation("OffboardingEmployee", fields: [employeeId], references: [id], onDelete: Restrict)
+  initiatedById       String
+  initiatedBy         User                          @relation("OffboardingInitiator", fields: [initiatedById], references: [id], onDelete: Restrict)
+  hrOwnerId           String?
+  hrOwner             User?                         @relation("OffboardingHrOwner", fields: [hrOwnerId], references: [id], onDelete: SetNull)
+  managerId           String?
+  manager             User?                         @relation("OffboardingManager", fields: [managerId], references: [id], onDelete: SetNull)
+  templateId          String?
+  template            OffboardingChecklistTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  exitType            OffboardingExitType
+  status              OffboardingCaseStatus         @default(INITIATED)
+  initiationDate      String
+  lastWorkingDay      String
+  noticePeriodDays    Int                           @default(0)
+  exitReason          String                        @default("")
+  internalRemarks     String                        @default("")
+  handoverCompletedAt DateTime?
+  accessRevokedAt     DateTime?
+  completedAt         DateTime?
+  completedById       String?
+  completedBy         User?                         @relation("OffboardingCompleter", fields: [completedById], references: [id], onDelete: SetNull)
+  overrideUsed        Boolean                       @default(false)
+  overrideReason      String                        @default("")
+  cancelledAt         DateTime?
+  cancellationReason  String                        @default("")
+  createdAt           DateTime                      @default(now())
+  updatedAt           DateTime                      @updatedAt
+
+  tasks     OffboardingTask[]
+  approvals OffboardingApproval[]
+  history   OffboardingHistory[]
+
+  @@unique([workspaceId, caseNumber])
+  @@index([workspaceId, status, lastWorkingDay])
+  @@index([workspaceId, employeeId])
+  @@index([hrOwnerId])
+  @@index([managerId])
+}
+
+model OffboardingTask {
+  id             String                            @id @default(cuid())
+  workspaceId    String                            @default("default")
+  caseId         String
+  offboardingCase OffboardingCase                  @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  templateItemId String?
+  templateItem   OffboardingChecklistTemplateItem? @relation(fields: [templateItemId], references: [id], onDelete: SetNull)
+  title          String
+  description    String                            @default("")
+  assignedToId   String?
+  assignedTo     User?                             @relation("OffboardingTaskAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  dueDate        String?
+  status         OffboardingTaskStatus             @default(PENDING)
+  isRequired     Boolean                           @default(true)
+  sortOrder      Int                               @default(0)
+  remarks        String                            @default("")
+  documentId     String?
+  document       EmployeeDocument?                 @relation(fields: [documentId], references: [id], onDelete: SetNull)
+  completedById  String?
+  completedBy    User?                             @relation("OffboardingTaskCompleter", fields: [completedById], references: [id], onDelete: SetNull)
+  completedAt    DateTime?
+  createdAt      DateTime                          @default(now())
+  updatedAt      DateTime                          @updatedAt
+
+  @@index([workspaceId, caseId, sortOrder])
+  @@index([assignedToId])
+  @@index([documentId])
+}
+
+model OffboardingApproval {
+  id                 String                    @id @default(cuid())
+  workspaceId        String                    @default("default")
+  caseId             String
+  offboardingCase    OffboardingCase           @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  approvalType       OffboardingApprovalType
+  status             OffboardingApprovalStatus @default(PENDING)
+  assignedApproverId String?
+  assignedApprover   User?                     @relation("OffboardingApproverAssigned", fields: [assignedApproverId], references: [id], onDelete: SetNull)
+  approverId         String?
+  approver           User?                     @relation("OffboardingApproverDecided", fields: [approverId], references: [id], onDelete: SetNull)
+  comments           String                    @default("")
+  decidedAt          DateTime?
+  createdAt          DateTime                  @default(now())
+  updatedAt          DateTime                  @updatedAt
+
+  @@unique([caseId, approvalType])
+  @@index([workspaceId, status])
+}
+
+model OffboardingHistory {
+  id              String          @id @default(cuid())
+  workspaceId     String          @default("default")
+  caseId          String
+  offboardingCase OffboardingCase @relation(fields: [caseId], references: [id], onDelete: Cascade)
+  actionType      String
+  actorId         String?
+  actor           User?           @relation("OffboardingHistoryActor", fields: [actorId], references: [id], onDelete: SetNull)
+  actorName       String
+  actorEmail      String
+  details         String          @default("")
+  metadataJson    String          @default("{}")
+  createdAt       DateTime        @default(now())
+
+  @@index([workspaceId, caseId, createdAt])
+  @@index([actionType, createdAt])
+}
+
+// ==========================================
+// HR Management Phase 4: Employee Onboarding & Training
+// ==========================================
+
+enum OnboardingRecordStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  COMPLETED
+  ON_HOLD
+}
+
+enum OnboardingPhase {
+  BEFORE_JOINING
+  FIRST_DAY
+  FIRST_WEEK
+  FIRST_MONTH
+}
+
+enum OnboardingOwnerType {
+  EMPLOYEE
+  MANAGER
+  HR
+  IT
+}
+
+enum OnboardingItemStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  SKIPPED
+}
+
+enum TrainingAssignmentStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  COMPLETED
+  FAILED
+}
+
+model OnboardingTemplate {
+  id                    String    @id @default(cuid())
+  workspaceId           String    @default("default")
+  name                  String
+  description           String    @default("")
+  departmentId          String?
+  department            Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  roleId                String?
+  role                  Role?     @relation(fields: [roleId], references: [id], onDelete: SetNull)
+  employmentType        String?
+  requiredDocCategories String    @default("IDENTITY_PROOF,PAN_CARD,OFFER_LETTER,NDA_EMPLOYMENT_AGREEMENT")
+  policyTitle           String    @default("ArthoVista Employee Handbook & Workplace Policies")
+  policySummary         String    @default("Code of conduct, information security, confidentiality, leave policy, and acceptable workspace usage guidelines.")
+  isDefault             Boolean   @default(false)
+  isActive              Boolean   @default(true)
+  isArchived            Boolean   @default(false)
+  createdById           String?
+  createdBy             User?     @relation("OnboardingTemplateCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  items                 OnboardingTemplateItem[]
+  onboardings           EmployeeOnboarding[]
+
+  @@index([workspaceId, isActive, isArchived])
+  @@index([departmentId])
+  @@index([roleId])
+}
+
+model OnboardingTemplateItem {
+  id               String                    @id @default(cuid())
+  workspaceId      String                    @default("default")
+  templateId       String
+  template         OnboardingTemplate        @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  phase            OnboardingPhase           @default(FIRST_DAY)
+  title            String
+  description      String                    @default("")
+  ownerType        OnboardingOwnerType       @default(HR)
+  assignedUserId   String?
+  assignedUser     User?                     @relation("OnboardingTemplateItemAssignee", fields: [assignedUserId], references: [id], onDelete: SetNull)
+  dueDaysOffset    Int                       @default(0)
+  isMandatory      Boolean                   @default(true)
+  requiresDocument Boolean                   @default(false)
+  documentCategory EmployeeDocumentCategory?
+  sortOrder        Int                       @default(0)
+  createdAt        DateTime                  @default(now())
+  updatedAt        DateTime                  @updatedAt
+
+  onboardingItems  EmployeeOnboardingItem[]
+
+  @@index([workspaceId, templateId, sortOrder])
+}
+
+model EmployeeOnboarding {
+  id              String                 @id @default(cuid())
+  workspaceId     String                 @default("default")
+  onboardingCode  String
+  employeeId      String
+  employee        User                   @relation("OnboardingEmployee", fields: [employeeId], references: [id], onDelete: Restrict)
+  templateId      String?
+  template        OnboardingTemplate?    @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  assignedById    String?
+  assignedBy      User?                  @relation("OnboardingAssigner", fields: [assignedById], references: [id], onDelete: SetNull)
+  hrOwnerId       String?
+  hrOwner         User?                  @relation("OnboardingHrOwner", fields: [hrOwnerId], references: [id], onDelete: SetNull)
+  managerId       String?
+  manager         User?                  @relation("OnboardingManager", fields: [managerId], references: [id], onDelete: SetNull)
+  joiningDate     String
+  targetEndDate   String
+  status          OnboardingRecordStatus @default(NOT_STARTED)
+  progressPct     Int                    @default(0)
+  hrNotes         String                 @default("")
+  holdReason      String                 @default("")
+  startedAt       DateTime?
+  completedAt     DateTime?
+  completedById   String?
+  completedBy     User?                  @relation("OnboardingCompleter", fields: [completedById], references: [id], onDelete: SetNull)
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @updatedAt
+
+  items            EmployeeOnboardingItem[]
+  acknowledgements OnboardingAcknowledgement[]
+
+  @@unique([workspaceId, onboardingCode])
+  @@index([workspaceId, status])
+  @@index([employeeId])
+  @@index([hrOwnerId])
+  @@index([managerId])
+  @@index([joiningDate])
+}
+
+model EmployeeOnboardingItem {
+  id               String                    @id @default(cuid())
+  workspaceId      String                    @default("default")
+  onboardingId     String
+  onboarding       EmployeeOnboarding        @relation(fields: [onboardingId], references: [id], onDelete: Cascade)
+  templateItemId   String?
+  templateItem     OnboardingTemplateItem?   @relation(fields: [templateItemId], references: [id], onDelete: SetNull)
+  phase            OnboardingPhase           @default(FIRST_DAY)
+  title            String
+  description      String                    @default("")
+  ownerType        OnboardingOwnerType       @default(HR)
+  assignedToId     String?
+  assignedTo       User?                     @relation("OnboardingItemAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  dueDate          String
+  status           OnboardingItemStatus      @default(PENDING)
+  isMandatory      Boolean                   @default(true)
+  requiresDocument Boolean                   @default(false)
+  documentCategory EmployeeDocumentCategory?
+  documentId       String?
+  document         EmployeeDocument?         @relation(fields: [documentId], references: [id], onDelete: SetNull)
+  employeeNotes    String                    @default("")
+  reviewerComments String                    @default("")
+  completedById    String?
+  completedBy      User?                     @relation("OnboardingItemCompleter", fields: [completedById], references: [id], onDelete: SetNull)
+  completedAt      DateTime?
+  lastRemindedAt   DateTime?
+  sortOrder        Int                       @default(0)
+  createdAt        DateTime                  @default(now())
+  updatedAt        DateTime                  @updatedAt
+
+  @@index([workspaceId, onboardingId, sortOrder])
+  @@index([assignedToId])
+  @@index([dueDate, status])
+  @@index([documentId])
+}
+
+model OnboardingAcknowledgement {
+  id            String             @id @default(cuid())
+  workspaceId   String             @default("default")
+  onboardingId  String
+  onboarding    EmployeeOnboarding @relation(fields: [onboardingId], references: [id], onDelete: Cascade)
+  employeeId    String
+  employee      User               @relation("OnboardingAckEmployee", fields: [employeeId], references: [id], onDelete: Restrict)
+  policyKey     String
+  policyTitle   String
+  policyVersion String             @default("1.0")
+  notes         String             @default("")
+  acknowledgedAt DateTime          @default(now())
+
+  @@unique([onboardingId, policyKey])
+  @@index([workspaceId, employeeId])
+}
+
+model TrainingCourse {
+  id                 String            @id @default(cuid())
+  workspaceId        String            @default("default")
+  courseCode         String
+  title              String
+  description        String            @default("")
+  category           String            @default("General")
+  departmentId       String?
+  department         Department?       @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  roleId             String?
+  role               Role?             @relation(fields: [roleId], references: [id], onDelete: SetNull)
+  materialTitle      String            @default("")
+  materialUrl        String            @default("")
+  materialDocumentId String?
+  materialDocument   EmployeeDocument? @relation(fields: [materialDocumentId], references: [id], onDelete: SetNull)
+  estimatedMinutes   Int               @default(30)
+  isMandatory        Boolean           @default(false)
+  hasAssessment      Boolean           @default(false)
+  passingScore       Int?
+  renewalDays        Int?
+  isActive           Boolean           @default(true)
+  isArchived         Boolean           @default(false)
+  createdById        String?
+  createdBy          User?             @relation("TrainingCourseCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+
+  assignments        TrainingAssignment[]
+  certificates       TrainingCertificate[]
+
+  @@unique([workspaceId, courseCode])
+  @@index([workspaceId, isActive, isArchived])
+  @@index([departmentId])
+  @@index([roleId])
+  @@index([category])
+}
+
+model TrainingAssignment {
+  id                      String                   @id @default(cuid())
+  workspaceId             String                   @default("default")
+  courseId                String
+  course                  TrainingCourse           @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  employeeId              String
+  employee                User                     @relation("TrainingEmployee", fields: [employeeId], references: [id], onDelete: Restrict)
+  assignedById            String?
+  assignedBy              User?                    @relation("TrainingAssigner", fields: [assignedById], references: [id], onDelete: SetNull)
+  trainerId               String?
+  trainer                 User?                    @relation("TrainingTrainer", fields: [trainerId], references: [id], onDelete: SetNull)
+  assignedViaDepartmentId String?
+  assignedViaDepartment   Department?              @relation(fields: [assignedViaDepartmentId], references: [id], onDelete: SetNull)
+  assignedViaTeamId       String?
+  assignedViaTeam         Team?                    @relation(fields: [assignedViaTeamId], references: [id], onDelete: SetNull)
+  dueDate                 String?
+  status                  TrainingAssignmentStatus @default(NOT_STARTED)
+  progressPct             Int                      @default(0)
+  latestScore             Int?
+  notes                   String                   @default("")
+  reviewerFeedback        String                   @default("")
+  completedAt             DateTime?
+  lastRemindedAt          DateTime?
+  createdAt               DateTime                 @default(now())
+  updatedAt               DateTime                 @updatedAt
+
+  progressLogs            TrainingProgress[]
+  assessments             TrainingAssessment[]
+  certificate             TrainingCertificate?
+
+  @@unique([courseId, employeeId])
+  @@index([workspaceId, status])
+  @@index([employeeId, status])
+  @@index([dueDate, status])
+  @@index([trainerId])
+}
+
+model TrainingProgress {
+  id           String             @id @default(cuid())
+  workspaceId  String             @default("default")
+  assignmentId String
+  assignment   TrainingAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  employeeId   String
+  employee     User               @relation("TrainingProgressEmployee", fields: [employeeId], references: [id], onDelete: Restrict)
+  progressPct  Int
+  activityNote String             @default("")
+  createdAt    DateTime           @default(now())
+
+  @@index([workspaceId, assignmentId, createdAt])
+}
+
+model TrainingAssessment {
+  id               String             @id @default(cuid())
+  workspaceId      String             @default("default")
+  assignmentId     String
+  assignment       TrainingAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  employeeId       String
+  employee         User               @relation("TrainingAssessmentEmployee", fields: [employeeId], references: [id], onDelete: Restrict)
+  score            Int
+  maxScore         Int                @default(100)
+  passed           Boolean
+  submissionNotes  String             @default("")
+  reviewedById     String?
+  reviewedBy       User?              @relation("TrainingAssessmentReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  reviewerFeedback String             @default("")
+  submittedAt      DateTime           @default(now())
+  reviewedAt       DateTime?
+
+  @@index([workspaceId, assignmentId, submittedAt])
+}
+
+model TrainingCertificate {
+  id                String             @id @default(cuid())
+  workspaceId       String             @default("default")
+  assignmentId      String             @unique
+  assignment        TrainingAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  courseId          String
+  course            TrainingCourse     @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  employeeId        String
+  employee          User               @relation("TrainingCertificateEmployee", fields: [employeeId], references: [id], onDelete: Restrict)
+  certificateNumber String
+  issuedAt          DateTime           @default(now())
+  expiresAt         String?
+  score             Int?
+  issuedById        String?
+  issuedBy          User?              @relation("TrainingCertificateIssuer", fields: [issuedById], references: [id], onDelete: SetNull)
+  documentId        String?
+  document          EmployeeDocument?  @relation(fields: [documentId], references: [id], onDelete: SetNull)
+  notes             String             @default("")
+
+  @@unique([workspaceId, certificateNumber])
+  @@index([workspaceId, employeeId])
+  @@index([courseId])
+}
+
+// ==========================================
+// BUSINESS ANALYTICS & MIS SAVED REPORTS
+// ==========================================
+
+model AnalyticsSavedReport {
+  id             String   @id @default(cuid())
+  workspaceId    String   @default("default")
+  name           String
+  description    String   @default("")
+  dataSource     String
+  schemaVersion  Int      @default(1)
+  definitionJson String   @default("{}")
+  createdById    String
+  createdBy      User     @relation("AnalyticsReportCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById    String?
+  updatedBy      User?    @relation("AnalyticsReportUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  scheduledReports AnalyticsScheduledReport[]
+
+  @@index([workspaceId, updatedAt])
+  @@index([workspaceId, dataSource])
+  @@index([createdById])
+}
+
+// ==========================================
+// BUSINESS ANALYTICS GOALS & TARGETS
+// ==========================================
+
+model AnalyticsGoal {
+  id                 String    @id @default(cuid())
+  workspaceId        String    @default("default")
+  title              String
+  description        String    @default("")
+  category           String    // REVENUE | SALES | OPERATIONS | EMPLOYEE | MARKETING | PARTNER
+  metricKey          String
+  targetValue        Decimal   @db.Decimal(16, 2)
+  unit               String    // CURRENCY_INR | COUNT | PERCENT
+  direction          String    @default("HIGHER_IS_BETTER") // HIGHER_IS_BETTER | LOWER_IS_BETTER | EXACT_TARGET
+  frequency          String    @default("MONTHLY") // MONTHLY | QUARTERLY | ANNUALLY | CUSTOM
+  startDate          String
+  endDate            String
+  departmentId       String?
+  department         Department? @relation("GoalDepartment", fields: [departmentId], references: [id], onDelete: SetNull)
+  ownerId            String?
+  owner              User?     @relation("GoalOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  clientId           String?
+  projectId          String?
+  visibility         String    @default("WORKSPACE") // WORKSPACE | DEPARTMENT | OWNER_ONLY
+  status             String    @default("ACTIVE") // ACTIVE | CANCELLED
+  cancellationReason String    @default("")
+  cancelledAt        DateTime?
+  cancelledById      String?
+  cancelledBy        User?     @relation("GoalCanceller", fields: [cancelledById], references: [id], onDelete: SetNull)
+  createdById        String
+  createdBy          User      @relation("GoalCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById        String?
+  updatedBy          User?     @relation("GoalUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  history AnalyticsGoalHistory[]
+
+  @@index([workspaceId, category, status])
+  @@index([workspaceId, startDate, endDate])
+  @@index([departmentId])
+  @@index([ownerId])
+  @@index([createdById])
+}
+
+model AnalyticsGoalHistory {
+  id                String        @id @default(cuid())
+  workspaceId       String        @default("default")
+  goalId            String
+  goal              AnalyticsGoal @relation(fields: [goalId], references: [id], onDelete: Cascade)
+  actionType        String        // CREATED | UPDATED | OWNER_CHANGED | CANCELLED
+  summary           String
+  previousStateJson String        @default("{}")
+  newStateJson      String        @default("{}")
+  actorId           String?
+  actor             User?         @relation("GoalHistoryActor", fields: [actorId], references: [id], onDelete: SetNull)
+  actorName         String
+  createdAt         DateTime      @default(now())
+
+  @@index([workspaceId, goalId, createdAt])
+}
+
+// ==========================================
+// BUSINESS ANALYTICS SCHEDULED REPORTS
+// ==========================================
+
+model AnalyticsScheduledReport {
+  id                   String    @id @default(cuid())
+  workspaceId          String    @default("default")
+  name                 String
+  description          String    @default("")
+  reportType           String    // STANDARD_MIS | CUSTOM_REPORT
+  reportKey            String?
+  savedReportId        String?
+  savedReport          AnalyticsSavedReport? @relation(fields: [savedReportId], references: [id], onDelete: SetNull)
+  frequency            String    // DAILY | WEEKLY | MONTHLY | QUARTERLY
+  timezone             String    @default("Asia/Kolkata")
+  runTime              String    @default("09:00")
+  dayOfWeek            Int?
+  dayOfMonth           Int?
+  quarterTiming        String    @default("QUARTER_START") // QUARTER_START | QUARTER_END
+  dateRangePreset      String    @default("LAST_30_DAYS")
+  startDate            String
+  endDate              String?
+  deliveryChannel      String    // EMAIL | IN_APP | WHATSAPP
+  exportFormat         String    // CSV | HTML | PDF
+  status               String    @default("ACTIVE") // ACTIVE | PAUSED | CANCELLED | COMPLETED
+  duplicateSignature   String
+  nextRunAt            DateTime?
+  lastRunAt            DateTime?
+  lastRunStatus        String?   // COMPLETED | PARTIALLY_FAILED | FAILED | SKIPPED
+  lockedAt             DateTime?
+  lockToken            String?
+  consecutiveFailures  Int       @default(0)
+  maxRetries           Int       @default(3)
+  createdById          String
+  createdBy            User      @relation("ScheduledReportCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedById          String?
+  updatedBy            User?     @relation("ScheduledReportUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  pausedById           String?
+  pausedBy             User?     @relation("ScheduledReportPauser", fields: [pausedById], references: [id], onDelete: SetNull)
+  pausedAt             DateTime?
+  cancelledById        String?
+  cancelledBy          User?     @relation("ScheduledReportCanceller", fields: [cancelledById], references: [id], onDelete: SetNull)
+  cancelledAt          DateTime?
+  cancellationReason   String    @default("")
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  recipients AnalyticsScheduledReportRecipient[]
+  executions AnalyticsReportExecution[]
+
+  @@index([workspaceId, status, nextRunAt])
+  @@index([status, nextRunAt])
+  @@index([workspaceId, duplicateSignature, status])
+  @@index([workspaceId, createdById])
+  @@index([savedReportId])
+}
+
+model AnalyticsScheduledReportRecipient {
+  id            String   @id @default(cuid())
+  workspaceId   String   @default("default")
+  scheduleId    String
+  schedule      AnalyticsScheduledReport @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+  recipientType String   // WORKSPACE_USER | EXTERNAL_EMAIL
+  userId        String?
+  user          User?    @relation("ScheduledReportRecipientUser", fields: [userId], references: [id], onDelete: SetNull)
+  email         String?
+  displayName   String   @default("")
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+
+  @@index([workspaceId, scheduleId, isActive])
+  @@index([userId])
+}
+
+model AnalyticsReportExecution {
+  id                  String    @id @default(cuid())
+  workspaceId         String    @default("default")
+  scheduleId          String
+  schedule            AnalyticsScheduledReport @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+  executionKey        String
+  triggerType         String    // CRON | MANUAL | RETRY
+  triggeredById       String?
+  triggeredBy         User?     @relation("ScheduledReportExecutionActor", fields: [triggeredById], references: [id], onDelete: SetNull)
+  triggeredByName     String    @default("System Scheduler")
+  parentExecutionId   String?
+  scheduledFor        DateTime
+  startedAt           DateTime  @default(now())
+  completedAt         DateTime?
+  durationMs          Int?
+  status              String    @default("RUNNING") // PENDING | RUNNING | COMPLETED | PARTIALLY_FAILED | FAILED | SKIPPED
+  deliveryChannel     String
+  exportFormat        String
+  rowCount            Int       @default(0)
+  recipientCount      Int       @default(0)
+  deliveredCount      Int       @default(0)
+  failedCount         Int       @default(0)
+  skippedCount        Int       @default(0)
+  retryCount          Int       @default(0)
+  nextRetryAt         DateTime?
+  artifactName        String?
+  artifactSizeBytes   Int?
+  errorSummary        String    @default("")
+  deliveryDetailsJson String    @default("[]")
+  createdAt           DateTime  @default(now())
+
+  @@unique([scheduleId, executionKey])
+  @@index([workspaceId, status, startedAt])
+  @@index([workspaceId, scheduleId, startedAt])
+  @@index([workspaceId, nextRetryAt, status])
 }

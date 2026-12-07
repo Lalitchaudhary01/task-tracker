@@ -19,11 +19,14 @@ import {
   getActionErrorMessage,
   hasPermission,
   invalidateAuthCache,
+  isUserAssignable,
   requireAuth,
 } from '@/lib/rbac';
 import { serializeTask } from '@/lib/serializers';
 import { recordAuditLog } from '@/lib/audit';
 import { nowIsoLocal } from '@/lib/domain-helpers';
+import { TASK_ATTACHMENT_METADATA_SELECT } from '../lib/attachments';
+import { parseAttachmentPayloadBytes } from '../lib/attachment-server';
 import type {
   ActionResult,
   Attachment,
@@ -33,7 +36,9 @@ import type {
 } from '@/types';
 
 const TASK_INCLUDE = {
-  attachments: true,
+  attachments: {
+    select: TASK_ATTACHMENT_METADATA_SELECT,
+  },
   comments: {
     include: {
       author: { select: { name: true, loginRole: true, role: { select: { name: true } } } },
@@ -178,6 +183,17 @@ export async function createTaskAction(
       };
     }
 
+    const assigneeRecord = await prisma.user.findUnique({
+      where: { id: assigneeId },
+      select: { id: true, status: true, deletedAt: true },
+    });
+    if (!isUserAssignable(assigneeRecord)) {
+      return {
+        ok: false,
+        error: 'Inactive or deleted employees cannot be assigned new tasks.',
+      };
+    }
+
     const existingCodes = new Set(existingProjectTasks.map((t) => t.code));
     let nextSeq = 101 + existingProjectTasks.length;
     let code = `${project.code}-${nextSeq}`;
@@ -193,6 +209,38 @@ export async function createTaskAction(
         : 'ADMIN_ASSIGNED';
     const initialStatus = parsed.data.status || 'Todo';
     const resolvedPlannedDate = parsed.data.plannedDate ?? (parsed.data.startDate || timestamp.slice(0, 10));
+
+    const preparedAttachments: Array<{
+      name: string;
+      size: string;
+      type: string;
+      mimeType: string;
+      hasFile: boolean;
+      fileData: Uint8Array<ArrayBuffer> | null;
+      uploadedAt: string;
+      uploadedById: string;
+    }> = [];
+    for (const att of parsed.data.attachments ?? []) {
+      const parsedBytes = parseAttachmentPayloadBytes({
+        name: att.name,
+        size: att.size,
+        mimeType: att.mimeType,
+        dataBase64: att.dataBase64,
+      });
+      if (!parsedBytes.ok) {
+        return { ok: false, error: parsedBytes.error };
+      }
+      preparedAttachments.push({
+        name: parsedBytes.cleanName,
+        size: parsedBytes.resolvedSize,
+        type: att.type,
+        mimeType: parsedBytes.resolvedMime,
+        hasFile: parsedBytes.hasFile,
+        fileData: parsedBytes.fileData,
+        uploadedAt: att.uploadedAt || timestamp.slice(0, 10),
+        uploadedById: user.id,
+      });
+    }
 
     const created = await prisma.task.create({
       data: {
@@ -213,13 +261,7 @@ export async function createTaskAction(
         plannerNotes: parsed.data.plannerNotes?.trim() ?? '',
         createdAt: timestamp,
         attachments: {
-          create: (parsed.data.attachments ?? []).map((att) => ({
-            name: att.name,
-            size: att.size,
-            type: att.type,
-            uploadedAt: att.uploadedAt || timestamp.slice(0, 10),
-            uploadedById: user.id,
-          })),
+          create: preparedAttachments,
         },
         history: {
           create: {
@@ -406,6 +448,18 @@ export async function updateTaskAction(
           error: 'Assignee must be an assigned member of the selected project.',
         };
       }
+      if (updates.assigneeId !== undefined && updates.assigneeId !== existing.assigneeId) {
+        const nextAssigneeRecord = await prisma.user.findUnique({
+          where: { id: nextAssigneeId },
+          select: { id: true, status: true, deletedAt: true },
+        });
+        if (!isUserAssignable(nextAssigneeRecord)) {
+          return {
+            ok: false,
+            error: 'Inactive or deleted employees cannot be assigned tasks.',
+          };
+        }
+      }
     }
 
     const timestamp = nowIsoLocal();
@@ -417,19 +471,70 @@ export async function updateTaskAction(
       notes.push('Task reassigned');
     }
 
+    const existingAttachmentRows =
+      updates.attachments !== undefined
+        ? await prisma.taskAttachment.findMany({
+            where: { taskId },
+            select: { id: true },
+          })
+        : [];
+    const existingAttachmentIds = new Set(existingAttachmentRows.map((a) => a.id));
+
+    const retainedAttachmentIds: string[] = [];
+    const newAttachmentsToCreate: Array<{
+      taskId: string;
+      name: string;
+      size: string;
+      type: string;
+      mimeType: string;
+      hasFile: boolean;
+      fileData: Uint8Array<ArrayBuffer> | null;
+      uploadedAt: string;
+      uploadedById: string;
+    }> = [];
+
+    if (updates.attachments !== undefined) {
+      for (const att of updates.attachments) {
+        if (att.id && existingAttachmentIds.has(att.id) && !att.dataBase64) {
+          retainedAttachmentIds.push(att.id);
+          continue;
+        }
+        const parsedBytes = parseAttachmentPayloadBytes({
+          name: att.name,
+          size: att.size,
+          mimeType: att.mimeType,
+          dataBase64: att.dataBase64,
+        });
+        if (!parsedBytes.ok) {
+          return { ok: false, error: parsedBytes.error };
+        }
+        newAttachmentsToCreate.push({
+          taskId,
+          name: parsedBytes.cleanName,
+          size: parsedBytes.resolvedSize,
+          type: att.type,
+          mimeType: parsedBytes.resolvedMime,
+          hasFile: parsedBytes.hasFile,
+          fileData: parsedBytes.fileData,
+          uploadedAt: att.uploadedAt || timestamp.slice(0, 10),
+          uploadedById: user.id,
+        });
+      }
+    }
+
     const updated = await prisma.$transaction(async (tx) => {
       if (updates.attachments !== undefined) {
-        await tx.taskAttachment.deleteMany({ where: { taskId } });
-        if (updates.attachments.length > 0) {
+        await tx.taskAttachment.deleteMany({
+          where: {
+            taskId,
+            ...(retainedAttachmentIds.length > 0
+              ? { id: { notIn: retainedAttachmentIds } }
+              : {}),
+          },
+        });
+        if (newAttachmentsToCreate.length > 0) {
           await tx.taskAttachment.createMany({
-            data: updates.attachments.map((att) => ({
-              taskId,
-              name: att.name,
-              size: att.size,
-              type: att.type,
-              uploadedAt: att.uploadedAt || timestamp.slice(0, 10),
-              uploadedById: user.id,
-            })),
+            data: newAttachmentsToCreate,
           });
         }
       }
@@ -916,6 +1021,8 @@ export async function addTaskAttachmentAction(input: {
   name: string;
   size: string;
   type: string;
+  mimeType?: string;
+  dataBase64?: string;
 }): Promise<ActionResult<Task>> {
   try {
     const user = await requireAuth();
@@ -930,6 +1037,16 @@ export async function addTaskAttachmentAction(input: {
         ok: false,
         error: parsedAttachment.error.issues[0]?.message ?? 'Invalid task attachment payload.',
       };
+    }
+
+    const parsedBytes = parseAttachmentPayloadBytes({
+      name: parsedAttachment.data.name,
+      size: parsedAttachment.data.size,
+      mimeType: parsedAttachment.data.mimeType,
+      dataBase64: parsedAttachment.data.dataBase64,
+    });
+    if (!parsedBytes.ok) {
+      return { ok: false, error: parsedBytes.error };
     }
 
     const existing = await prisma.task.findUnique({
@@ -974,9 +1091,12 @@ export async function addTaskAttachmentAction(input: {
       data: {
         attachments: {
           create: {
-            name: input.name,
-            size: input.size,
-            type: input.type,
+            name: parsedBytes.cleanName,
+            size: parsedBytes.resolvedSize,
+            type: parsedAttachment.data.type,
+            mimeType: parsedBytes.resolvedMime,
+            hasFile: parsedBytes.hasFile,
+            fileData: parsedBytes.fileData,
             uploadedAt: timestamp.slice(0, 10),
             uploadedById: user.id,
           },

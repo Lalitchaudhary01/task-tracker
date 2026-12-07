@@ -59,8 +59,9 @@ export function AuthenticatorPanel({
               Built-in TOTP Authenticator
             </h2>
             <p className="text-xs text-slate-500">
-              Generates time-based 6/8-digit codes locally in your browser. TOTP secrets remain
-              encrypted inside your vault payloads.
+              Generates time-based 6/8-digit codes locally for your saved Login items. To protect
+              this vault itself with 3-step Google Authenticator 2FA, open{' '}
+              <span className="font-medium text-slate-700">Security &amp; 2FA</span>.
             </p>
           </div>
         </div>

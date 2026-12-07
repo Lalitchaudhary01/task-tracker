@@ -199,6 +199,7 @@ const defaultWhatsAppTransport: WhatsAppTransport = {
           ],
         },
       }),
+      signal: AbortSignal.timeout(12000),
     });
 
     const json = (await response.json().catch(() => null)) as {
@@ -449,6 +450,33 @@ export async function processWhatsAppWebhookRequest(params: {
   let updatedCount = 0;
   let duplicateCount = 0;
 
+  const statusIds = Array.from(
+    new Set(statuses.map((s) => s.id).filter(Boolean))
+  );
+  const deliveries =
+    statusIds.length > 0
+      ? await prisma.financeReminderDelivery.findMany({
+          where: { providerMessageId: { in: statusIds } },
+          include: {
+            reminderJob: {
+              select: {
+                id: true,
+                workspaceId: true,
+                clientId: true,
+                paymentScheduleId: true,
+                paymentInstallmentId: true,
+                status: true,
+              },
+            },
+          },
+        })
+      : [];
+  const deliveryByProviderId = new Map(
+    deliveries
+      .filter((d) => d.providerMessageId)
+      .map((d) => [d.providerMessageId as string, d])
+  );
+
   for (const st of statuses) {
     const mapped =
       st.status === 'read'
@@ -462,21 +490,7 @@ export async function processWhatsAppWebhookRequest(params: {
               : null;
     if (!mapped) continue;
 
-    const delivery = await prisma.financeReminderDelivery.findFirst({
-      where: { providerMessageId: st.id },
-      include: {
-        reminderJob: {
-          select: {
-            id: true,
-            workspaceId: true,
-            clientId: true,
-            paymentScheduleId: true,
-            paymentInstallmentId: true,
-            status: true,
-          },
-        },
-      },
-    });
+    const delivery = deliveryByProviderId.get(st.id);
     if (!delivery) continue;
 
     const currentRank = WHATSAPP_STATUS_RANK[delivery.status] ?? 0;

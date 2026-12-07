@@ -37,7 +37,7 @@ export async function GET(
       },
     });
 
-    if (!doc || doc.workspaceId !== 'default') {
+    if (!doc || doc.workspaceId !== user.workspaceId) {
       return NextResponse.json({ error: 'Document not found.' }, { status: 404 });
     }
 
@@ -45,11 +45,11 @@ export async function GET(
       user,
       doc.folderId,
       mode === 'download' ? 'DOWNLOAD' : 'VIEW',
-      'default'
+      user.workspaceId
     );
 
     if (!user.isAdmin && user.roleName !== 'ADMIN') {
-      await touchFolderPermissionAccess(user.id, effectivePerm, 'default');
+      await touchFolderPermissionAccess(user.id, effectivePerm, user.workspaceId);
     }
 
     let resolvedStorageKey = doc.storageKey;
@@ -59,7 +59,7 @@ export async function GET(
       const version = await prisma.driveDocumentVersion.findUnique({
         where: { id: versionId },
       });
-      if (!version || version.documentId !== doc.id || version.workspaceId !== 'default') {
+      if (!version || version.documentId !== doc.id || version.workspaceId !== user.workspaceId) {
         return NextResponse.json({ error: 'Document version not found.' }, { status: 404 });
       }
       resolvedStorageKey = version.storageKey;
@@ -68,7 +68,7 @@ export async function GET(
 
     let fileBytes: Buffer;
     if (doc.storageProvider === 'GOOGLE_DRIVE' && doc.googleFileId && !versionId) {
-      const { accessToken } = await getValidWorkspaceGoogleToken('default');
+      const { accessToken } = await getValidWorkspaceGoogleToken(user.workspaceId);
       fileBytes = await downloadGoogleDriveFile({
         token: accessToken,
         fileId: doc.googleFileId,
@@ -89,7 +89,7 @@ export async function GET(
         : 'attachment';
 
     await recordDriveActivityLog({
-      workspaceId: 'default',
+      workspaceId: user.workspaceId,
       actorId: user.id,
       action: mode === 'download' ? 'DOCUMENT_DOWNLOADED' : 'DOCUMENT_PREVIEWED',
       clientId: doc.clientId,

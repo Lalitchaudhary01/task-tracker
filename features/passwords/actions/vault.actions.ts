@@ -1,8 +1,7 @@
 'use server';
 
-import { headers } from 'next/headers';
 import { prisma } from '@/lib/prisma';
-import { hashPassword, verifyPassword } from '@/lib/password';
+import { hashPassword } from '@/lib/password';
 import { getActionErrorMessage, requireAuth } from '@/lib/rbac';
 import type { ActionResult } from '@/types';
 import {
@@ -18,14 +17,25 @@ import {
 } from '../schemas';
 import { recordVaultAuditEvent } from '../lib/audit';
 import {
+  clearVaultTotpChallengeCookie,
   clearZkVaultSessionCookie,
-  computeLockoutDurationMs,
-  getOrCreateVaultDeviceToken,
+  getVerifiedVaultTotpChallengeCookie,
   getZkVaultSessionExpiry,
+  setVaultTotpChallengeCookie,
   setZkVaultSessionCookie,
-  summarizeUserAgent,
 } from '../lib/session';
+import {
+  inspectTotpEncryptionConfig,
+  TOTP_CHALLENGE_TTL_SECONDS,
+} from '../lib/totp-server';
+import {
+  beginMandatoryEnrollmentChallengeService,
+  processVaultUnlockService,
+} from '../lib/totp-service';
+import { revokeOpenTotpChallenges } from '../lib/unlock-helper';
 import type {
+  InitializeVaultResultDTO,
+  UnlockVaultResultDTO,
   VaultAuditEventDTO,
   VaultBootstrapInfo,
   VaultIconName,
@@ -38,13 +48,20 @@ const WORKSPACE_ID = 'default';
 export async function getVaultBootstrapAction(): Promise<ActionResult<VaultBootstrapInfo>> {
   try {
     const user = await requireAuth();
-    const [account, legacyTotalCount, legacyUnmigratedCount, migrationState] =
+    const workspaceId = user.workspaceId || WORKSPACE_ID;
+    const [account, legacyTotalCount, legacyUnmigratedCount, migrationState, totpSecurity] =
       await Promise.all([
         prisma.vaultAccount.findUnique({ where: { userId: user.id } }),
         prisma.passwordEntry.count({ where: { userId: user.id } }),
         prisma.passwordEntry.count({ where: { userId: user.id, migratedAt: null } }),
         prisma.vaultMigrationState.findUnique({ where: { userId: user.id } }),
+        prisma.userTotpSecurity.findUnique({
+          where: { userId: user.id },
+          select: { isEnabled: true, workspaceId: true },
+        }),
       ]);
+
+    const encConfig = inspectTotpEncryptionConfig();
 
     return {
       ok: true,
@@ -75,6 +92,10 @@ export async function getVaultBootstrapAction(): Promise<ActionResult<VaultBoots
         migrationCompletedAt: migrationState?.completedAt
           ? migrationState.completedAt.toISOString()
           : null,
+        totpEnabled: Boolean(
+          totpSecurity?.isEnabled && totpSecurity.workspaceId === workspaceId
+        ),
+        totpConfigured: encConfig.configured,
       },
     };
   } catch (err) {
@@ -87,15 +108,10 @@ export async function getVaultBootstrapAction(): Promise<ActionResult<VaultBoots
 
 export async function initializeVaultAction(
   rawInput: unknown
-): Promise<
-  ActionResult<{
-    vault: VaultSummaryDTO;
-    expiresAt: number;
-    inactivityMinutes: number;
-  }>
-> {
+): Promise<ActionResult<InitializeVaultResultDTO>> {
   try {
     const user = await requireAuth();
+    const workspaceId = user.workspaceId || WORKSPACE_ID;
     const parsed = initializeVaultSchema.safeParse(rawInput);
     if (!parsed.success) {
       return {
@@ -110,14 +126,30 @@ export async function initializeVaultAction(
     }
 
     const input = parsed.data;
+    const hasKeyPairInput = Boolean(
+      input.publicKey &&
+        input.encryptedPrivateKey &&
+        input.privateKeyIv &&
+        input.privateKeyTag
+    );
     const inactivityMinutes = input.inactivityMinutes ?? 15;
     const unlockProofHash = hashPassword(input.authProof);
+
+    const encConfig = inspectTotpEncryptionConfig();
+    if (!encConfig.configured) {
+      return {
+        ok: false,
+        error:
+          encConfig.reason ||
+          'Authenticator MFA configuration is missing on the server (TOTP_ENCRYPTION_KEY).',
+      };
+    }
 
     const created = await prisma.$transaction(async (tx) => {
       await tx.vaultAccount.create({
         data: {
           userId: user.id,
-          workspaceId: WORKSPACE_ID,
+          workspaceId,
           kdfAlgorithm: 'argon2id',
           kdfSalt: input.kdfSalt,
           kdfMemoryKiB: input.kdfMemoryKiB,
@@ -126,12 +158,20 @@ export async function initializeVaultAction(
           keyVersion: 1,
           unlockProofHash,
           inactivityMinutes,
+          ...(hasKeyPairInput
+            ? {
+                publicKey: input.publicKey!,
+                encryptedPrivateKey: input.encryptedPrivateKey!,
+                privateKeyIv: input.privateKeyIv!,
+                privateKeyTag: input.privateKeyTag!,
+              }
+            : {}),
         },
       });
 
       const vault = await tx.vault.create({
         data: {
-          workspaceId: WORKSPACE_ID,
+          workspaceId,
           createdById: user.id,
           name: 'Personal Vault',
           icon: 'shield',
@@ -165,19 +205,45 @@ export async function initializeVaultAction(
       return { vault, membership, envelope };
     });
 
-    const expiresAt = await setZkVaultSessionCookie(
-      user.id,
-      WORKSPACE_ID,
-      inactivityMinutes
-    );
+    // Never issue an unlocked session cookie before mandatory Authenticator MFA enrollment completes.
+    await clearZkVaultSessionCookie();
 
     await recordVaultAuditEvent({
-      workspaceId: WORKSPACE_ID,
+      workspaceId,
       vaultId: created.vault.id,
       actorId: user.id,
       eventType: 'VAULT_INITIALIZED',
       targetId: created.vault.id,
       metadata: { kdfAlgorithm: 'argon2id', memoryKiB: input.kdfMemoryKiB },
+    });
+
+    if (hasKeyPairInput) {
+      await recordVaultAuditEvent({
+        workspaceId,
+        actorId: user.id,
+        eventType: 'KEYPAIR_REGISTERED',
+      });
+    }
+
+    const enrollGate = await beginMandatoryEnrollmentChallengeService({
+      userId: user.id,
+      userEmail: user.email,
+      workspaceId,
+      tokenVersion: user.tokenVersion,
+    });
+
+    if (!enrollGate.ok) {
+      return { ok: false, error: enrollGate.error };
+    }
+
+    const challengeExpiresAt = await setVaultTotpChallengeCookie({
+      challengeId: enrollGate.data.challengeId,
+      userId: user.id,
+      workspaceId,
+      tokenVersion: user.tokenVersion,
+      challengeNonce: enrollGate.data.challengeNonce,
+      purpose: 'ENROLL_OTP',
+      ttlSeconds: 600,
     });
 
     return {
@@ -203,8 +269,9 @@ export async function initializeVaultAction(
             keyVersion: created.envelope.keyVersion,
           },
         },
-        expiresAt,
-        inactivityMinutes,
+        enrollmentRequired: true,
+        challengeExpiresAt,
+        setup: enrollGate.data.setup,
       },
     };
   } catch (err) {
@@ -217,179 +284,68 @@ export async function initializeVaultAction(
 
 export async function unlockVaultAction(
   rawInput: unknown
-): Promise<
-  ActionResult<{
-    vaults: VaultSummaryDTO[];
-    archivedVaults: VaultSummaryDTO[];
-    expiresAt: number;
-    inactivityMinutes: number;
-  }>
-> {
+): Promise<ActionResult<UnlockVaultResultDTO>> {
   try {
     const user = await requireAuth();
+    const workspaceId = user.workspaceId || WORKSPACE_ID;
     const parsed = unlockVaultSchema.safeParse(rawInput);
     if (!parsed.success) {
       return { ok: false, error: 'Invalid unlock credentials.' };
     }
 
-    const account = await prisma.vaultAccount.findUnique({
-      where: { userId: user.id },
+    const gate = await processVaultUnlockService({
+      userId: user.id,
+      workspaceId,
+      tokenVersion: user.tokenVersion,
+      authProof: parsed.data.authProof,
+      userEmail: user.email,
     });
 
-    if (!account || account.workspaceId !== WORKSPACE_ID) {
-      return { ok: false, error: 'Vault has not been initialized yet.' };
+    if (!gate.ok) {
+      return { ok: false, error: gate.error };
     }
 
-    if (account.lockedUntil && account.lockedUntil.getTime() > Date.now()) {
-      const secondsLeft = Math.ceil((account.lockedUntil.getTime() - Date.now()) / 1000);
+    // Strictly clear any existing/stale vault unlock cookie before issuing challenge or enrollment gate.
+    await clearZkVaultSessionCookie();
+
+    if (gate.data.mode === 'TOTP_CHALLENGE') {
+      const challengeExpiresAt = await setVaultTotpChallengeCookie({
+        challengeId: gate.data.challengeId,
+        userId: user.id,
+        workspaceId,
+        tokenVersion: user.tokenVersion,
+        challengeNonce: gate.data.challengeNonce,
+        purpose: 'LOGIN_OTP',
+        ttlSeconds: TOTP_CHALLENGE_TTL_SECONDS,
+      });
+
       return {
-        ok: false,
-        error: `Too many failed unlock attempts. Try again in ${secondsLeft}s.`,
-      };
-    }
-
-    const proofValid = verifyPassword(parsed.data.authProof, account.unlockProofHash);
-    if (!proofValid) {
-      const nextFailed = account.failedAttempts + 1;
-      const lockoutMs = computeLockoutDurationMs(nextFailed);
-      const lockedUntil = lockoutMs ? new Date(Date.now() + lockoutMs) : null;
-
-      await prisma.vaultAccount.update({
-        where: { id: account.id },
+        ok: true,
         data: {
-          failedAttempts: nextFailed,
-          lockedUntil,
+          totpRequired: true,
+          enrollmentRequired: false,
+          challengeExpiresAt,
         },
-      });
-
-      await recordVaultAuditEvent({
-        workspaceId: WORKSPACE_ID,
-        actorId: user.id,
-        eventType: 'VAULT_UNLOCK_FAILED',
-        metadata: { failedAttempts: nextFailed, locked: Boolean(lockedUntil) },
-      });
-
-      if (lockedUntil) {
-        const seconds = Math.ceil((lockedUntil.getTime() - Date.now()) / 1000);
-        return {
-          ok: false,
-          error: `Incorrect Master Password or Secret Key. Vault locked for ${seconds}s.`,
-        };
-      }
-
-      return {
-        ok: false,
-        error: 'Incorrect Master Password or Secret Key.',
       };
     }
 
-    if (account.failedAttempts > 0 || account.lockedUntil) {
-      await prisma.vaultAccount.update({
-        where: { id: account.id },
-        data: { failedAttempts: 0, lockedUntil: null },
-      });
-    }
-
-    const memberships = await prisma.vaultMember.findMany({
-      where: {
-        userId: user.id,
-        vault: {
-          workspaceId: WORKSPACE_ID,
-        },
-      },
-      include: {
-        vault: {
-          include: {
-            _count: {
-              select: {
-                items: { where: { deletedAt: null } },
-              },
-            },
-            envelopes: {
-              where: { userId: user.id },
-              orderBy: { keyVersion: 'desc' },
-              take: 1,
-            },
-          },
-        },
-      },
-      orderBy: [{ vault: { isPersonal: 'desc' } }, { vault: { createdAt: 'asc' } }],
-    });
-
-    const mappedVaults: VaultSummaryDTO[] = memberships
-      .filter((m) => m.vault.envelopes.length > 0)
-      .map((m) => {
-        const env = m.vault.envelopes[0];
-        return {
-          id: m.vault.id,
-          name: m.vault.name,
-          icon: m.vault.icon as VaultIconName,
-          type: m.vault.type === 'SHARED' ? 'SHARED' : 'PERSONAL',
-          isPersonal: m.vault.isPersonal,
-          isArchived: m.vault.isArchived,
-          role: m.role as VaultRole,
-          canCopySecrets: m.canCopySecrets,
-          canDeleteItems: m.canDeleteItems,
-          itemCount: m.vault._count.items,
-          envelope: {
-            vaultId: m.vault.id,
-            wrappedKey: env.wrappedKey,
-            keyIv: env.keyIv,
-            keyTag: env.keyTag,
-            wrappingAlg: env.wrappingAlg,
-            keyVersion: env.keyVersion,
-          },
-        };
-      });
-
-    const vaults = mappedVaults.filter((v) => !v.isArchived);
-    const archivedVaults = mappedVaults.filter((v) => v.isArchived);
-
-    const expiresAt = await setZkVaultSessionCookie(
-      user.id,
-      WORKSPACE_ID,
-      account.inactivityMinutes
-    );
-
-    const [deviceToken, hdrs] = await Promise.all([
-      getOrCreateVaultDeviceToken(),
-      headers(),
-    ]);
-    const userAgent = (hdrs.get('user-agent') ?? '').slice(0, 250);
-    await prisma.vaultDevice.upsert({
-      where: { deviceToken },
-      create: {
-        userId: user.id,
-        workspaceId: WORKSPACE_ID,
-        deviceToken,
-        deviceLabel: summarizeUserAgent(userAgent),
-        userAgent,
-        lastActiveAt: new Date(),
-      },
-      update: {
-        userId: user.id,
-        deviceLabel: summarizeUserAgent(userAgent),
-        userAgent,
-        lastActiveAt: new Date(),
-        revokedAt: null,
-      },
-    });
-
-    await recordVaultAuditEvent({
-      workspaceId: WORKSPACE_ID,
-      vaultId: vaults[0]?.id ?? null,
-      actorId: user.id,
-      eventType: 'VAULT_UNLOCKED',
-      metadata: { vaultCount: vaults.length },
+    const challengeExpiresAt = await setVaultTotpChallengeCookie({
+      challengeId: gate.data.challengeId,
+      userId: user.id,
+      workspaceId,
+      tokenVersion: user.tokenVersion,
+      challengeNonce: gate.data.challengeNonce,
+      purpose: 'ENROLL_OTP',
+      ttlSeconds: 600,
     });
 
     return {
       ok: true,
       data: {
-        vaults,
-        archivedVaults,
-        expiresAt,
-        inactivityMinutes: account.inactivityMinutes,
+        totpRequired: false,
+        enrollmentRequired: true,
+        challengeExpiresAt,
+        setup: gate.data.setup,
       },
     };
   } catch (err) {
@@ -405,8 +361,17 @@ export async function registerUserKeyPairAction(
 ): Promise<ActionResult<{ registered: boolean }>> {
   try {
     const user = await requireAuth();
-    const sessionExp = await getZkVaultSessionExpiry(user.id, WORKSPACE_ID);
-    if (!sessionExp) {
+    const workspaceId = user.workspaceId || WORKSPACE_ID;
+    const [sessionExp, enrollCookie] = await Promise.all([
+      getZkVaultSessionExpiry(user.id, workspaceId),
+      getVerifiedVaultTotpChallengeCookie(
+        user.id,
+        workspaceId,
+        user.tokenVersion,
+        'ENROLL_OTP'
+      ),
+    ]);
+    if (!sessionExp && !enrollCookie) {
       return { ok: false, error: 'Vault must be unlocked to register key pair.' };
     }
 
@@ -754,9 +719,14 @@ export async function deleteVaultAction(
 export async function lockVaultAction(): Promise<ActionResult> {
   try {
     const user = await requireAuth();
-    await clearZkVaultSessionCookie();
+    const workspaceId = user.workspaceId || WORKSPACE_ID;
+    await Promise.all([
+      clearZkVaultSessionCookie(),
+      clearVaultTotpChallengeCookie(),
+      revokeOpenTotpChallenges(user.id, workspaceId),
+    ]);
     await recordVaultAuditEvent({
-      workspaceId: WORKSPACE_ID,
+      workspaceId,
       actorId: user.id,
       eventType: 'VAULT_LOCKED',
     });

@@ -1,9 +1,10 @@
 'use server';
 
 import { prisma } from '@/lib/prisma';
-import { getActionErrorMessage, requireAdmin } from '@/lib/rbac';
+import { getActionErrorMessage } from '@/lib/rbac';
 import type { ActionResult } from '@/types';
-import { recordDriveActivityLog } from '../lib/audit';
+import { requireDrivePortalPermission } from '../lib/authorization';
+import { recordDriveActivityLogsBatch } from '../lib/audit';
 import {
   bulkPermissionManageSchema,
   bulkRevokeSchema,
@@ -86,7 +87,7 @@ export async function previewBulkPermissionsAction(
   rawInput: unknown
 ): Promise<ActionResult<BulkPermissionPreviewDTO>> {
   try {
-    await requireAdmin();
+    await requireDrivePortalPermission('drive.access.manage');
     const parsed = bulkPermissionManageSchema.safeParse(rawInput);
     if (!parsed.success) {
       return {
@@ -121,7 +122,7 @@ export async function bulkUpdatePermissionsAction(
   rawInput: unknown
 ): Promise<ActionResult<BulkOperationExecutionResultDTO>> {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireDrivePortalPermission('drive.access.manage');
     const parsed = bulkPermissionManageSchema.safeParse(rawInput);
     if (!parsed.success) {
       return {
@@ -385,9 +386,9 @@ export async function bulkUpdatePermissionsAction(
       }
     });
 
-    // Separate audit log entry per affected employee-folder pair
-    for (const logItem of pendingLogs) {
-      await recordDriveActivityLog({
+    // Record all affected employee-folder pairs in a single sanitized batch
+    await recordDriveActivityLogsBatch(
+      pendingLogs.map((logItem) => ({
         workspaceId: WORKSPACE_ID,
         actorId: admin.id,
         action: logItem.action,
@@ -399,8 +400,8 @@ export async function bulkUpdatePermissionsAction(
           targetUserName: logItem.userName,
           mode,
         },
-      });
-    }
+      }))
+    );
 
     return {
       ok: true,

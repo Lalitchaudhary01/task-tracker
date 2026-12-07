@@ -4,6 +4,7 @@ import { cookies } from 'next/headers';
 import { prisma } from '@/lib/prisma';
 import { ensureSystemCatalog } from '@/lib/bootstrap';
 import { hashPassword, verifyPassword } from '@/lib/password';
+import { recordPerfMetric } from '@/lib/perf';
 import {
   createSessionToken,
   SESSION_COOKIE_NAME,
@@ -12,13 +13,16 @@ import {
 import { VAULT_COOKIE_NAME } from '@/lib/vault';
 import { ZK_VAULT_COOKIE_NAME } from '@/features/passwords/lib/session';
 import {
+  AUTH_USER_SELECT,
   getAuthenticatedUser,
   getActionErrorMessage,
+  hydrateAuthUserFromDbRow,
   invalidateAuthCache,
+  loadAuthScopeRelations,
   loadAuthUserById,
   normalizeLoginRole,
+  setAuthCache,
 } from '@/lib/rbac';
-import { loadWorkspaceBundleForUser } from '@/lib/workspace-loader';
 import { serializeAuthUser } from '@/lib/serializers';
 import { recordAuditLog } from '@/lib/audit';
 import { computeInitials, todayYmdLocal } from '@/lib/domain-helpers';
@@ -49,19 +53,28 @@ export interface AuthSessionStatus {
 }
 
 export async function getAuthStatusAction(): Promise<AuthSessionStatus> {
+  const start = performance.now();
   try {
-    await ensureSystemCatalog();
-    const [userCount, authUser] = await Promise.all([
-      prisma.user.count(),
+    const [, firstUser, authUser] = await Promise.all([
+      ensureSystemCatalog(),
+      prisma.user.findFirst({ select: { id: true } }),
       getAuthenticatedUser(),
     ]);
+    recordPerfMetric('auth:getStatus', performance.now() - start, {
+      category: 'auth',
+      ok: true,
+    });
     return {
       authenticated: Boolean(authUser),
       user: authUser ? serializeAuthUser(authUser) : null,
-      hasAnyUsers: userCount > 0,
+      hasAnyUsers: Boolean(firstUser),
       dbReady: true,
     };
   } catch (err) {
+    recordPerfMetric('auth:getStatus', performance.now() - start, {
+      category: 'auth',
+      ok: false,
+    });
     return {
       authenticated: false,
       user: null,
@@ -79,7 +92,8 @@ export async function loginAction(input: {
   email: string;
   password: string;
   role?: LoginRole;
-}): Promise<ActionResult<{ user: TeamMember; workspace: WorkspaceBundle }>> {
+}): Promise<ActionResult<{ user: TeamMember; workspace?: WorkspaceBundle }>> {
+  const start = performance.now();
   try {
     const parsed = loginInputSchema.safeParse(input);
     if (!parsed.success) {
@@ -103,22 +117,22 @@ export async function loginAction(input: {
     const dbUser = await prisma.user.findUnique({
       where: { email },
       select: {
-        id: true,
+        ...AUTH_USER_SELECT,
         passwordHash: true,
-        loginRole: true,
-        status: true,
-        role: {
-          select: {
-            name: true,
-            isAdmin: true,
-          },
-        },
-        department: { select: { name: true } },
       },
     });
 
-    if (!dbUser || !verifyPassword(password, dbUser.passwordHash) || dbUser.status !== 'ACTIVE') {
+    if (
+      !dbUser ||
+      !verifyPassword(password, dbUser.passwordHash) ||
+      dbUser.status !== 'ACTIVE' ||
+      dbUser.deletedAt !== null
+    ) {
       await recordLoginFailure(email, fingerprint);
+      recordPerfMetric('auth:login:rejected', performance.now() - start, {
+        category: 'auth',
+        ok: false,
+      });
       return { ok: false, error: 'Invalid email or password.' };
     }
 
@@ -136,33 +150,39 @@ export async function loginAction(input: {
       };
     }
 
-    await clearLoginThrottle(email, fingerprint);
-    invalidateAuthCache(dbUser.id);
-    const authUser = await loadAuthUserById(dbUser.id);
-    if (!authUser) {
-      return { ok: false, error: 'Failed to load authenticated user profile.' };
-    }
-
-    const [workspace, token] = await Promise.all([
-      loadWorkspaceBundleForUser(authUser),
-      createSessionToken(dbUser.id),
-      recordAuditLog({
-        actor: authUser,
-        action: 'AUTH_LOGIN',
-        targetType: 'AUTH',
-        targetId: authUser.id,
-        targetLabel: `${authUser.name} (${authUser.email})`,
-        metadata: { loginRole: authUser.loginRole, systemRole: authUser.roleName },
-      }),
+    const [scopeRelations, token] = await Promise.all([
+      loadAuthScopeRelations(dbUser.id, isAdmin),
+      createSessionToken(dbUser.id, dbUser.tokenVersion),
+      clearLoginThrottle(email, fingerprint),
     ]);
+
+    const authUser = hydrateAuthUserFromDbRow(dbUser, scopeRelations);
+    setAuthCache(authUser);
 
     const cookieStore = await cookies();
     cookieStore.set(SESSION_COOKIE_NAME, token, SESSION_COOKIE_OPTIONS);
     cookieStore.delete(VAULT_COOKIE_NAME);
     cookieStore.delete(ZK_VAULT_COOKIE_NAME);
 
-    return { ok: true, data: { user: workspace.currentUser, workspace } };
+    await recordAuditLog({
+      actor: authUser,
+      action: 'AUTH_LOGIN',
+      targetType: 'AUTH',
+      targetId: authUser.id,
+      targetLabel: `${authUser.name} (${authUser.email})`,
+      metadata: { loginRole: authUser.loginRole, systemRole: authUser.roleName },
+    });
+
+    recordPerfMetric('auth:login', performance.now() - start, {
+      category: 'auth',
+      ok: true,
+    });
+    return { ok: true, data: { user: serializeAuthUser(authUser) } };
   } catch (err) {
+    recordPerfMetric('auth:login', performance.now() - start, {
+      category: 'auth',
+      ok: false,
+    });
     return {
       ok: false,
       error: getActionErrorMessage(err, 'Authentication failed.'),
@@ -178,10 +198,11 @@ export async function registerFirstAdminAction(input: {
   location?: string;
 }): Promise<ActionResult<{ user: TeamMember }>> {
   try {
-    await ensureSystemCatalog();
-
-    const existingCount = await prisma.user.count();
-    if (existingCount > 0) {
+    const [, firstUser] = await Promise.all([
+      ensureSystemCatalog(),
+      prisma.user.findFirst({ select: { id: true } }),
+    ]);
+    if (firstUser) {
       return {
         ok: false,
         error:
@@ -203,8 +224,10 @@ export async function registerFirstAdminAction(input: {
     const email = parsedAdmin.data.email.toLowerCase();
     const password = parsedAdmin.data.password;
 
-    const adminRole = await prisma.role.findUnique({ where: { name: 'ADMIN' } });
-    const adminDept = await prisma.department.findUnique({ where: { name: 'Admin' } });
+    const [adminRole, adminDept] = await Promise.all([
+      prisma.role.findUnique({ where: { name: 'ADMIN' } }),
+      prisma.department.findUnique({ where: { name: 'Admin' } }),
+    ]);
 
     if (!adminRole || !adminDept) {
       return { ok: false, error: 'System RBAC roles could not be initialized.' };
@@ -234,7 +257,7 @@ export async function registerFirstAdminAction(input: {
       return { ok: false, error: 'Failed to initialize admin session.' };
     }
 
-    const token = await createSessionToken(created.id);
+    const token = await createSessionToken(created.id, created.tokenVersion);
     const cookieStore = await cookies();
     cookieStore.set(SESSION_COOKIE_NAME, token, SESSION_COOKIE_OPTIONS);
     cookieStore.delete(VAULT_COOKIE_NAME);

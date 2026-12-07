@@ -1,7 +1,8 @@
 'use server';
 
-import { getActionErrorMessage, requireAdmin } from '@/lib/rbac';
+import { getActionErrorMessage } from '@/lib/rbac';
 import type { ActionResult } from '@/types';
+import { requireDrivePortalPermission } from '../lib/authorization';
 import { driveOverviewQuerySchema } from '../schemas';
 import { loadDriveOverviewData } from '../services/overview.service';
 import type { DriveOverviewDataDTO } from '../types';
@@ -10,7 +11,7 @@ export async function getDriveOverviewAction(
   rawInput?: unknown
 ): Promise<ActionResult<DriveOverviewDataDTO>> {
   try {
-    await requireAdmin();
+    await requireDrivePortalPermission('drive.portal.view');
     const parsed = driveOverviewQuerySchema.safeParse(rawInput ?? {});
     if (!parsed.success) {
       return { ok: false, error: 'Invalid overview query parameters.' };

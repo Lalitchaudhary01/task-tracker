@@ -10,6 +10,7 @@ import {
 import { serializeTask } from '@/lib/serializers';
 import { recordAuditLog } from '@/lib/audit';
 import { nowIsoLocal, todayYmdLocal } from '@/lib/domain-helpers';
+import { TASK_ATTACHMENT_METADATA_SELECT } from '../lib/attachments';
 import {
   carryForwardTasksSchema,
   myDaySummaryQuerySchema,
@@ -17,7 +18,9 @@ import {
 import type { ActionResult, Task } from '@/types';
 
 const TASK_INCLUDE = {
-  attachments: true,
+  attachments: {
+    select: TASK_ATTACHMENT_METADATA_SELECT,
+  },
   comments: {
     include: {
       author: {

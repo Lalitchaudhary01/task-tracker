@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useState } from 'react';
+import dynamic from 'next/dynamic';
 import {
   AlertCircle,
   CalendarClock,
@@ -12,11 +13,25 @@ import { EmptyState } from '@/components/common/EmptyState';
 import { PageHeader } from '@/components/common/PageHeader';
 import { PaginationBar } from '@/components/common/PaginationBar';
 import { SearchInput } from '@/components/common/SearchInput';
+import { OverlayLoadingFallback } from '@/components/common/LazyFallback';
 import { cn } from '@/lib/utils';
 import { listPaymentSchedulesAction } from '../../actions/schedules.actions';
 import type { PaymentSchedulesListResponseDTO } from '../../types';
-import { CreatePaymentScheduleModal } from './CreatePaymentScheduleModal';
-import { PaymentScheduleDetailDrawer } from './PaymentScheduleDetailDrawer';
+
+const CreatePaymentScheduleModal = dynamic(
+  () =>
+    import('./CreatePaymentScheduleModal').then(
+      (m) => m.CreatePaymentScheduleModal
+    ),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
+const PaymentScheduleDetailDrawer = dynamic(
+  () =>
+    import('./PaymentScheduleDetailDrawer').then(
+      (m) => m.PaymentScheduleDetailDrawer
+    ),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
 
 interface PaymentSchedulesClientProps {
   initialData: PaymentSchedulesListResponseDTO;
@@ -396,32 +411,36 @@ export function PaymentSchedulesClient({
         )}
       </div>
 
-      <CreatePaymentScheduleModal
-        open={createOpen}
-        workspaceId={data.context.workspaceId}
-        defaultCurrency={data.profile.defaultCurrency}
-        currencyFormat={data.profile.currencyFormat}
-        timezone={data.profile.timezone}
-        clients={data.clients}
-        projects={data.projects}
-        employees={data.employees}
-        onClose={() => setCreateOpen(false)}
-        onCreated={(detail) => {
-          void fetchSchedules({ page: 1 });
-          setDetailScheduleId(detail.id);
-        }}
-      />
+      {createOpen && (
+        <CreatePaymentScheduleModal
+          open={createOpen}
+          workspaceId={data.context.workspaceId}
+          defaultCurrency={data.profile.defaultCurrency}
+          currencyFormat={data.profile.currencyFormat}
+          timezone={data.profile.timezone}
+          clients={data.clients}
+          projects={data.projects}
+          employees={data.employees}
+          onClose={() => setCreateOpen(false)}
+          onCreated={(detail) => {
+            void fetchSchedules({ page: 1 });
+            setDetailScheduleId(detail.id);
+          }}
+        />
+      )}
 
-      <PaymentScheduleDetailDrawer
-        open={Boolean(detailScheduleId)}
-        scheduleId={detailScheduleId}
-        context={data.context}
-        profile={data.profile}
-        projects={data.projects}
-        employees={data.employees}
-        onClose={() => setDetailScheduleId(null)}
-        onUpdated={() => void fetchSchedules()}
-      />
+      {Boolean(detailScheduleId) && (
+        <PaymentScheduleDetailDrawer
+          open={Boolean(detailScheduleId)}
+          scheduleId={detailScheduleId}
+          context={data.context}
+          profile={data.profile}
+          projects={data.projects}
+          employees={data.employees}
+          onClose={() => setDetailScheduleId(null)}
+          onUpdated={() => void fetchSchedules()}
+        />
+      )}
     </div>
   );
 }

@@ -1,8 +1,9 @@
 'use server';
 
 import { prisma } from '@/lib/prisma';
-import { getActionErrorMessage, requireAdmin } from '@/lib/rbac';
+import { getActionErrorMessage } from '@/lib/rbac';
 import type { ActionResult } from '@/types';
+import { requireDrivePortalPermission } from '../lib/authorization';
 import {
   DEFAULT_CLIENT_SERVICES,
   DEFAULT_DOCUMENT_SUBFOLDERS,
@@ -67,7 +68,7 @@ export async function listDriveClientsAction(
   rawInput?: unknown
 ): Promise<ActionResult<DriveClientListResultDTO>> {
   try {
-    await requireAdmin();
+    await requireDrivePortalPermission('drive.clients.manage');
     const parsed = listClientsSchema.safeParse(rawInput ?? {});
     if (!parsed.success) {
       return { ok: false, error: 'Invalid client filter parameters.' };
@@ -177,7 +178,7 @@ export async function createDriveClientAction(
   rawInput: unknown
 ): Promise<ActionResult<{ client: DriveClientDTO }>> {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireDrivePortalPermission('drive.clients.manage');
     const parsed = createClientSchema.safeParse(rawInput);
     if (!parsed.success) {
       return {
@@ -373,7 +374,7 @@ export async function updateDriveClientAction(
   rawInput: unknown
 ): Promise<ActionResult<{ client: DriveClientDTO }>> {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireDrivePortalPermission('drive.clients.manage');
     const parsed = updateClientSchema.safeParse(rawInput);
     if (!parsed.success) {
       return {
@@ -473,7 +474,7 @@ export async function archiveDriveClientAction(
   rawInput: unknown
 ): Promise<ActionResult<{ client: DriveClientDTO }>> {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireDrivePortalPermission('drive.clients.manage');
     const parsed = archiveClientSchema.safeParse(rawInput);
     if (!parsed.success) {
       return { ok: false, error: 'Invalid archive request.' };

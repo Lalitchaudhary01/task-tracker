@@ -38,6 +38,7 @@ const ROOT = process.cwd();
 function makeUser(overrides: Partial<AuthUser> = {}): AuthUser {
   return {
     id: 'user-fin-1',
+    workspaceId: 'default',
     name: 'Finance Operator',
     email: 'fin@arthovista.com',
     loginRole: 'Finance',
@@ -51,6 +52,13 @@ function makeUser(overrides: Partial<AuthUser> = {}): AuthUser {
     teamId: null,
     managerId: null,
     teamLeadId: null,
+    employeeCode: null,
+    employmentType: 'FULL_TIME',
+    phone: '',
+    onboardingStatus: 'COMPLETED',
+    offboardedAt: null,
+    deletedAt: null,
+    tokenVersion: 1,
     status: 'ACTIVE',
     availability: 'Available',
     avatarColor: '#635BDB',

@@ -1,3 +1,4 @@
+import { cache } from 'react';
 import { prisma } from '@/lib/prisma';
 import { AuthError, requireAuth, type AuthUser } from '@/lib/rbac';
 import { DEFAULT_FINANCE_WORKSPACE_ID } from '../constants/navigation';
@@ -392,26 +393,28 @@ export async function requireFinanceContext(
   };
 }
 
-export async function resolveOptionalFinanceContextForCurrentUser(
-  workspaceId = DEFAULT_FINANCE_WORKSPACE_ID
-): Promise<{
-  user: AuthUser | null;
-  context: FinanceAccessContextDTO | null;
-  deniedReason: string | null;
-}> {
-  try {
-    const { user, context } = await requireFinanceContext(
-      'finance.overview.view',
-      workspaceId
-    );
-    return { user, context, deniedReason: null };
-  } catch (err) {
-    if (err instanceof AuthError && err.status === 401) {
-      return { user: null, context: null, deniedReason: 'UNAUTHENTICATED' };
+export const resolveOptionalFinanceContextForCurrentUser = cache(
+  async (
+    workspaceId = DEFAULT_FINANCE_WORKSPACE_ID
+  ): Promise<{
+    user: AuthUser | null;
+    context: FinanceAccessContextDTO | null;
+    deniedReason: string | null;
+  }> => {
+    try {
+      const { user, context } = await requireFinanceContext(
+        'finance.overview.view',
+        workspaceId
+      );
+      return { user, context, deniedReason: null };
+    } catch (err) {
+      if (err instanceof AuthError && err.status === 401) {
+        return { user: null, context: null, deniedReason: 'UNAUTHENTICATED' };
+      }
+      if (err instanceof AuthError && err.status === 403) {
+        return { user: null, context: null, deniedReason: err.message };
+      }
+      throw err;
     }
-    if (err instanceof AuthError && err.status === 403) {
-      return { user: null, context: null, deniedReason: err.message };
-    }
-    throw err;
   }
-}
+);

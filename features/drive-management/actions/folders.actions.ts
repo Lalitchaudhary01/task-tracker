@@ -1,8 +1,9 @@
 'use server';
 
 import { prisma } from '@/lib/prisma';
-import { getActionErrorMessage, requireAdmin } from '@/lib/rbac';
+import { getActionErrorMessage } from '@/lib/rbac';
 import type { ActionResult } from '@/types';
+import { requireDrivePortalPermission } from '../lib/authorization';
 import { recordDriveActivityLog } from '../lib/audit';
 import { getDriveStorageStatus } from '../lib/storage';
 import {
@@ -61,7 +62,7 @@ export async function listClientFolderTreeAction(rawInput: unknown): Promise<
   }>
 > {
   try {
-    await requireAdmin();
+    await requireDrivePortalPermission('drive.clients.manage');
     const parsed = listClientFoldersSchema.safeParse(rawInput);
     if (!parsed.success) {
       return { ok: false, error: 'Invalid folder query.' };
@@ -113,7 +114,7 @@ export async function createDriveFolderAction(
   rawInput: unknown
 ): Promise<ActionResult<{ folder: DriveFolderDTO }>> {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireDrivePortalPermission('drive.clients.manage');
     const parsed = createFolderSchema.safeParse(rawInput);
     if (!parsed.success) {
       return {
@@ -211,7 +212,7 @@ export async function renameDriveFolderAction(
   rawInput: unknown
 ): Promise<ActionResult<{ folders: DriveFolderDTO[] }>> {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireDrivePortalPermission('drive.clients.manage');
     const parsed = renameFolderSchema.safeParse(rawInput);
     if (!parsed.success) {
       return {
@@ -302,7 +303,7 @@ export async function archiveDriveFolderAction(
   rawInput: unknown
 ): Promise<ActionResult<{ folderId: string; isArchived: boolean }>> {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireDrivePortalPermission('drive.clients.manage');
     const parsed = archiveFolderSchema.safeParse(rawInput);
     if (!parsed.success) {
       return { ok: false, error: 'Invalid folder archive request.' };
@@ -346,7 +347,7 @@ export async function moveDriveFolderAction(
   rawInput: unknown
 ): Promise<ActionResult<{ folders: DriveFolderDTO[] }>> {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireDrivePortalPermission('drive.clients.manage');
     const parsed = moveFolderSchema.safeParse(rawInput);
     if (!parsed.success) {
       return { ok: false, error: 'Invalid folder move parameters.' };
@@ -448,7 +449,7 @@ export async function deleteDriveFolderAction(
   rawInput: unknown
 ): Promise<ActionResult<{ deletedFolderId: string }>> {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireDrivePortalPermission('drive.clients.manage');
     const parsed = deleteFolderSchema.safeParse(rawInput);
     if (!parsed.success) {
       return { ok: false, error: 'Invalid folder deletion request.' };

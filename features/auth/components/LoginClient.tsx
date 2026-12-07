@@ -23,6 +23,7 @@ import {
   getAuthStatusAction,
   registerDepartmentUserAction,
   registerFirstAdminAction,
+  type AuthSessionStatus,
 } from '@/features/auth/actions/auth.actions';
 import type { LoginRole } from '@/types';
 import { cn } from '@/lib/utils';
@@ -81,19 +82,29 @@ const LOGIN_ROLES: Array<{
 function getSafeNextPath(): string {
   if (typeof window === 'undefined') return '/dashboard';
   const raw = new URLSearchParams(window.location.search).get('next');
-  if (raw && raw.startsWith('/dashboard')) {
+  if (
+    raw &&
+    (raw.startsWith('/dashboard') ||
+      raw.startsWith('/admin') ||
+      raw.startsWith('/finance') ||
+      raw.startsWith('/hr') ||
+      raw.startsWith('/analytics'))
+  ) {
     return raw;
   }
   return '/dashboard';
 }
 
-export function LoginClient() {
+export function LoginClient({
+  initialStatus,
+}: {
+  initialStatus?: AuthSessionStatus;
+} = {}) {
   const router = useRouter();
   const {
     authReady,
     isAuthenticated,
     loginWithCredentials,
-    refreshWorkspace,
     pushToast,
   } = useWorkspace();
 
@@ -108,8 +119,10 @@ export function LoginClient() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [successMessage, setSuccessMessage] = useState('');
-  const [setupMode, setSetupMode] = useState(false);
-  const [dbError, setDbError] = useState('');
+  const [setupMode, setSetupMode] = useState(() =>
+    Boolean(initialStatus && initialStatus.dbReady && !initialStatus.hasAnyUsers)
+  );
+  const [dbError, setDbError] = useState(() => initialStatus?.dbError ?? '');
 
   const supportsSelfSignUp = selectedRole !== 'Admin';
   const isDepartmentSignUp = !setupMode && supportsSelfSignUp && authMode === 'signup';
@@ -123,17 +136,18 @@ export function LoginClient() {
   useEffect(() => {
     const nextPath = getSafeNextPath();
     router.prefetch(nextPath);
+    if (initialStatus) return;
+
     let active = true;
     getAuthStatusAction()
-      .then(async (status) => {
+      .then((status) => {
         if (!active) return;
         if (!status.dbReady && status.dbError) {
           setDbError(status.dbError);
         } else {
           setDbError('');
           if (status.authenticated) {
-            await refreshWorkspace();
-            if (active) router.replace(nextPath);
+            router.replace(nextPath);
             return;
           }
           if (!status.hasAnyUsers) {
@@ -146,7 +160,7 @@ export function LoginClient() {
     return () => {
       active = false;
     };
-  }, [refreshWorkspace, router]);
+  }, [initialStatus, router]);
 
   const handleSelectRole = (role: LoginRole) => {
     setSelectedRole(role);
@@ -175,7 +189,6 @@ export function LoginClient() {
         setError(res.error);
         return;
       }
-      await refreshWorkspace();
       router.replace(getSafeNextPath());
       return;
     }

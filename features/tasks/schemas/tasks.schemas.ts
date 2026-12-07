@@ -20,6 +20,9 @@ export const taskAttachmentSchema = z.object({
   name: z.string().trim().min(1).max(260),
   size: z.string().max(64),
   type: z.string().max(120),
+  mimeType: z.string().max(160).optional(),
+  hasFile: z.boolean().optional(),
+  dataBase64: z.string().max(15_000_000).optional(),
   uploadedAt: z.string().max(32).optional(),
   uploadedBy: z.string().max(80).optional(),
 });
@@ -81,6 +84,8 @@ export const addTaskAttachmentSchema = z.object({
   name: z.string().trim().min(1).max(260),
   size: z.string().max(64),
   type: z.string().max(120),
+  mimeType: z.string().max(160).optional(),
+  dataBase64: z.string().max(15_000_000).optional(),
 });
 
 export const createNoteSchema = z.object({

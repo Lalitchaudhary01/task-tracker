@@ -373,13 +373,13 @@ test('Phase 5 schemas, admin guards, and zero NEXT_PUBLIC credential exposure ho
     true
   );
 
-  for (const rel of [
-    'features/drive-management/actions/shared-drives.actions.ts',
-    'features/drive-management/actions/security.actions.ts',
-    'app/api/drive/google/callback/route.ts',
-  ]) {
+  for (const [rel, guardFn] of [
+    ['features/drive-management/actions/shared-drives.actions.ts', 'requireDrivePortalPermission'],
+    ['features/drive-management/actions/security.actions.ts', 'requireDrivePortalPermission'],
+    ['app/api/drive/google/callback/route.ts', 'requireAdmin'],
+  ] as const) {
     const content = fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
-    assert.equal(content.includes('requireAdmin'), true, `${rel} must requireAdmin`);
+    assert.equal(content.includes(guardFn), true, `${rel} must call ${guardFn}`);
     assert.equal(
       content.includes('NEXT_PUBLIC_GOOGLE'),
       false,

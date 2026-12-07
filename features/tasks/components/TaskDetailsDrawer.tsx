@@ -21,8 +21,16 @@ import { TaskInlineComments } from './TaskInlineComments';
 import { useWorkspace } from '@/features/providers';
 import { canDeleteTaskItem, canEditTaskItem, isSelfAssignedTask } from '@/lib/auth-client';
 import { todayYmdLocal } from '@/lib/domain-helpers';
-import { Priority, TaskStatus } from '@/types';
+import { Attachment, Priority, TaskStatus } from '@/types';
 import { formatShortDate, formatTimestamp, isTaskOverdue } from '@/lib/utils';
+import {
+  isBlockedAttachmentExtension,
+  MAX_TASK_ATTACHMENT_BYTES,
+} from '../lib/attachments';
+import {
+  TaskAttachmentPreviewModal,
+  TaskAttachmentRowActions,
+} from './TaskAttachmentPreviewModal';
 
 const STATUSES: TaskStatus[] = [
   'Todo',
@@ -55,6 +63,9 @@ export function TaskDetailsDrawer() {
   } = useWorkspace();
 
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [previewAttachment, setPreviewAttachment] =
+    useState<Attachment | null>(null);
+  const [uploadingAttachment, setUploadingAttachment] = useState(false);
 
   const task = tasks.find((t) => t.id === selectedTaskId) ?? null;
   const project = task ? getProjectById(task.projectId) : undefined;
@@ -74,30 +85,57 @@ export function TaskDetailsDrawer() {
   const handleAttachFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!task || !e.target.files?.length || permissions.isReadOnly) return;
     const file = e.target.files[0];
-    const size =
-      file.size > 1024 * 1024
-        ? `${(file.size / (1024 * 1024)).toFixed(1)} MB`
-        : `${Math.max(1, Math.round(file.size / 1024))} KB`;
-    const type = file.name.split('.').pop()?.toUpperCase() || 'FILE';
-
-    const res = await fetch(`/api/tasks/${task.id}/attachments`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'same-origin',
-      body: JSON.stringify({ name: file.name, size, type }),
-    });
     e.target.value = '';
-    if (!res.ok) {
-      const err = (await res.json().catch(() => ({}))) as { error?: string };
+
+    if (isBlockedAttachmentExtension(file.name)) {
       pushToast({
-        title: 'Attachment blocked',
-        description: err.error || 'Unable to upload attachment.',
+        title: 'File blocked',
+        description: `Unsupported or unsafe file type: "${file.name}".`,
         variant: 'danger',
       });
       return;
     }
-    await refreshWorkspace();
-    pushToast({ title: `Attached ${file.name}`, variant: 'success' });
+    if (file.size <= 0) {
+      pushToast({
+        title: 'Empty file',
+        description: `"${file.name}" is empty and cannot be uploaded.`,
+        variant: 'danger',
+      });
+      return;
+    }
+    if (file.size > MAX_TASK_ATTACHMENT_BYTES) {
+      pushToast({
+        title: 'File too large',
+        description: `"${file.name}" exceeds the 10 MB per-attachment limit.`,
+        variant: 'danger',
+      });
+      return;
+    }
+
+    setUploadingAttachment(true);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+
+      const res = await fetch(`/api/tasks/${task.id}/attachments`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        body: formData,
+      });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        pushToast({
+          title: 'Attachment blocked',
+          description: err.error || 'Unable to upload attachment.',
+          variant: 'danger',
+        });
+        return;
+      }
+      await refreshWorkspace();
+      pushToast({ title: `Attached ${file.name}`, variant: 'success' });
+    } finally {
+      setUploadingAttachment(false);
+    }
   };
 
   return (
@@ -332,9 +370,10 @@ export function TaskDetailsDrawer() {
                 {!permissions.isReadOnly && (
                   <label className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50">
                     <Upload className="h-3 w-3 text-[#635BDB]" />
-                    Add File
+                    {uploadingAttachment ? 'Uploading...' : 'Add File'}
                     <input
                       type="file"
+                      disabled={uploadingAttachment}
                       onChange={handleAttachFile}
                       className="sr-only"
                     />
@@ -348,14 +387,36 @@ export function TaskDetailsDrawer() {
                   {task.attachments.map((att) => (
                     <div
                       key={att.id}
-                      className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs"
+                      className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs"
                     >
-                      <span className="font-medium text-slate-700 truncate">
-                        {att.name}
-                      </span>
-                      <span className="text-slate-400 shrink-0 ml-2">
-                        {att.type} · {att.size}
-                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="font-medium text-slate-700 truncate">
+                          {att.name}
+                        </p>
+                        <div className="mt-0.5 flex items-center gap-2 text-[11px] text-slate-400">
+                          <span>
+                            {att.type} · {att.size}
+                          </span>
+                          {!att.hasFile && !att.dataBase64 && (
+                            <span className="rounded bg-amber-50 px-1.5 py-0.2 text-[10px] font-medium text-amber-700 border border-amber-200">
+                              Re-upload to view/download
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <TaskAttachmentRowActions
+                        attachment={att}
+                        taskId={task.id}
+                        onView={setPreviewAttachment}
+                        onDownloadUnavailable={() =>
+                          pushToast({
+                            title: 'File preview unavailable',
+                            description:
+                              'This older attachment only saved filename metadata. Re-upload the document to enable preview and download.',
+                            variant: 'default',
+                          })
+                        }
+                      />
                     </div>
                   ))}
                 </div>
@@ -410,6 +471,12 @@ export function TaskDetailsDrawer() {
           noteLabel=""
         />
       )}
+
+      <TaskAttachmentPreviewModal
+        attachment={previewAttachment}
+        taskId={task?.id}
+        onClose={() => setPreviewAttachment(null)}
+      />
     </>
   );
 }

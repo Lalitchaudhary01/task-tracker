@@ -1,12 +1,9 @@
 'use client';
 
 import React from 'react';
-import Link from 'next/link';
-import { usePathname } from 'next/navigation';
 import { CloudOff, Cloud, RefreshCw } from 'lucide-react';
 import { PageHeader } from '@/components/common/PageHeader';
 import { cn } from '@/lib/utils';
-import { DRIVE_MANAGEMENT_ROUTES } from '../constants';
 import type { DriveIntegrationStatusDTO } from '../types';
 
 interface DriveSectionHeaderProps {
@@ -26,8 +23,6 @@ export function DriveSectionHeader({
   refreshing = false,
   actions,
 }: DriveSectionHeaderProps) {
-  const pathname = usePathname();
-
   return (
     <div className="space-y-4">
       <PageHeader
@@ -69,30 +64,6 @@ export function DriveSectionHeader({
           </div>
         }
       />
-
-      {/* Horizontal Drive Management Sub-Navigation */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-        {DRIVE_MANAGEMENT_ROUTES.map((route) => {
-          const active =
-            route.href === '/admin/drive-management'
-              ? pathname === route.href
-              : pathname === route.href || pathname.startsWith(`${route.href}/`);
-          return (
-            <Link
-              key={route.key}
-              href={route.href}
-              className={cn(
-                'inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer',
-                active
-                  ? 'border-[#635BDB]/30 bg-indigo-50 text-[#5249C9]'
-                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-slate-900'
-              )}
-            >
-              <span>{route.label}</span>
-            </Link>
-          );
-        })}
-      </div>
     </div>
   );
 }

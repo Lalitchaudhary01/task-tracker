@@ -6,3 +6,4 @@ export * from './history.actions';
 export * from './recovery.actions';
 export * from './migration.actions';
 export * from './security.actions';
+export * from './totp.actions';

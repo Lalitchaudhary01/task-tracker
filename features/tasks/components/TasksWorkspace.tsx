@@ -36,10 +36,16 @@ import { UserAvatar } from '@/components/common/UserAvatar';
 import { EmptyState } from '@/components/common/EmptyState';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { PanelLoadingFallback } from '@/components/common/LazyFallback';
-import { TaskInlineComments } from './TaskInlineComments';
-import { TaskNotepad } from './TaskNotepad';
 import { getMyDaySummaryAction, type MyDaySummaryDTO } from '../actions/planner.actions';
 
+const TaskInlineComments = dynamic(
+  () => import('./TaskInlineComments').then((m) => m.TaskInlineComments),
+  { ssr: false }
+);
+const TaskNotepad = dynamic(
+  () => import('./TaskNotepad').then((m) => m.TaskNotepad),
+  { ssr: false, loading: () => <PanelLoadingFallback /> }
+);
 const TaskKanbanBoard = dynamic(
   () => import('./TaskKanbanBoard').then((m) => m.TaskKanbanBoard),
   { ssr: false, loading: () => <PanelLoadingFallback /> }
@@ -138,6 +144,17 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
     if (!onlyMine) return tasks;
     return tasks.filter((t) => t.assigneeId === currentUserId);
   }, [tasks, onlyMine, currentUserId]);
+
+  const notesByTaskId = useMemo(() => {
+    const map = new Map<string, (typeof notes)[number][]>();
+    for (const n of notes) {
+      if (!n.taskId || !(n.content.trim() || n.title.trim())) continue;
+      const list = map.get(n.taskId);
+      if (list) list.push(n);
+      else map.set(n.taskId, [n]);
+    }
+    return map;
+  }, [notes]);
 
   const filteredTasks = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -751,11 +768,7 @@ export function TasksWorkspace({ onlyMine = false }: TasksWorkspaceProps) {
                         const canStatus = canChangeStatusFor(task);
                         const canEditThisTask = canEditTaskItem(currentMember, task);
                         const canDeleteThisTask = canDeleteTaskItem(currentMember, task);
-                        const taskNotes = notes.filter(
-                          (n) =>
-                            n.taskId === task.id &&
-                            Boolean(n.content.trim() || n.title.trim())
-                        );
+                        const taskNotes = notesByTaskId.get(task.id) ?? [];
                         const latestNote = taskNotes[0];
                         const latestNoteAuthor = latestNote
                           ? getMemberById(latestNote.authorId)

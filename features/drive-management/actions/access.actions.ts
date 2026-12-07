@@ -1,9 +1,13 @@
 'use server';
 
 import { prisma } from '@/lib/prisma';
-import { getActionErrorMessage, requireAdmin } from '@/lib/rbac';
+import { getActionErrorMessage } from '@/lib/rbac';
 import type { ActionResult } from '@/types';
-import { recordDriveActivityLog } from '../lib/audit';
+import { requireDrivePortalPermission } from '../lib/authorization';
+import {
+  recordDriveActivityLog,
+  recordDriveActivityLogsBatch,
+} from '../lib/audit';
 import {
   assignFolderPermissionSchema,
   bulkAssignPermissionsSchema,
@@ -50,7 +54,7 @@ export async function listAccessManagementDataAction(
   rawInput?: unknown
 ): Promise<ActionResult<DriveAccessManagementDataDTO>> {
   try {
-    await requireAdmin();
+    await requireDrivePortalPermission('drive.access.manage');
     const parsed = listAccessAssignmentsSchema.safeParse(rawInput ?? {});
     if (!parsed.success) {
       return { ok: false, error: 'Invalid Access Management filter parameters.' };
@@ -303,7 +307,7 @@ export async function assignFolderPermissionAction(
   rawInput: unknown
 ): Promise<ActionResult<{ assignedCount: number; googleSyncStatus?: string; googleSyncWarning?: string }>> {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireDrivePortalPermission('drive.access.manage');
     const parsed = assignFolderPermissionSchema.safeParse(rawInput);
     if (!parsed.success) {
       return {
@@ -375,12 +379,20 @@ export async function assignFolderPermissionAction(
       previousPermissions: Record<string, unknown> | null;
     }> = [];
 
+    const existingPerms = await prisma.driveFolderPermission.findMany({
+      where: {
+        folderId: { in: validFolders.map((f) => f.id) },
+        userId,
+      },
+    });
+    const existingByFolderId = new Map(
+      existingPerms.map((p) => [p.folderId, p])
+    );
+
     const upsertedIds: string[] = [];
     await prisma.$transaction(async (tx) => {
       for (const folder of validFolders) {
-        const existing = await tx.driveFolderPermission.findUnique({
-          where: { folderId_userId: { folderId: folder.id, userId } },
-        });
+        const existing = existingByFolderId.get(folder.id) ?? null;
 
         auditPayloads.push({
           folderId: folder.id,
@@ -450,8 +462,8 @@ export async function assignFolderPermissionAction(
       }
     }
 
-    for (const item of auditPayloads) {
-      await recordDriveActivityLog({
+    await recordDriveActivityLogsBatch(
+      auditPayloads.map((item) => ({
         workspaceId: WORKSPACE_ID,
         actorId: admin.id,
         action: item.isUpdate ? 'PERMISSION_UPDATED' : 'PERMISSION_GRANTED',
@@ -469,8 +481,8 @@ export async function assignFolderPermissionAction(
             expiresAt: expiryDate?.toISOString() ?? null,
           },
         },
-      });
-    }
+      }))
+    );
 
     return {
       ok: true,
@@ -496,7 +508,7 @@ export async function bulkAssignPermissionsAction(
   rawInput: unknown
 ): Promise<ActionResult<{ totalAssignedPairs: number }>> {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireDrivePortalPermission('drive.access.manage');
     const parsed = bulkAssignPermissionsSchema.safeParse(rawInput);
     if (!parsed.success) {
       return {
@@ -560,10 +572,17 @@ export async function bulkAssignPermissionsAction(
       }
     });
 
-    // Record each affected employee-folder assignment separately in audit logs
+    // Record all affected employee-folder assignments in a single sanitized batch
+    const newPermSnapshot = {
+      ...capabilities,
+      inheritChildren,
+      isOverride,
+      expiresAt: expiryDate?.toISOString() ?? null,
+    };
+    const batchLogs: Parameters<typeof recordDriveActivityLogsBatch>[0] = [];
     for (const user of users) {
       for (const folder of folders) {
-        await recordDriveActivityLog({
+        batchLogs.push({
           workspaceId: WORKSPACE_ID,
           actorId: admin.id,
           action: 'BULK_PERMISSION_ASSIGNED',
@@ -573,16 +592,12 @@ export async function bulkAssignPermissionsAction(
           metadata: {
             affectedUserId: user.id,
             affectedUserName: user.name,
-            newPermissions: {
-              ...capabilities,
-              inheritChildren,
-              isOverride,
-              expiresAt: expiryDate?.toISOString() ?? null,
-            },
+            newPermissions: newPermSnapshot,
           },
         });
       }
     }
+    await recordDriveActivityLogsBatch(batchLogs);
 
     return { ok: true, data: { totalAssignedPairs: users.length * folders.length } };
   } catch (err) {
@@ -597,7 +612,7 @@ export async function revokeFolderPermissionAction(
   rawInput: unknown
 ): Promise<ActionResult<{ permissionId: string; googleSyncWarning?: string }>> {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireDrivePortalPermission('drive.access.manage');
     const parsed = revokeFolderPermissionSchema.safeParse(rawInput);
     if (!parsed.success) {
       return { ok: false, error: 'Invalid revocation request.' };
@@ -670,7 +685,7 @@ export async function listPermissionMatrixRowsAction(): Promise<
   ActionResult<{ rows: DrivePermissionMatrixRowDTO[] }>
 > {
   try {
-    await requireAdmin();
+    await requireDrivePortalPermission('drive.access.manage');
     const now = new Date();
 
     const [permRows, allFolders] = await Promise.all([

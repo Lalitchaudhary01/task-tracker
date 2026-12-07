@@ -12,6 +12,7 @@ import {
   canAccessProject,
   getActionErrorMessage,
   invalidateAuthCache,
+  isUserAssignable,
   requirePermission,
 } from '@/lib/rbac';
 import { serializeProject } from '@/lib/serializers';
@@ -58,6 +59,26 @@ async function resolveOperationalProjectMemberIds(
     result.unshift(ownerId);
   }
   return Array.from(new Set(result));
+}
+
+async function findInactiveOrMissingUserError(
+  userIds: string[],
+  errorMessage: string
+): Promise<string | null> {
+  const uniqueIds = Array.from(new Set(userIds.filter(Boolean)));
+  if (uniqueIds.length === 0) return null;
+
+  const users = await prisma.user.findMany({
+    where: { id: { in: uniqueIds } },
+    select: { id: true, status: true, deletedAt: true },
+  });
+  const byId = new Map(users.map((u) => [u.id, u]));
+  for (const id of uniqueIds) {
+    if (!isUserAssignable(byId.get(id))) {
+      return errorMessage;
+    }
+  }
+  return null;
 }
 
 export async function createProjectAction(
@@ -115,6 +136,22 @@ export async function createProjectAction(
     }
 
     const ownerId = input.ownerId || user.id;
+    const ownerError = await findInactiveOrMissingUserError(
+      [ownerId],
+      'Project owner must be an active employee account.'
+    );
+    if (ownerError) {
+      return { ok: false, error: ownerError };
+    }
+
+    const memberValidationError = await findInactiveOrMissingUserError(
+      input.memberIds,
+      'Only active employees can be assigned to a new project.'
+    );
+    if (memberValidationError) {
+      return { ok: false, error: memberValidationError };
+    }
+
     const memberIds = await resolveOperationalProjectMemberIds(
       ownerId,
       input.memberIds
@@ -258,6 +295,33 @@ export async function updateProjectAction(
     }
 
     const nextOwnerId = updates.ownerId ?? existing.ownerId;
+    if (updates.ownerId !== undefined && updates.ownerId !== existing.ownerId) {
+      const ownerError = await findInactiveOrMissingUserError(
+        [updates.ownerId],
+        'New project owner must be an active employee account.'
+      );
+      if (ownerError) {
+        return { ok: false, error: ownerError };
+      }
+    }
+
+    if (updates.memberIds !== undefined) {
+      const existingMemberSet = new Set([
+        existing.ownerId,
+        ...existing.members.map((m) => m.userId),
+      ]);
+      const newlyAddedMemberIds = updates.memberIds.filter(
+        (id) => !existingMemberSet.has(id)
+      );
+      const memberError = await findInactiveOrMissingUserError(
+        newlyAddedMemberIds,
+        'Inactive or deleted employees cannot be newly added to a project.'
+      );
+      if (memberError) {
+        return { ok: false, error: memberError };
+      }
+    }
+
     const nextMemberIds =
       updates.memberIds !== undefined
         ? await resolveOperationalProjectMemberIds(nextOwnerId, updates.memberIds)
@@ -420,10 +484,21 @@ export async function addProjectMemberAction(
 
     const targetUser = await prisma.user.findUnique({
       where: { id: userId },
-      select: { role: { select: { isAdmin: true, name: true } } },
+      select: {
+        id: true,
+        status: true,
+        deletedAt: true,
+        role: { select: { isAdmin: true, name: true } },
+      },
     });
     if (!targetUser) {
       return { ok: false, error: 'User not found.' };
+    }
+    if (!isUserAssignable(targetUser)) {
+      return {
+        ok: false,
+        error: 'Inactive or deleted employees cannot be added to a project.',
+      };
     }
     if (targetUser.role.isAdmin || targetUser.role.name === 'ADMIN') {
       return {

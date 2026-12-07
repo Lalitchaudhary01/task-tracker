@@ -1,0 +1,190 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { getRecentPerfSamples, measurePerf } from '@/lib/perf';
+import {
+  hydrateAuthUserFromDbRow,
+  invalidateAuthCache,
+  loadAuthUserById,
+  setAuthCache,
+} from '@/lib/rbac';
+import {
+  checkLoginThrottle,
+  clearLoginThrottle,
+  recordLoginFailure,
+  resetInMemoryLoginThrottleForTests,
+} from '@/features/auth/lib/rate-limit';
+
+test('Architecture enforces zero Redis, Upstash, or Prisma Accelerate integrations', () => {
+  const forbiddenPattern = /UPSTASH_REDIS|RATE_LIMIT_REDIS|redis-rest|@upstash\/redis|ioredis|@prisma\/extension-accelerate/;
+  const scanRoots = ['lib', 'features/auth', 'features/providers', 'features/business-analytics', 'app'];
+  const hits: string[] = [];
+
+  const walk = (dir: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name !== '__tests__') walk(full);
+      } else if (entry.name.endsWith('.ts') || entry.name.endsWith('.tsx')) {
+        const txt = fs.readFileSync(full, 'utf8');
+        if (forbiddenPattern.test(txt)) {
+          hits.push(path.relative(process.cwd(), full));
+        }
+      }
+    }
+  };
+
+  for (const rel of scanRoots) walk(path.join(process.cwd(), rel));
+  assert.deepEqual(hits, [], `Unexpected Redis/external cache references: ${hits.join(', ')}`);
+  assert.equal(fs.existsSync(path.join(process.cwd(), 'lib/cache.ts')), false);
+});
+
+test('Pure Next.js + PostgreSQL login throttle operates without Redis', async () => {
+  resetInMemoryLoginThrottleForTests();
+  const status = await checkLoginThrottle('perf@arthovista.in', 'fp-1');
+  assert.equal(status.allowed, true);
+  assert.equal(status.backend, 'memory');
+
+  for (let i = 0; i < 8; i++) {
+    await recordLoginFailure('perf@arthovista.in', 'fp-1');
+  }
+  const blocked = await checkLoginThrottle('perf@arthovista.in', 'fp-1');
+  assert.equal(blocked.allowed, false);
+
+  await clearLoginThrottle('perf@arthovista.in', 'fp-1');
+  const cleared = await checkLoginThrottle('perf@arthovista.in', 'fp-1');
+  assert.equal(cleared.allowed, true);
+});
+
+test('Request-scoped React.cache deduplication is wired across workspace loaders and analytics defaults', () => {
+  const loaderSrc = fs.readFileSync(
+    path.join(process.cwd(), 'lib/workspace-loader.ts'),
+    'utf8'
+  );
+  assert.ok(loaderSrc.includes("from 'react'"));
+  assert.ok(/\bcache\s*\(/.test(loaderSrc));
+  assert.equal(loaderSrc.includes('lib/cache'), false);
+
+  const analyticsDefaultsSrc = fs.readFileSync(
+    path.join(
+      process.cwd(),
+      'features/business-analytics/services/analytics-workspace.service.ts'
+    ),
+    'utf8'
+  );
+  assert.ok(analyticsDefaultsSrc.includes("from 'react'"));
+  assert.ok(/\bcache\s*\(/.test(analyticsDefaultsSrc));
+  assert.equal(analyticsDefaultsSrc.includes('lib/cache'), false);
+});
+
+test('Perf monitor records timing samples safely without swallowing errors', async () => {
+  const val = await measurePerf('test:fast_op', async () => 42, 'action');
+  assert.equal(val, 42);
+
+  await assert.rejects(() =>
+    measurePerf(
+      'test:failing_op',
+      async () => {
+        throw new Error('boom');
+      },
+      'query'
+    )
+  );
+
+  const samples = getRecentPerfSamples();
+  assert.ok(samples.some((s) => s.operation === 'test:fast_op' && s.ok === true));
+  assert.ok(samples.some((s) => s.operation === 'test:failing_op' && s.ok === false));
+});
+
+test('Auth hydration and warm cache prevent duplicate user lookups on login', async () => {
+  const authUser = hydrateAuthUserFromDbRow(
+    {
+      id: 'u-perf-test',
+      workspaceId: 'ws-1',
+      name: 'Perf User',
+      email: 'perf@arthovista.in',
+      loginRole: 'Admin',
+      roleTitle: 'Administrator',
+      roleId: 'role-admin',
+      departmentId: 'dept-admin',
+      teamId: null,
+      managerId: null,
+      teamLeadId: null,
+      employeeCode: 'AV-999',
+      employmentType: 'FULL_TIME',
+      phone: '',
+      onboardingStatus: 'COMPLETED',
+      offboardedAt: null,
+      deletedAt: null,
+      tokenVersion: 2,
+      status: 'ACTIVE',
+      availability: 'Available',
+      avatarColor: '#635BDB',
+      initials: 'PU',
+      location: 'India',
+      joinedDate: '2026-01-01',
+      bio: '',
+      role: {
+        name: 'ADMIN',
+        isAdmin: true,
+        isSystem: true,
+        rolePermissions: [{ permission: { key: 'users.view' } }],
+      },
+      department: { name: 'Admin' },
+    },
+    {
+      memberProjectIds: new Set(),
+      ownedProjectIds: new Set(),
+      assignedTaskProjectIds: new Set(),
+      directLeadReportIds: new Set(),
+      directManagerReportIds: new Set(),
+    }
+  );
+
+  invalidateAuthCache(authUser.id);
+  setAuthCache(authUser);
+  const warmHit = await loadAuthUserById(authUser.id);
+  assert.equal(warmHit?.id, authUser.id);
+  assert.equal(warmHit?.workspaceId, 'ws-1');
+  assert.equal(warmHit?.isAdmin, true);
+  invalidateAuthCache(authUser.id);
+});
+
+test('Root layout isolates WorkspaceProvider away from non-dashboard portals', () => {
+  const read = (rel: string) =>
+    fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+
+  const rootLayout = read('app/layout.tsx');
+  assert.equal(rootLayout.includes('WorkspaceProvider'), false);
+  assert.ok(rootLayout.includes('ToastProvider'));
+
+  const dashboardLayout = read('app/dashboard/layout.tsx');
+  assert.ok(dashboardLayout.includes('loadWorkspaceBundleForUser'));
+  assert.ok(dashboardLayout.includes('WorkspaceProvider'));
+
+  const hrLayout = read('app/hr/layout.tsx');
+  assert.ok(hrLayout.includes('loadHrWorkspaceReferenceBundle'));
+  assert.ok(hrLayout.includes('WorkspaceProvider'));
+
+  const financeLayout = read('features/finance/components/layout/FinanceLayout.tsx');
+  assert.equal(financeLayout.includes('useWorkspace('), false);
+  assert.ok(financeLayout.includes('logoutAction'));
+
+  const analyticsLayout = read(
+    'features/business-analytics/components/AnalyticsPortalLayout.tsx'
+  );
+  assert.equal(analyticsLayout.includes('useWorkspace('), false);
+  assert.ok(analyticsLayout.includes('logoutAction'));
+  assert.ok(analyticsLayout.includes('useWorkspaceToasts'));
+
+  for (const driveFile of [
+    'features/drive-management/components/DriveAccessManagementClient.tsx',
+    'features/drive-management/components/DriveOverviewClient.tsx',
+    'features/drive-management/components/DriveClientsClient.tsx',
+    'features/drive-management/components/MyDriveClient.tsx',
+    'features/drive-management/components/DriveFoldersDocumentsClient.tsx',
+  ]) {
+    assert.equal(read(driveFile).includes('useWorkspace('), false);
+  }
+});

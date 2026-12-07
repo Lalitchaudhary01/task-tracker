@@ -12,6 +12,9 @@ export function hasClientPermission(
 ): boolean {
   if (!user) return false;
   if (user.isAdminRole || user.systemRole === 'ADMIN') return true;
+  if (permission.startsWith('hr.')) {
+    return Boolean(user.permissions?.includes(permission));
+  }
   return Boolean(user.permissions?.includes(permission));
 }
 
@@ -62,7 +65,10 @@ export function isRouteAllowedForUser(
     pathname.startsWith('/dashboard/notifications') ||
     pathname.startsWith('/dashboard/profile') ||
     pathname.startsWith('/dashboard/passwords') ||
-    pathname.startsWith('/dashboard/my-drive')
+    pathname.startsWith('/dashboard/my-drive') ||
+    pathname.startsWith('/dashboard/my-documents') ||
+    pathname.startsWith('/dashboard/my-onboarding') ||
+    pathname.startsWith('/dashboard/my-training')
   ) {
     return true;
   }
@@ -75,8 +81,100 @@ export function isRouteAllowedForUser(
   if (pathname.startsWith('/dashboard/audit-logs')) {
     return false; // ADMIN only
   }
+  if (pathname.startsWith('/hr/documents')) {
+    return (
+      hasClientPermission(user, 'hr.view') &&
+      hasAnyClientPermission(user, [
+        'hr.documents.view',
+        'hr.documents.upload',
+        'hr.documents.verify',
+        'hr.documents.archive',
+        'hr.documents.manage',
+      ])
+    );
+  }
+  if (pathname.startsWith('/hr/offboarding')) {
+    return (
+      hasClientPermission(user, 'hr.view') &&
+      hasAnyClientPermission(user, [
+        'hr.offboarding.view',
+        'hr.offboarding.create',
+        'hr.offboarding.manage',
+        'hr.offboarding.approve',
+        'hr.offboarding.complete',
+      ])
+    );
+  }
+  if (pathname.startsWith('/hr/onboarding')) {
+    return (
+      hasClientPermission(user, 'hr.view') &&
+      hasAnyClientPermission(user, [
+        'hr.onboarding.view',
+        'hr.onboarding.manage',
+        'hr.onboarding.assign',
+        'hr.onboarding.complete',
+      ])
+    );
+  }
+  if (pathname.startsWith('/hr/training')) {
+    return (
+      hasClientPermission(user, 'hr.view') &&
+      hasAnyClientPermission(user, [
+        'hr.training.view',
+        'hr.training.manage',
+        'hr.training.assign',
+        'hr.training.complete',
+      ])
+    );
+  }
+  if (pathname.startsWith('/hr')) {
+    return hasClientPermission(user, 'hr.view');
+  }
+  if (
+    pathname.startsWith('/admin/drive-management/clients') ||
+    pathname.startsWith('/admin/drive-management/folders')
+  ) {
+    return (
+      hasClientPermission(user, 'drive.portal.view') &&
+      hasClientPermission(user, 'drive.clients.manage')
+    );
+  }
+  if (
+    pathname.startsWith('/admin/drive-management/access') ||
+    pathname.startsWith('/admin/drive-management/permissions') ||
+    pathname.startsWith('/admin/drive-management/team')
+  ) {
+    return (
+      hasClientPermission(user, 'drive.portal.view') &&
+      hasClientPermission(user, 'drive.access.manage')
+    );
+  }
+  if (pathname.startsWith('/admin/drive-management/requests')) {
+    return (
+      hasClientPermission(user, 'drive.portal.view') &&
+      hasClientPermission(user, 'drive.requests.review')
+    );
+  }
+  if (pathname.startsWith('/admin/drive-management/shared-drives')) {
+    return (
+      hasClientPermission(user, 'drive.portal.view') &&
+      hasClientPermission(user, 'drive.shared_drives.manage')
+    );
+  }
+  if (
+    pathname.startsWith('/admin/drive-management/activity') ||
+    pathname.startsWith('/admin/drive-management/security')
+  ) {
+    return (
+      hasClientPermission(user, 'drive.portal.view') &&
+      hasClientPermission(user, 'drive.security.view')
+    );
+  }
+  if (pathname.startsWith('/admin/drive-management')) {
+    return hasClientPermission(user, 'drive.portal.view');
+  }
   if (pathname.startsWith('/admin')) {
-    return false; // Admin Panel & Drive Management routes require ADMIN authority by default
+    return false; // Other /admin/* routes require ADMIN authority by default
   }
   if (pathname.startsWith('/finance')) {
     return false; // Finance routes enforce dedicated FinanceModuleAccess authorization
@@ -89,6 +187,87 @@ export function isRouteAllowedForUser(
   }
   if (pathname.startsWith('/dashboard/reports')) {
     return hasAnyClientPermission(user, ['analytics.view', 'analytics.team_view']);
+  }
+  if (pathname.startsWith('/analytics/revenue')) {
+    return (
+      hasClientPermission(user, 'analytics.portal.view') &&
+      hasClientPermission(user, 'analytics.revenue.view')
+    );
+  }
+  if (pathname.startsWith('/analytics/sales')) {
+    return (
+      hasClientPermission(user, 'analytics.portal.view') &&
+      hasClientPermission(user, 'analytics.sales.view')
+    );
+  }
+  if (pathname.startsWith('/analytics/marketing')) {
+    return (
+      hasClientPermission(user, 'analytics.portal.view') &&
+      hasClientPermission(user, 'analytics.marketing.view')
+    );
+  }
+  if (pathname.startsWith('/analytics/employees')) {
+    return (
+      hasClientPermission(user, 'analytics.portal.view') &&
+      hasClientPermission(user, 'analytics.employee.view')
+    );
+  }
+  if (pathname.startsWith('/analytics/services')) {
+    return (
+      hasClientPermission(user, 'analytics.portal.view') &&
+      hasClientPermission(user, 'analytics.service.view')
+    );
+  }
+  if (pathname.startsWith('/analytics/collections')) {
+    return (
+      hasClientPermission(user, 'analytics.portal.view') &&
+      hasClientPermission(user, 'analytics.collections.view')
+    );
+  }
+  if (pathname.startsWith('/analytics/operations')) {
+    return (
+      hasClientPermission(user, 'analytics.portal.view') &&
+      hasClientPermission(user, 'analytics.operations.view')
+    );
+  }
+  if (pathname.startsWith('/analytics/partners')) {
+    return (
+      hasClientPermission(user, 'analytics.portal.view') &&
+      hasClientPermission(user, 'analytics.partner.view')
+    );
+  }
+  if (pathname.startsWith('/analytics/reports')) {
+    return (
+      hasClientPermission(user, 'analytics.portal.view') &&
+      hasClientPermission(user, 'analytics.reports.view')
+    );
+  }
+  if (pathname.startsWith('/analytics/custom-reports')) {
+    return (
+      hasClientPermission(user, 'analytics.portal.view') &&
+      hasClientPermission(user, 'analytics.reports.manage')
+    );
+  }
+  if (pathname.startsWith('/analytics/scheduled-reports')) {
+    return (
+      hasClientPermission(user, 'analytics.portal.view') &&
+      hasClientPermission(user, 'analytics.schedules.view')
+    );
+  }
+  if (pathname.startsWith('/analytics/goals')) {
+    return (
+      hasClientPermission(user, 'analytics.portal.view') &&
+      hasClientPermission(user, 'analytics.goals.manage')
+    );
+  }
+  if (pathname.startsWith('/analytics/settings')) {
+    return (
+      hasClientPermission(user, 'analytics.portal.view') &&
+      hasClientPermission(user, 'analytics.settings.manage')
+    );
+  }
+  if (pathname.startsWith('/analytics')) {
+    return hasClientPermission(user, 'analytics.portal.view');
   }
   if (pathname.startsWith('/dashboard/team')) {
     return hasClientPermission(user, 'users.view');

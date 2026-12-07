@@ -59,3 +59,30 @@ export interface DriveOverviewDataDTO {
   securityWarnings: DriveSecurityWarningDTO[];
   folderAccessSummary: DriveFolderAccessSummaryDTO[];
 }
+
+export type DrivePermissionKey =
+  | 'drive.portal.view'
+  | 'drive.clients.manage'
+  | 'drive.access.manage'
+  | 'drive.requests.review'
+  | 'drive.shared_drives.manage'
+  | 'drive.security.view';
+
+export interface DrivePortalAccessContextDTO {
+  userId: string;
+  userName: string;
+  userEmail: string;
+  userInitials: string;
+  avatarColor: string;
+  systemRole: string;
+  isMainAdmin: boolean;
+  workspaceId: string;
+  workspaceName: string;
+  grantedPermissions: DrivePermissionKey[];
+  canViewPortal: boolean;
+  canManageClients: boolean;
+  canManageAccess: boolean;
+  canReviewRequests: boolean;
+  canManageSharedDrives: boolean;
+  canViewSecurity: boolean;
+}

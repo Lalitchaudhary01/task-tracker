@@ -348,7 +348,7 @@ test('Final 18-point end-to-end Security Review boundaries hold across engine, a
     path.join(process.cwd(), 'features/drive-management/actions/reports.actions.ts'),
     'utf8'
   );
-  assert.equal(reportsSrc.includes('requireAdmin'), true);
+  assert.equal(reportsSrc.includes('requireDrivePortalPermission'), true);
 
   // Verify no public storage dir allowed and zero client secret leakage
   const publicStorage = getDriveStorageStatus({

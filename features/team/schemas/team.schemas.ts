@@ -13,21 +13,39 @@ export const createTeamMemberSchema = z.object({
   roleTitle: z.string().trim().min(1, 'Role title is required.').max(120),
   systemRole: z.string().trim().max(80).optional(),
   roleId: z.string().trim().max(80).optional(),
-  department: z
-    .enum(['Admin', 'IT', 'Marketing', 'Operation', 'Backend', 'Finance'])
-    .optional(),
+  department: z.string().trim().min(1).max(80).optional(),
   departmentId: z.string().trim().max(80).optional(),
   loginRole: z
     .enum(['Admin', 'IT', 'Marketing', 'Operation', 'Backend', 'Finance'])
     .optional(),
   availability: z
-    .enum(['Available', 'In Focus', 'In Meeting', 'On Leave'])
+    .enum(['Available', 'In Meeting', 'Focus Mode', 'On Leave'])
     .optional(),
   location: z.string().trim().max(120).optional(),
   bio: z.string().trim().max(500).optional(),
   teamId: z.string().trim().max(80).nullable().optional(),
   managerId: z.string().trim().max(80).nullable().optional(),
   teamLeadId: z.string().trim().max(80).nullable().optional(),
+  employeeCode: z
+    .string()
+    .trim()
+    .max(40)
+    .regex(/^[A-Za-z0-9_-]*$/, 'Invalid employee code format.')
+    .nullable()
+    .optional(),
+  employmentType: z
+    .enum(['FULL_TIME', 'PART_TIME', 'CONTRACT', 'INTERN'])
+    .optional(),
+  phone: z.string().trim().max(32).optional(),
+  onboardingStatus: z
+    .enum(['NOT_STARTED', 'IN_PROGRESS', 'COMPLETED', 'ON_HOLD'])
+    .optional(),
+  onboardingTemplateId: z.string().trim().max(80).nullable().optional(),
+  joiningDate: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Joining date must use YYYY-MM-DD format.')
+    .optional(),
 });
 
 export const updateTeamMemberSchema = z.object({
@@ -43,16 +61,14 @@ export const updateTeamMemberSchema = z.object({
   roleTitle: z.string().trim().min(1).max(120).optional(),
   systemRole: z.string().trim().max(80).optional(),
   roleId: z.string().trim().max(80).optional(),
-  department: z
-    .enum(['Admin', 'IT', 'Marketing', 'Operation', 'Backend', 'Finance'])
-    .optional(),
+  department: z.string().trim().min(1).max(80).optional(),
   departmentId: z.string().trim().max(80).optional(),
   loginRole: z
     .enum(['Admin', 'IT', 'Marketing', 'Operation', 'Backend', 'Finance'])
     .optional(),
   status: z.enum(['ACTIVE', 'INACTIVE']).optional(),
   availability: z
-    .enum(['Available', 'In Focus', 'In Meeting', 'On Leave'])
+    .enum(['Available', 'In Meeting', 'Focus Mode', 'On Leave'])
     .optional(),
   location: z.string().trim().max(120).optional(),
   bio: z.string().trim().max(500).optional(),
@@ -60,4 +76,24 @@ export const updateTeamMemberSchema = z.object({
   teamId: z.string().trim().max(80).nullable().optional(),
   managerId: z.string().trim().max(80).nullable().optional(),
   teamLeadId: z.string().trim().max(80).nullable().optional(),
+  employeeCode: z
+    .string()
+    .trim()
+    .max(40)
+    .regex(/^[A-Za-z0-9_-]*$/, 'Invalid employee code format.')
+    .nullable()
+    .optional(),
+  employmentType: z
+    .enum(['FULL_TIME', 'PART_TIME', 'CONTRACT', 'INTERN'])
+    .optional(),
+  phone: z.string().trim().max(32).optional(),
+  onboardingStatus: z
+    .enum(['NOT_STARTED', 'IN_PROGRESS', 'COMPLETED', 'ON_HOLD'])
+    .optional(),
+  onboardingTemplateId: z.string().trim().max(80).nullable().optional(),
+  joiningDate: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Joining date must use YYYY-MM-DD format.')
+    .optional(),
 });

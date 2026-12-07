@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import dynamic from 'next/dynamic';
 import {
   Activity,
   AlertCircle,
@@ -15,6 +16,7 @@ import {
 } from 'lucide-react';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { Modal } from '@/components/common/Modal';
+import { OverlayLoadingFallback } from '@/components/common/LazyFallback';
 import { cn } from '@/lib/utils';
 import {
   activatePaymentScheduleAction,
@@ -35,7 +37,14 @@ import type {
   PaymentInstallmentDTO,
   PaymentScheduleDetailDTO,
 } from '../../types';
-import { RecordManualPaymentModal } from '../payment-records/RecordManualPaymentModal';
+
+const RecordManualPaymentModal = dynamic(
+  () =>
+    import('../payment-records/RecordManualPaymentModal').then(
+      (m) => m.RecordManualPaymentModal
+    ),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
 
 interface PaymentScheduleDetailDrawerProps {
   open: boolean;
@@ -660,21 +669,23 @@ export function PaymentScheduleDetailDrawer({
         ) : null}
       </Modal>
 
-      <RecordManualPaymentModal
-        open={Boolean(paymentModalInst)}
-        installment={paymentModalInst}
-        proofDocs={detail?.availableProofDocs ?? []}
-        timezone={profile.timezone}
-        onClose={() => setPaymentModalInst(null)}
-        onSuccess={() => {
-          setBanner({
-            type: 'success',
-            text: 'Manual payment entry submitted for verification.',
-          });
-          void loadDetail();
-          onUpdated();
-        }}
-      />
+      {Boolean(paymentModalInst) && (
+        <RecordManualPaymentModal
+          open={Boolean(paymentModalInst)}
+          installment={paymentModalInst}
+          proofDocs={detail?.availableProofDocs ?? []}
+          timezone={profile.timezone}
+          onClose={() => setPaymentModalInst(null)}
+          onSuccess={() => {
+            setBanner({
+              type: 'success',
+              text: 'Manual payment entry submitted for verification.',
+            });
+            void loadDetail();
+            onUpdated();
+          }}
+        />
+      )}
 
       <ConfirmDialog
         open={cancelOpen}

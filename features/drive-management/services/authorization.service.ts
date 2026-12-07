@@ -201,7 +201,9 @@ export function evaluateFolderPermission(input: {
 }
 
 export async function getEffectiveFolderPermissions(
-  user: Pick<AuthUser, 'id' | 'isAdmin' | 'roleName'>,
+  user: Pick<AuthUser, 'id' | 'isAdmin' | 'roleName'> & {
+    permissions?: string[];
+  },
   folderId: string,
   workspaceId = 'default'
 ): Promise<DriveEffectivePermissionDTO> {
@@ -224,7 +226,12 @@ export async function getEffectiveFolderPermissions(
     };
   }
 
-  if (user.isAdmin || user.roleName === 'ADMIN') {
+  const hasDelegatedDriveManage =
+    Array.isArray(user.permissions) &&
+    user.permissions.includes('drive.portal.view') &&
+    user.permissions.includes('drive.clients.manage');
+
+  if (user.isAdmin || user.roleName === 'ADMIN' || hasDelegatedDriveManage) {
     return {
       folderId,
       ...FULL_CAPABILITIES,

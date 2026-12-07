@@ -26,7 +26,8 @@ import {
   X,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { useWorkspace } from '@/features/providers';
+import { logoutAction } from '@/features/auth/actions/auth.actions';
+import { useWorkspaceToasts } from '@/features/providers';
 import { FINANCE_ROUTES } from '../../constants/navigation';
 import type { FinanceAccessContextDTO } from '../../types';
 import { formatFinanceRoleDisplay } from '../../utils/format';
@@ -181,7 +182,7 @@ interface FinanceLayoutProps {
 export function FinanceLayout({ context, children }: FinanceLayoutProps) {
   const pathname = usePathname();
   const router = useRouter();
-  const { logout } = useWorkspace();
+  const { pushToast } = useWorkspaceToasts();
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const pageLabel = pathname.startsWith('/finance/settings')
@@ -215,7 +216,11 @@ export function FinanceLayout({ context, children }: FinanceLayoutProps) {
                       : 'Finance Overview';
 
   const handleLogout = async () => {
-    await logout();
+    await logoutAction();
+    pushToast({
+      title: 'Signed out of ArthoVista Workspace',
+      variant: 'default',
+    });
     router.replace('/login');
   };
 

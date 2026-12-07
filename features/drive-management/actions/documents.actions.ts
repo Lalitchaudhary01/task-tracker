@@ -3,10 +3,14 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { prisma } from '@/lib/prisma';
-import { getActionErrorMessage, requireAdmin, requireAuth } from '@/lib/rbac';
+import { getActionErrorMessage, requireAuth } from '@/lib/rbac';
 import type { ActionResult } from '@/types';
+import { requireDrivePortalPermission } from '../lib/authorization';
 import { PREVIEWABLE_DOCUMENT_MIMES } from '../constants';
-import { recordDriveActivityLog } from '../lib/audit';
+import {
+  recordDriveActivityLog,
+  recordDriveActivityLogsBatch,
+} from '../lib/audit';
 import {
   buildSafeOfficePreview,
   type StructuredPreviewPayload,
@@ -108,7 +112,7 @@ export async function listFolderDocumentsAction(
     if (folderId) {
       await assertDriveFolderAccess(user, folderId, 'VIEW', WORKSPACE_ID);
     } else {
-      await requireAdmin();
+      await requireDrivePortalPermission('drive.clients.manage');
     }
 
     const where: Record<string, unknown> = {
@@ -179,7 +183,7 @@ export async function searchWorkspaceDocumentsAction(rawInput?: unknown): Promis
   }>
 > {
   try {
-    await requireAdmin();
+    await requireDrivePortalPermission('drive.clients.manage');
     const parsed = documentExplorerQuerySchema.safeParse(rawInput ?? {});
     if (!parsed.success) {
       return { ok: false, error: 'Invalid document explorer filter parameters.' };
@@ -1153,6 +1157,7 @@ export async function bulkDocumentOperationAction(
     });
 
     const results: BulkDocumentOperationResultDTO['results'] = [];
+    const pendingLogs: Parameters<typeof recordDriveActivityLogsBatch>[0] = [];
     let succeededCount = 0;
     let deniedCount = 0;
     let failedCount = 0;
@@ -1188,7 +1193,7 @@ export async function bulkDocumentOperationAction(
             where: { id: doc.id },
             data: { folderId: targetFolder.id, localModifiedAt: new Date() },
           });
-          await recordDriveActivityLog({
+          pendingLogs.push({
             workspaceId: WORKSPACE_ID,
             actorId: user.id,
             action: 'DOCUMENT_MOVED',
@@ -1203,7 +1208,7 @@ export async function bulkDocumentOperationAction(
             where: { id: doc.id },
             data: { isArchived, localModifiedAt: new Date() },
           });
-          await recordDriveActivityLog({
+          pendingLogs.push({
             workspaceId: WORKSPACE_ID,
             actorId: user.id,
             action: 'DOCUMENT_ARCHIVED',
@@ -1217,7 +1222,7 @@ export async function bulkDocumentOperationAction(
             where: { id: doc.id },
             data: { description: description ?? doc.description, localModifiedAt: new Date() },
           });
-          await recordDriveActivityLog({
+          pendingLogs.push({
             workspaceId: WORKSPACE_ID,
             actorId: user.id,
             action: 'DOCUMENT_RENAMED',
@@ -1237,7 +1242,7 @@ export async function bulkDocumentOperationAction(
               if (k) await deletePrivateDriveObject(k);
             }
           }
-          await recordDriveActivityLog({
+          pendingLogs.push({
             workspaceId: WORKSPACE_ID,
             actorId: user.id,
             action: 'DOCUMENT_DELETED',
@@ -1264,6 +1269,8 @@ export async function bulkDocumentOperationAction(
         });
       }
     }
+
+    await recordDriveActivityLogsBatch(pendingLogs);
 
     return {
       ok: true,

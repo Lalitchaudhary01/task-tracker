@@ -70,6 +70,44 @@ const PERMISSION_GROUPS: Array<{
       { key: 'settings.manage', label: 'settings.manage' },
     ],
   },
+  {
+    resource: 'HR Management',
+    items: [
+      { key: 'hr.view', label: 'hr.view' },
+      { key: 'hr.manage_employees', label: 'hr.manage_employees' },
+      { key: 'hr.manage_departments', label: 'hr.manage_departments' },
+      { key: 'hr.manage_teams', label: 'hr.manage_teams' },
+      { key: 'hr.documents.view', label: 'hr.documents.view' },
+      { key: 'hr.documents.upload', label: 'hr.documents.upload' },
+      { key: 'hr.documents.verify', label: 'hr.documents.verify' },
+      { key: 'hr.documents.archive', label: 'hr.documents.archive' },
+      { key: 'hr.documents.manage', label: 'hr.documents.manage' },
+      { key: 'hr.offboarding.view', label: 'hr.offboarding.view' },
+      { key: 'hr.offboarding.create', label: 'hr.offboarding.create' },
+      { key: 'hr.offboarding.manage', label: 'hr.offboarding.manage' },
+      { key: 'hr.offboarding.approve', label: 'hr.offboarding.approve' },
+      { key: 'hr.offboarding.complete', label: 'hr.offboarding.complete' },
+      { key: 'hr.onboarding.view', label: 'hr.onboarding.view' },
+      { key: 'hr.onboarding.manage', label: 'hr.onboarding.manage' },
+      { key: 'hr.onboarding.assign', label: 'hr.onboarding.assign' },
+      { key: 'hr.onboarding.complete', label: 'hr.onboarding.complete' },
+      { key: 'hr.training.view', label: 'hr.training.view' },
+      { key: 'hr.training.manage', label: 'hr.training.manage' },
+      { key: 'hr.training.assign', label: 'hr.training.assign' },
+      { key: 'hr.training.complete', label: 'hr.training.complete' },
+    ],
+  },
+  {
+    resource: 'Drive Management Portal',
+    items: [
+      { key: 'drive.portal.view', label: 'drive.portal.view' },
+      { key: 'drive.clients.manage', label: 'drive.clients.manage' },
+      { key: 'drive.access.manage', label: 'drive.access.manage' },
+      { key: 'drive.requests.review', label: 'drive.requests.review' },
+      { key: 'drive.shared_drives.manage', label: 'drive.shared_drives.manage' },
+      { key: 'drive.security.view', label: 'drive.security.view' },
+    ],
+  },
 ];
 
 export function UserDetailsDrawer({
@@ -265,8 +303,9 @@ export function UserDetailsDrawer({
                   <div className="flex flex-wrap gap-1.5">
                     {group.items.map((item) => {
                       const granted =
-                        target.isAdminRole ||
-                        target.systemRole === 'ADMIN' ||
+                        (!item.key.startsWith('hr.') &&
+                          (target.isAdminRole ||
+                            target.systemRole === 'ADMIN')) ||
                         effectivePermissions.has(item.key);
                       return (
                         <span

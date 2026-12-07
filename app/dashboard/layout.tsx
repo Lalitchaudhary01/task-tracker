@@ -1,5 +1,28 @@
 import React, { Suspense } from 'react';
+import { redirect } from 'next/navigation';
 import { DashboardLayout } from '@/components/layout/DashboardLayout';
+import { WorkspaceProvider } from '@/features/providers';
+import { getAuthenticatedUser } from '@/lib/rbac';
+import { loadWorkspaceBundleForUser } from '@/lib/workspace-loader';
+
+async function DashboardWorkspaceGuard({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  const user = await getAuthenticatedUser();
+  if (!user) {
+    redirect('/login');
+  }
+
+  const initialBundle = await loadWorkspaceBundleForUser(user);
+
+  return (
+    <WorkspaceProvider initialBundle={initialBundle} skipAutoFetch>
+      <DashboardLayout>{children}</DashboardLayout>
+    </WorkspaceProvider>
+  );
+}
 
 export default function DashboardRootLayout({
   children,
@@ -17,7 +40,7 @@ export default function DashboardRootLayout({
         </div>
       }
     >
-      <DashboardLayout>{children}</DashboardLayout>
+      <DashboardWorkspaceGuard>{children}</DashboardWorkspaceGuard>
     </Suspense>
   );
 }

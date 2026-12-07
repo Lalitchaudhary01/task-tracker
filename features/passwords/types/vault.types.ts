@@ -1,3 +1,5 @@
+import type { TotpEnrollmentSetupDTO } from './security.types';
+
 export type VaultRole = 'VIEWER' | 'EDITOR' | 'MANAGER';
 
 export type VaultIconName =
@@ -58,6 +60,35 @@ export interface VaultBootstrapInfo {
   legacyTotalCount: number;
   migrationStatus: 'NONE' | 'PENDING' | 'IN_PROGRESS' | 'COMPLETED' | 'FAILED';
   migrationCompletedAt: string | null;
+  totpEnabled: boolean;
+  totpConfigured: boolean;
+}
+
+export type UnlockVaultResultDTO =
+  | {
+      totpRequired: true;
+      enrollmentRequired: false;
+      challengeExpiresAt: number;
+    }
+  | {
+      totpRequired: false;
+      enrollmentRequired: true;
+      challengeExpiresAt: number;
+      setup: TotpEnrollmentSetupDTO;
+    };
+
+export interface InitializeVaultResultDTO {
+  vault: VaultSummaryDTO;
+  enrollmentRequired: true;
+  challengeExpiresAt: number;
+  setup: TotpEnrollmentSetupDTO;
+}
+
+export interface CompleteVaultUnlockDTO {
+  vaults: VaultSummaryDTO[];
+  archivedVaults: VaultSummaryDTO[];
+  expiresAt: number;
+  inactivityMinutes: number;
 }
 
 export interface WorkspaceMemberKeyDTO {

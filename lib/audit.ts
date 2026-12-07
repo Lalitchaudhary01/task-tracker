@@ -1,5 +1,9 @@
 import { prisma } from '@/lib/prisma';
 import { AuthUser } from '@/lib/rbac';
+import {
+  sanitizeAuditString,
+  sanitizeSharedAuditMetadata,
+} from '@/lib/audit-sanitize';
 
 export interface AuditLogInput {
   actor: Pick<AuthUser, 'id' | 'name' | 'email' | 'roleName'> | {
@@ -12,6 +16,16 @@ export interface AuditLogInput {
   targetType:
     | 'USER'
     | 'ROLE'
+    | 'DEPARTMENT'
+    | 'TEAM'
+    | 'HR_SETTINGS'
+    | 'EMPLOYEE_DOCUMENT'
+    | 'OFFBOARDING_CASE'
+    | 'ONBOARDING_TEMPLATE'
+    | 'EMPLOYEE_ONBOARDING'
+    | 'TRAINING_COURSE'
+    | 'TRAINING_ASSIGNMENT'
+    | 'TRAINING_CERTIFICATE'
     | 'PROJECT'
     | 'TASK'
     | 'SETTINGS'
@@ -33,7 +47,8 @@ export interface AuditLogInput {
     | 'CLIENT_COMM_PREF'
     | 'FINANCE_CONTRACT'
     | 'FINANCE_CONTRACT_TEMPLATE'
-    | 'FINANCE_REPORT';
+    | 'FINANCE_REPORT'
+    | 'BUSINESS_ANALYTICS';
   targetId: string;
   targetLabel: string;
   metadata?: Record<string, unknown>;
@@ -50,8 +65,8 @@ export async function recordAuditLog(input: AuditLogInput): Promise<void> {
         action: input.action,
         targetType: input.targetType,
         targetId: input.targetId,
-        targetLabel: input.targetLabel,
-        metadata: JSON.stringify(input.metadata ?? {}),
+        targetLabel: sanitizeAuditString(input.targetLabel),
+        metadata: JSON.stringify(sanitizeSharedAuditMetadata(input.metadata)),
       },
     });
   } catch (err) {

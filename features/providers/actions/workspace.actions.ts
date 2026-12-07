@@ -1,5 +1,6 @@
 'use server';
 
+import { cookies } from 'next/headers';
 import { prisma } from '@/lib/prisma';
 import {
   auditLogFilterSchema,
@@ -23,6 +24,11 @@ import { serializeUser } from '@/lib/serializers';
 import { hashPassword, verifyPassword } from '@/lib/password';
 import { recordAuditLog } from '@/lib/audit';
 import { computeInitials } from '@/lib/domain-helpers';
+import {
+  createSessionToken,
+  SESSION_COOKIE_NAME,
+  SESSION_COOKIE_OPTIONS,
+} from '@/lib/session';
 import type {
   ActionResult,
   AuditLogEntry,
@@ -61,7 +67,7 @@ export async function updateWorkspaceSettingsAction(
 
     const safeUpdates = parsed.data;
     const row = await prisma.workspaceSettings.upsert({
-      where: { id: 'default' },
+      where: { id: user.workspaceId },
       update: {
         ...(safeUpdates.workspaceName !== undefined && {
           workspaceName: safeUpdates.workspaceName,
@@ -217,7 +223,10 @@ export async function updateMyProfileAction(input: {
         ...(safeInput.availability !== undefined && { availability: safeInput.availability }),
         ...(safeInput.location !== undefined && { location: safeInput.location }),
         ...(safeInput.bio !== undefined && { bio: safeInput.bio }),
-        ...(nextPasswordHash && { passwordHash: nextPasswordHash }),
+        ...(nextPasswordHash && {
+          passwordHash: nextPasswordHash,
+          tokenVersion: { increment: 1 },
+        }),
       },
       include: {
         role: {
@@ -244,6 +253,11 @@ export async function updateMyProfileAction(input: {
     });
 
     invalidateAuthCache(user.id);
+    if (nextPasswordHash) {
+      const nextToken = await createSessionToken(updated.id, updated.tokenVersion);
+      const cookieStore = await cookies();
+      cookieStore.set(SESSION_COOKIE_NAME, nextToken, SESSION_COOKIE_OPTIONS);
+    }
     return { ok: true, data: serializeUser(updated) };
   } catch (err) {
     return {

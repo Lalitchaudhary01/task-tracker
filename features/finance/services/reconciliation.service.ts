@@ -462,11 +462,14 @@ export async function runPaymentReconciliationScan(
   );
 
   let createdCount = 0;
-  for (const item of detected) {
+  const newIssuesToCreate = detected.filter((item) => {
     const fp = `${item.issueType}:${item.paymentTransactionId ?? ''}:${item.paymentRefundId ?? ''}:${item.financePaymentLinkId ?? ''}:${item.razorpayPaymentId ?? ''}`;
-    if (existingFingerprints.has(fp)) continue;
-
+    if (existingFingerprints.has(fp)) return false;
     existingFingerprints.add(fp);
+    return true;
+  });
+
+  if (newIssuesToCreate.length > 0) {
     const year = new Date().getUTCFullYear();
     const prefix = `REC-${year}-`;
     const latest = await prisma.paymentReconciliationIssue.findFirst({
@@ -485,12 +488,11 @@ export async function runPaymentReconciliationScan(
       );
       if (Number.isFinite(parsed) && parsed >= 1) nextNum = parsed + 1;
     }
-    const issueReference = `${prefix}${String(nextNum).padStart(4, '0')}`;
 
-    await prisma.paymentReconciliationIssue.create({
-      data: {
+    await prisma.paymentReconciliationIssue.createMany({
+      data: newIssuesToCreate.map((item, idx) => ({
         workspaceId: context.workspaceId,
-        issueReference,
+        issueReference: `${prefix}${String(nextNum + idx).padStart(4, '0')}`,
         issueType: item.issueType,
         severity: item.severity,
         status: 'OPEN',
@@ -510,9 +512,9 @@ export async function runPaymentReconciliationScan(
             : null,
         currency: item.currency,
         description: item.description,
-      },
+      })),
     });
-    createdCount += 1;
+    createdCount = newIssuesToCreate.length;
   }
 
   await recordAuditLog({

@@ -1,10 +1,17 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Modal } from '@/components/common/Modal';
 import { useWorkspace } from '@/features/providers';
-import { AvailabilityStatus, TeamMember, UserStatus } from '@/types';
-import { formatRoleLabel } from '@/lib/auth-client';
+import { listOnboardingTemplatesAction } from '@/features/hr/actions/onboarding.actions';
+import type { OnboardingTemplateDTO } from '@/features/hr/types';
+import {
+  AvailabilityStatus,
+  EmploymentType,
+  TeamMember,
+  UserStatus,
+} from '@/types';
+import { formatRoleLabel, hasClientPermission } from '@/lib/auth-client';
 
 const AVAILABILITIES: AvailabilityStatus[] = [
   'Available',
@@ -46,17 +53,26 @@ function UserFormBody({
     roles.find((r) => r.name === 'EMPLOYEE')?.id ??
     roles[0]?.id ??
     '';
-  const operationalDepartments = departments.filter((d) => d.name !== 'Admin');
+  const activeDepartments = departments.filter(
+    (d) =>
+      (d.isActive !== false || d.id === editingUser?.departmentId) &&
+      d.name !== 'Admin'
+  );
   const defaultDeptId =
     editingUser?.departmentId ??
-    operationalDepartments.find((d) => d.name === 'IT')?.id ??
-    operationalDepartments[0]?.id ??
+    activeDepartments.find((d) => d.name === 'IT')?.id ??
+    activeDepartments[0]?.id ??
     departments[0]?.id ??
     '';
 
   const [name, setName] = useState(editingUser?.name ?? '');
   const [email, setEmail] = useState(editingUser?.email ?? '');
   const [password, setPassword] = useState('');
+  const [employeeCode, setEmployeeCode] = useState(editingUser?.employeeCode ?? '');
+  const [employmentType, setEmploymentType] = useState<EmploymentType>(
+    editingUser?.employmentType ?? 'FULL_TIME'
+  );
+  const [phone, setPhone] = useState(editingUser?.phone ?? '');
   const [roleTitle, setRoleTitle] = useState(editingUser?.roleTitle ?? '');
   const [roleId, setRoleId] = useState(defaultRoleId);
   const [departmentId, setDepartmentId] = useState(defaultDeptId);
@@ -73,8 +89,32 @@ function UserFormBody({
     editingUser?.location ?? 'Bengaluru, IN'
   );
   const [bio, setBio] = useState(editingUser?.bio ?? '');
+  const [onboardingTemplateId, setOnboardingTemplateId] = useState('');
+  const [joiningDate, setJoiningDate] = useState(() =>
+    new Date().toISOString().slice(0, 10)
+  );
+  const [onboardingTemplates, setOnboardingTemplates] = useState<
+    OnboardingTemplateDTO[]
+  >([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+
+  const canAssignOnboarding =
+    hasClientPermission(currentMember, 'hr.onboarding.assign') ||
+    hasClientPermission(currentMember, 'hr.onboarding.manage');
+
+  useEffect(() => {
+    if (editingUser || !canAssignOnboarding) return;
+    let active = true;
+    void listOnboardingTemplatesAction({ activeOnly: true }).then((res) => {
+      if (active && res.ok) {
+        setOnboardingTemplates(res.data);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [editingUser, canAssignOnboarding]);
 
   const assignableRoles = roles.filter(
     (r) => isAdminActor || (!r.isAdmin && r.name !== 'ADMIN')
@@ -83,17 +123,23 @@ function UserFormBody({
   const managerCandidates = teamMembers.filter(
     (m) =>
       m.id !== editingUser?.id &&
+      m.status === 'ACTIVE' &&
+      !m.deletedAt &&
       (m.systemRole === 'ADMIN' || m.systemRole === 'MANAGER')
   );
   const leadCandidates = teamMembers.filter(
     (m) =>
       m.id !== editingUser?.id &&
+      m.status === 'ACTIVE' &&
+      !m.deletedAt &&
       (m.systemRole === 'TEAM_LEAD' ||
         m.systemRole === 'MANAGER' ||
         m.systemRole === 'ADMIN')
   );
   const deptTeams = teams.filter(
-    (t) => !departmentId || t.departmentId === departmentId
+    (t) =>
+      (!departmentId || t.departmentId === departmentId) &&
+      (t.isActive !== false || t.id === editingUser?.teamId)
   );
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -118,6 +164,9 @@ function UserFormBody({
         teamLeadId: teamLeadId || null,
         status,
         availability,
+        employeeCode: employeeCode.trim() || null,
+        employmentType,
+        phone: phone.trim(),
         location: location.trim(),
         bio: bio.trim(),
       });
@@ -136,8 +185,12 @@ function UserFormBody({
         teamLeadId: teamLeadId || null,
         status,
         availability,
+        employeeCode: employeeCode.trim() || null,
+        employmentType,
+        phone: phone.trim(),
         location: location.trim() || 'Remote',
         bio: bio.trim(),
+        ...(onboardingTemplateId ? { onboardingTemplateId, joiningDate } : {}),
       });
       setSubmitting(false);
       if (created) onDone();
@@ -210,7 +263,7 @@ function UserFormBody({
               autoComplete="new-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Default: welcome@123"
+              placeholder="Auto-generated secure password if blank"
               className="h-9 w-full rounded-[10px] border border-slate-200 px-3 text-sm text-slate-900 focus:border-[#635BDB] focus:outline-none"
             />
           </div>
@@ -279,12 +332,13 @@ function UserFormBody({
             {departments
               .filter(
                 (d) =>
-                  d.name !== 'Admin' ||
-                  d.id === editingUser?.departmentId ||
-                  Boolean(
-                    roles.find((r) => r.id === roleId)?.isAdmin ||
-                      roles.find((r) => r.id === roleId)?.name === 'ADMIN'
-                  )
+                  (d.isActive !== false || d.id === editingUser?.departmentId) &&
+                  (d.name !== 'Admin' ||
+                    d.id === editingUser?.departmentId ||
+                    Boolean(
+                      roles.find((r) => r.id === roleId)?.isAdmin ||
+                        roles.find((r) => r.id === roleId)?.name === 'ADMIN'
+                    ))
               )
               .map((d) => (
                 <option key={d.id} value={d.id}>
@@ -408,6 +462,63 @@ function UserFormBody({
 
         <div>
           <label
+            htmlFor="user-employee-code"
+            className="block text-xs font-medium text-slate-700 mb-1.5"
+          >
+            Employee Code
+          </label>
+          <input
+            id="user-employee-code"
+            name="employeeCode"
+            type="text"
+            value={employeeCode}
+            onChange={(e) => setEmployeeCode(e.target.value)}
+            placeholder="e.g., AV-EMP-042"
+            className="h-9 w-full rounded-[10px] border border-slate-200 px-3 text-sm text-slate-900 focus:border-[#635BDB] focus:outline-none"
+          />
+        </div>
+
+        <div>
+          <label
+            htmlFor="user-employment-type"
+            className="block text-xs font-medium text-slate-700 mb-1.5"
+          >
+            Employment Type
+          </label>
+          <select
+            id="user-employment-type"
+            name="employmentType"
+            value={employmentType}
+            onChange={(e) => setEmploymentType(e.target.value as EmploymentType)}
+            className="h-9 w-full rounded-[10px] border border-slate-200 bg-white px-2.5 text-sm text-slate-900 focus:border-[#635BDB] focus:outline-none"
+          >
+            <option value="FULL_TIME">Full-Time</option>
+            <option value="PART_TIME">Part-Time</option>
+            <option value="CONTRACT">Contract</option>
+            <option value="INTERN">Intern</option>
+          </select>
+        </div>
+
+        <div>
+          <label
+            htmlFor="user-phone"
+            className="block text-xs font-medium text-slate-700 mb-1.5"
+          >
+            Phone
+          </label>
+          <input
+            id="user-phone"
+            name="phone"
+            type="text"
+            value={phone}
+            onChange={(e) => setPhone(e.target.value)}
+            placeholder="+91-98..."
+            className="h-9 w-full rounded-[10px] border border-slate-200 px-3 text-sm text-slate-900 focus:border-[#635BDB] focus:outline-none"
+          />
+        </div>
+
+        <div>
+          <label
             htmlFor="user-location"
             className="block text-xs font-medium text-slate-700 mb-1.5"
           >
@@ -422,6 +533,50 @@ function UserFormBody({
             className="h-9 w-full rounded-[10px] border border-slate-200 px-3 text-sm text-slate-900 focus:border-[#635BDB] focus:outline-none"
           />
         </div>
+
+        {!editingUser && canAssignOnboarding && (
+          <>
+            <div>
+              <label
+                htmlFor="user-joining-date"
+                className="block text-xs font-medium text-slate-700 mb-1.5"
+              >
+                Joining Date
+              </label>
+              <input
+                id="user-joining-date"
+                name="joiningDate"
+                type="date"
+                value={joiningDate}
+                onChange={(e) => setJoiningDate(e.target.value)}
+                className="h-9 w-full rounded-[10px] border border-slate-200 px-3 text-sm text-slate-900 focus:border-[#635BDB] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="user-onboarding-template"
+                className="block text-xs font-medium text-slate-700 mb-1.5"
+              >
+                Onboarding Template (Optional)
+              </label>
+              <select
+                id="user-onboarding-template"
+                name="onboardingTemplateId"
+                value={onboardingTemplateId}
+                onChange={(e) => setOnboardingTemplateId(e.target.value)}
+                className="h-9 w-full rounded-[10px] border border-slate-200 bg-white px-2.5 text-sm text-slate-900 focus:border-[#635BDB] focus:outline-none"
+              >
+                <option value="">Assign later in HR Onboarding</option>
+                {onboardingTemplates.map((tpl) => (
+                  <option key={tpl.id} value={tpl.id}>
+                    {tpl.name} ({tpl.itemCount} tasks)
+                  </option>
+                ))}
+              </select>
+            </div>
+          </>
+        )}
       </div>
 
       <div>

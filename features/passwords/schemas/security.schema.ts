@@ -72,3 +72,45 @@ export const auditQuerySchema = z.object({
   vaultId: z.string().min(1).max(128).optional(),
   eventType: z.string().min(1).max(64).optional(),
 });
+
+export const totpCodeSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{6}$/, 'Enter a 6-digit authenticator code.');
+
+export const totpRecoveryCodeStringSchema = z
+  .string()
+  .trim()
+  .min(8, 'Enter a valid recovery code.')
+  .max(32, 'Recovery code is too long.');
+
+export const totpVerifyCodeSchema = z.object({
+  code: totpCodeSchema,
+});
+
+export const totpRecoveryChallengeSchema = z.object({
+  recoveryCode: totpRecoveryCodeStringSchema,
+});
+
+export const totpBeginEnrollmentSchema = z
+  .object({
+    authProof: base64String(32, 128).optional(),
+    code: totpCodeSchema.optional(),
+    recoveryCode: totpRecoveryCodeStringSchema.optional(),
+  })
+  .optional();
+
+export const totpRegenerateRecoverySchema = z.object({
+  authProof: base64String(32, 128),
+  code: totpCodeSchema,
+});
+
+export const totpDisableSchema = z
+  .object({
+    authProof: base64String(32, 128),
+    code: totpCodeSchema.optional(),
+    recoveryCode: totpRecoveryCodeStringSchema.optional(),
+  })
+  .refine((val) => Boolean(val.code || val.recoveryCode), {
+    message: 'Enter your current 6-digit authenticator code or a valid recovery code.',
+  });

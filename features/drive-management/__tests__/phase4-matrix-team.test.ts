@@ -435,7 +435,11 @@ test('Phase 4 Zod schemas and Server Action admin guards enforce strict security
   ];
   for (const relPath of actionFiles) {
     const src = fs.readFileSync(path.join(process.cwd(), relPath), 'utf8');
-    assert.equal(src.includes('requireAdmin'), true, `${relPath} must call requireAdmin()`);
+    assert.equal(
+      src.includes('requireDrivePortalPermission'),
+      true,
+      `${relPath} must call requireDrivePortalPermission()`
+    );
     assert.equal(src.includes(`'use server'`), true, `${relPath} must declare 'use server'`);
   }
 });

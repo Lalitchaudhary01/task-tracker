@@ -1,7 +1,8 @@
 'use server';
 
-import { getActionErrorMessage, requireAdmin } from '@/lib/rbac';
+import { getActionErrorMessage } from '@/lib/rbac';
 import type { ActionResult } from '@/types';
+import { requireDrivePortalPermission } from '../lib/authorization';
 import { recordDriveActivityLog } from '../lib/audit';
 import { activityLogsFilterSchema } from '../schemas';
 import {
@@ -17,7 +18,7 @@ export async function listActivityLogsAction(
   rawFilters?: unknown
 ): Promise<ActionResult<DriveActivityLogsPageDataDTO>> {
   try {
-    await requireAdmin();
+    await requireDrivePortalPermission('drive.security.view');
     const parsed = activityLogsFilterSchema.safeParse(rawFilters ?? {});
     if (!parsed.success) {
       return { ok: false, error: 'Invalid activity log filter parameters.' };
@@ -33,7 +34,7 @@ export async function getActivityLogDetailsAction(
   logId: string
 ): Promise<ActionResult<DriveActivityLogRowDTO>> {
   try {
-    await requireAdmin();
+    await requireDrivePortalPermission('drive.security.view');
     const { allMatched } = await loadAdminActivityLogsData({
       workspaceId: 'default',
       page: 1,
@@ -53,7 +54,7 @@ export async function exportActivityLogsAction(rawFilters?: unknown): Promise<
   ActionResult<{ filename: string; csvContent: string; rowCount: number }>
 > {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireDrivePortalPermission('drive.security.view');
     const parsed = activityLogsFilterSchema.safeParse(rawFilters ?? {});
     if (!parsed.success) {
       return { ok: false, error: 'Invalid activity export parameters.' };

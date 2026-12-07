@@ -20,7 +20,7 @@ import { PermissionKey, RoleDefinition } from '@/types';
 import { formatRoleLabel } from '@/lib/auth-client';
 import { cn } from '@/lib/utils';
 
-const RESOURCE_ORDER = ['users', 'projects', 'tasks', 'analytics', 'settings'] as const;
+const RESOURCE_ORDER = ['users', 'projects', 'tasks', 'analytics', 'settings', 'drive', 'hr'] as const;
 
 const RESOURCE_LABELS: Record<string, string> = {
   users: 'User Management',
@@ -28,6 +28,8 @@ const RESOURCE_LABELS: Record<string, string> = {
   tasks: 'Tasks & Workflow',
   analytics: 'Analytics & Reports',
   settings: 'System Settings',
+  drive: 'Drive Management Portal (Delegated Opt-In)',
+  hr: 'HR Management (Explicit Opt-In)',
 };
 
 function RoleFormModal({
@@ -281,7 +283,9 @@ export function RolesClient() {
     permKey: PermissionKey,
     isAdminOnly: boolean
   ) => {
-    if (role.isAdmin || role.name === 'ADMIN' || isAdminOnly) return;
+    const isAdminRole = role.isAdmin || role.name === 'ADMIN';
+    if (isAdminRole && !permKey.startsWith('hr.')) return;
+    if (!isAdminRole && isAdminOnly) return;
     const currentSet = new Set(role.permissions);
     if (currentSet.has(permKey)) currentSet.delete(permKey);
     else currentSet.add(permKey);
@@ -487,9 +491,12 @@ export function RolesClient() {
                         {roles.map((role) => {
                           const isLockedAdminRole =
                             role.isAdmin || role.name === 'ADMIN';
-                          const disabled = isLockedAdminRole || perm.isAdminOnly;
+                          const isHrPerm = perm.key.startsWith('hr.');
+                          const disabled = isLockedAdminRole
+                            ? !isHrPerm
+                            : perm.isAdminOnly;
                           const checked =
-                            isLockedAdminRole ||
+                            (isLockedAdminRole && !isHrPerm) ||
                             role.permissions.includes(perm.key);
 
                           return (

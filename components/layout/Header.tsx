@@ -37,6 +37,9 @@ const ROUTE_LABELS: Record<string, string> = {
   '/dashboard/calendar': 'Calendar',
   '/dashboard/notifications': 'Notifications',
   '/dashboard/profile': 'Profile',
+  '/dashboard/my-documents': 'My Documents',
+  '/dashboard/my-onboarding': 'My Onboarding',
+  '/dashboard/my-training': 'My Training',
   '/dashboard/settings': 'Settings',
   '/dashboard/help': 'Help & Support',
 };

@@ -1,7 +1,8 @@
 'use server';
 
-import { getActionErrorMessage, requireAdmin } from '@/lib/rbac';
+import { getActionErrorMessage } from '@/lib/rbac';
 import type { ActionResult } from '@/types';
+import { requireDrivePortalPermission } from '../lib/authorization';
 import {
   employeeIdQuerySchema,
   teamAccessFilterSchema,
@@ -20,7 +21,7 @@ export async function getTeamAccessAction(
   rawFilters?: unknown
 ): Promise<ActionResult<TeamAccessResultDTO>> {
   try {
-    await requireAdmin();
+    await requireDrivePortalPermission('drive.access.manage');
     const parsed = teamAccessFilterSchema.safeParse(rawFilters ?? {});
     if (!parsed.success) {
       return { ok: false, error: 'Invalid Team Access filter parameters.' };
@@ -36,7 +37,7 @@ export async function getEmployeeAccessDetailsAction(
   rawInput: unknown
 ): Promise<ActionResult<EmployeeAccessDetailsDTO>> {
   try {
-    await requireAdmin();
+    await requireDrivePortalPermission('drive.access.manage');
     const parsed =
       typeof rawInput === 'string'
         ? employeeIdQuerySchema.safeParse({ userId: rawInput })
@@ -60,7 +61,7 @@ export async function getTeamAccessAnalyticsAction(): Promise<
   ActionResult<TeamAccessAnalyticsDTO>
 > {
   try {
-    await requireAdmin();
+    await requireDrivePortalPermission('drive.access.manage');
     const data = await loadTeamAccessData({ workspaceId: 'default' });
     return { ok: true, data: data.analytics };
   } catch (err) {

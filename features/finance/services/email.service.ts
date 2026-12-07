@@ -258,6 +258,7 @@ const defaultEmailTransport: EmailTransport = {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(12000),
     });
 
     const json = (await response.json().catch(() => null)) as {

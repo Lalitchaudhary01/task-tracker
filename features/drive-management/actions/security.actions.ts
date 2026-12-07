@@ -1,8 +1,9 @@
 'use server';
 
 import { prisma } from '@/lib/prisma';
-import { getActionErrorMessage, requireAdmin } from '@/lib/rbac';
+import { getActionErrorMessage } from '@/lib/rbac';
 import type { ActionResult } from '@/types';
+import { requireDrivePortalPermission } from '../lib/authorization';
 import { recordDriveActivityLog } from '../lib/audit';
 import {
   securityFindingUpdateSchema,
@@ -20,7 +21,7 @@ export async function getDriveSecurityAuditDataAction(): Promise<
   ActionResult<SecurityCenterDataDTO>
 > {
   try {
-    await requireAdmin();
+    await requireDrivePortalPermission('drive.security.view');
     const data = await loadSecurityCenterData(WORKSPACE_ID);
     return { ok: true, data };
   } catch (err) {
@@ -37,7 +38,7 @@ export async function runSecurityScanAction(): Promise<
   }>
 > {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireDrivePortalPermission('drive.security.view');
     const res = await runComprehensiveSecurityScan({
       workspaceId: WORKSPACE_ID,
       actorId: admin.id,
@@ -52,7 +53,7 @@ export async function resolveDriveSecurityFindingAction(
   rawInput: unknown
 ): Promise<ActionResult<{ findingId: string; status: string }>> {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireDrivePortalPermission('drive.security.view');
     const parsed = securityFindingUpdateSchema.safeParse(rawInput);
     if (!parsed.success) {
       return {
@@ -129,7 +130,7 @@ export async function updateSecurityPolicyAction(
   rawInput: unknown
 ): Promise<ActionResult<{ updated: boolean }>> {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireDrivePortalPermission('drive.security.view');
     const parsed = securityPolicySchema.safeParse(rawInput);
     if (!parsed.success) {
       return { ok: false, error: 'Invalid security policy configuration.' };

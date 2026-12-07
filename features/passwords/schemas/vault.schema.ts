@@ -11,6 +11,10 @@ export const initializeVaultSchema = z.object({
   keyIv: base64String(12, 32),
   keyTag: base64String(16, 40),
   inactivityMinutes: z.number().int().min(1).max(120).optional(),
+  publicKey: base64String(64, 2048).optional(),
+  encryptedPrivateKey: base64String(64, 8192).optional(),
+  privateKeyIv: base64String(12, 32).optional(),
+  privateKeyTag: base64String(16, 40).optional(),
 });
 
 export const unlockVaultSchema = z.object({

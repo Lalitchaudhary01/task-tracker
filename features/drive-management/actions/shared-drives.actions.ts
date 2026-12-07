@@ -1,8 +1,9 @@
 'use server';
 
 import { prisma } from '@/lib/prisma';
-import { getActionErrorMessage, requireAdmin } from '@/lib/rbac';
+import { getActionErrorMessage } from '@/lib/rbac';
 import type { ActionResult } from '@/types';
+import { requireDrivePortalPermission } from '../lib/authorization';
 import { recordDriveActivityLog } from '../lib/audit';
 import {
   buildGoogleOAuthAuthorizeUrl,
@@ -68,7 +69,7 @@ export async function getGoogleDriveConnectionStatusAction(): Promise<
   ActionResult<GoogleConnectionDetailsDTO>
 > {
   try {
-    await requireAdmin();
+    await requireDrivePortalPermission('drive.shared_drives.manage');
     const details = await resolveWorkspaceGoogleConnectionDetails(WORKSPACE_ID);
     return { ok: true, data: details };
   } catch (err) {
@@ -80,7 +81,7 @@ export async function getSharedDrivesDashboardAction(): Promise<
   ActionResult<SharedDrivesDashboardDTO>
 > {
   try {
-    await requireAdmin();
+    await requireDrivePortalPermission('drive.shared_drives.manage');
 
     const [
       connection,
@@ -250,7 +251,7 @@ export async function startGoogleDriveOAuthAction(): Promise<
   ActionResult<{ authorizeUrl: string }>
 > {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireDrivePortalPermission('drive.shared_drives.manage');
     const envCfg = inspectGoogleDriveEnvConfig();
     if (
       !envCfg.oauthConfigured ||
@@ -298,7 +299,7 @@ export async function verifyGoogleDriveHealthAction(): Promise<
   ActionResult<GoogleConnectionDetailsDTO>
 > {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireDrivePortalPermission('drive.shared_drives.manage');
     const now = new Date();
     const envCfg = inspectGoogleDriveEnvConfig();
 
@@ -376,7 +377,7 @@ export async function verifyGoogleDriveHealthAction(): Promise<
 
 export async function disconnectGoogleDriveAction(): Promise<ActionResult<{ disconnected: boolean }>> {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireDrivePortalPermission('drive.shared_drives.manage');
     const existing = await prisma.driveGoogleIntegration.findUnique({
       where: { workspaceId: WORKSPACE_ID },
     });
@@ -445,7 +446,7 @@ export async function listGoogleSharedDrivesAction(): Promise<
   ActionResult<GoogleSharedDriveItemDTO[]>
 > {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireDrivePortalPermission('drive.shared_drives.manage');
     await syncWorkspaceSharedDrives({ workspaceId: WORKSPACE_ID, actorId: admin.id });
     const rows = await prisma.driveSharedDrive.findMany({
       where: { workspaceId: WORKSPACE_ID },
@@ -478,7 +479,7 @@ export async function getGoogleSharedDriveDetailsAction(
   rawInput: unknown
 ): Promise<ActionResult<{ items: GoogleDriveBrowserNodeDTO[] }>> {
   try {
-    await requireAdmin();
+    await requireDrivePortalPermission('drive.shared_drives.manage');
     const parsed = sharedDriveQuerySchema.safeParse(rawInput);
     if (!parsed.success) {
       return { ok: false, error: 'Invalid Shared Drive browser query parameters.' };
@@ -546,7 +547,7 @@ export async function syncGoogleSharedDriveAction(rawInput?: unknown): Promise<
   }>
 > {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireDrivePortalPermission('drive.shared_drives.manage');
     const parsed = syncScopeSchema.safeParse(rawInput ?? {});
     if (!parsed.success) {
       return { ok: false, error: 'Invalid sync request parameters.' };
@@ -585,7 +586,7 @@ export async function mapApplicationClientAction(
   rawInput: unknown
 ): Promise<ActionResult<{ clientId: string; googleRootFolderId: string }>> {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireDrivePortalPermission('drive.shared_drives.manage');
     const parsed = mapApplicationClientSchema.safeParse(rawInput);
     if (!parsed.success) {
       return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid client mapping payload.' };
@@ -636,7 +637,7 @@ export async function mapApplicationFolderAction(
   rawInput: unknown
 ): Promise<ActionResult<{ googleFolderId: string; googleDriveId: string | null }>> {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireDrivePortalPermission('drive.shared_drives.manage');
     const parsed = mapApplicationFolderSchema.safeParse(rawInput);
     if (!parsed.success) {
       return {
@@ -665,7 +666,7 @@ export async function mapApplicationDocumentAction(
   rawInput: unknown
 ): Promise<ActionResult<{ documentId: string; googleFileId: string }>> {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireDrivePortalPermission('drive.shared_drives.manage');
     const parsed = mapApplicationDocumentSchema.safeParse(rawInput);
     if (!parsed.success) {
       return {
@@ -740,7 +741,7 @@ export async function resolveSyncConflictAction(
   rawInput: unknown
 ): Promise<ActionResult<{ resolved: boolean }>> {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireDrivePortalPermission('drive.shared_drives.manage');
     const parsed = resolveSyncConflictSchema.safeParse(rawInput);
     if (!parsed.success) {
       return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid conflict resolution.' };
@@ -827,7 +828,7 @@ export async function getGoogleDriveSyncHistoryAction(): Promise<
   ActionResult<SyncJobHistoryItemDTO[]>
 > {
   try {
-    await requireAdmin();
+    await requireDrivePortalPermission('drive.shared_drives.manage');
     const [jobs, clients] = await Promise.all([
       prisma.driveSyncJobLog.findMany({
         where: { workspaceId: WORKSPACE_ID },
@@ -866,7 +867,7 @@ export async function retryGoogleDriveSyncAction(): Promise<
   ActionResult<{ retriedPermissions: number; retriedFolders: number }>
 > {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireDrivePortalPermission('drive.shared_drives.manage');
     const failedPermissions = await prisma.driveFolderPermission.findMany({
       where: { workspaceId: WORKSPACE_ID, googleSyncStatus: { in: ['FAILED', 'PENDING'] } },
       select: { id: true },
@@ -905,7 +906,7 @@ export async function getGoogleDrivePermissionsAction(
   rawFileId: unknown
 ): Promise<ActionResult<GoogleDrivePermissionMemberDTO[]>> {
   try {
-    await requireAdmin();
+    await requireDrivePortalPermission('drive.shared_drives.manage');
     const parsedId = googleDriveIdSchema.safeParse(rawFileId);
     if (!parsedId.success) {
       return { ok: false, error: 'Invalid Google Drive resource ID.' };
@@ -966,7 +967,7 @@ export async function addSharedDriveMemberAction(
   rawInput: unknown
 ): Promise<ActionResult<{ permissionId: string }>> {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireDrivePortalPermission('drive.shared_drives.manage');
     const parsed = sharedDriveMemberAddSchema.safeParse(rawInput);
     if (!parsed.success) {
       return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid member request.' };
@@ -1026,7 +1027,7 @@ export async function updateSharedDriveMemberRoleAction(
   rawInput: unknown
 ): Promise<ActionResult<{ permissionId: string }>> {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireDrivePortalPermission('drive.shared_drives.manage');
     const parsed = sharedDriveMemberUpdateSchema.safeParse(rawInput);
     if (!parsed.success) {
       return { ok: false, error: 'Invalid role update payload.' };
@@ -1058,7 +1059,7 @@ export async function removeSharedDriveMemberAction(
   rawInput: unknown
 ): Promise<ActionResult<{ removed: boolean }>> {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireDrivePortalPermission('drive.shared_drives.manage');
     const parsed = sharedDriveMemberRemoveSchema.safeParse(rawInput);
     if (!parsed.success) {
       return { ok: false, error: 'Invalid member removal payload.' };
@@ -1113,7 +1114,7 @@ export async function reconcileGoogleDrivePermissionsAction(): Promise<
   ActionResult<{ checkedFolders: number; findingsCreatedOrUpdated: number }>
 > {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireDrivePortalPermission('drive.shared_drives.manage');
     const res = await runPermissionDriftReconciliation({
       workspaceId: WORKSPACE_ID,
       actorId: admin.id,
@@ -1128,7 +1129,7 @@ export async function disconnectSharedDriveMappingAction(
   driveRecordId: string
 ): Promise<ActionResult<{ disconnected: boolean }>> {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireDrivePortalPermission('drive.shared_drives.manage');
     const row = await prisma.driveSharedDrive.findUnique({ where: { id: driveRecordId } });
     if (!row || row.workspaceId !== WORKSPACE_ID) {
       return { ok: false, error: 'Shared Drive record not found.' };

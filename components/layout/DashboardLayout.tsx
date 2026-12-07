@@ -6,7 +6,6 @@ import { usePathname, useRouter } from 'next/navigation';
 import { Sidebar, SidebarContent } from './Sidebar';
 import { Header } from './Header';
 import { Modal } from '@/components/common/Modal';
-import { ToastContainer } from '@/components/common/ToastContainer';
 import { AccessDenied } from '@/components/common/AccessDenied';
 import { OverlayLoadingFallback } from '@/components/common/LazyFallback';
 import { useWorkspace } from '@/features/providers';
@@ -95,7 +94,6 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
       <CreateTaskDialog />
       <TaskDetailsDrawer />
       <CreateProjectDialog />
-      <ToastContainer />
     </div>
   );
 }

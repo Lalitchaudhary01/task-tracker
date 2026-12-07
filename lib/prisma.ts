@@ -44,7 +44,14 @@ const hasCurrentModels = Boolean(
     'financeContractTemplate' in existingPrisma &&
     'financeContract' in existingPrisma &&
     'financeContractVersion' in existingPrisma &&
-    'financeContractHistory' in existingPrisma
+    'financeContractHistory' in existingPrisma &&
+    'employeeDocument' in existingPrisma &&
+    'offboardingCase' in existingPrisma &&
+    'employeeOnboarding' in existingPrisma &&
+    'trainingCourse' in existingPrisma &&
+    'userTotpSecurity' in existingPrisma &&
+    'userTotpRecoveryCode' in existingPrisma &&
+    'vaultTotpChallenge' in existingPrisma
 );
 
 if (existingPrisma && !hasCurrentModels) {

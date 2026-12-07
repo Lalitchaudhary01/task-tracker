@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isRouteAllowedForUser } from '@/lib/auth-client';
+import { DRIVE_PERMISSION_KEYS, SYSTEM_ROLE_SPECS } from '@/lib/permissions-catalog';
+import { resolveDrivePortalAuthorizationForUser } from '../lib/authorization';
 import {
   DRIVE_MANAGEMENT_ROUTES,
   DRIVE_PERMISSION_CAPABILITIES,
@@ -88,6 +90,49 @@ describe('Drive Management Phase 1: Module Foundation & Security Boundaries', ()
       assert.equal(isRouteAllowedForUser(route.href, employeeUser), false);
       assert.equal(isRouteAllowedForUser(route.href, managerUser), false);
     }
+
+    // Custom role explicitly granted scoped drive.* permissions sees only authorized sections
+    for (const spec of SYSTEM_ROLE_SPECS.filter((r) => !r.isAdmin)) {
+      for (const dk of DRIVE_PERMISSION_KEYS) {
+        assert.equal(spec.permissions.includes(dk), false);
+      }
+    }
+    const delegatedDriveUser = {
+      systemRole: 'DRIVE_COORDINATOR' as const,
+      isAdminRole: false,
+      permissions: ['drive.portal.view', 'drive.clients.manage'] as never[],
+    };
+    assert.equal(isRouteAllowedForUser('/admin/drive-management', delegatedDriveUser), true);
+    assert.equal(isRouteAllowedForUser('/admin/drive-management/clients', delegatedDriveUser), true);
+    assert.equal(isRouteAllowedForUser('/admin/drive-management/folders', delegatedDriveUser), true);
+    assert.equal(isRouteAllowedForUser('/admin/drive-management/access', delegatedDriveUser), false);
+    assert.equal(isRouteAllowedForUser('/admin/drive-management/security', delegatedDriveUser), false);
+    assert.equal(isRouteAllowedForUser('/admin/finance-access', delegatedDriveUser), false);
+
+    assert.equal(
+      resolveDrivePortalAuthorizationForUser({
+        id: 'u-emp',
+        workspaceId: 'default',
+        status: 'ACTIVE',
+        deletedAt: null,
+        isAdmin: false,
+        roleName: 'EMPLOYEE',
+        permissions: [],
+      }).authorized,
+      false
+    );
+    assert.equal(
+      resolveDrivePortalAuthorizationForUser({
+        id: 'u-drv',
+        workspaceId: 'default',
+        status: 'ACTIVE',
+        deletedAt: null,
+        isAdmin: false,
+        roleName: 'DRIVE_MANAGER',
+        permissions: ['drive.portal.view', 'drive.access.manage'],
+      }).authorized,
+      true
+    );
   });
 
   it('validates Zod schemas and strips sensitive credential fields from Drive audit metadata', () => {

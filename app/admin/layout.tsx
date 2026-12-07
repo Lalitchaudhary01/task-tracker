@@ -1,5 +1,4 @@
 import React, { Suspense } from 'react';
-import { DashboardLayout } from '@/components/layout/DashboardLayout';
 
 export default function AdminRootLayout({
   children,
@@ -17,7 +16,7 @@ export default function AdminRootLayout({
         </div>
       }
     >
-      <DashboardLayout>{children}</DashboardLayout>
+      {children}
     </Suspense>
   );
 }

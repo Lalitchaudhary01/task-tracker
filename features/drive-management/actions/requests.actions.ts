@@ -1,8 +1,9 @@
 'use server';
 
 import { prisma } from '@/lib/prisma';
-import { getActionErrorMessage, requireAdmin, requireAuth } from '@/lib/rbac';
+import { getActionErrorMessage, requireAuth } from '@/lib/rbac';
 import type { ActionResult } from '@/types';
+import { requireDrivePortalPermission } from '../lib/authorization';
 import { recordDriveActivityLog } from '../lib/audit';
 import { syncSinglePermissionWithGoogle } from '../lib/google-drive/sync';
 import {
@@ -210,7 +211,7 @@ export async function listAdminAccessRequestsAction(
   rawFilters?: unknown
 ): Promise<ActionResult<AdminAccessRequestsDataDTO>> {
   try {
-    await requireAdmin();
+    await requireDrivePortalPermission('drive.requests.review');
     const parsed = adminRequestsFilterSchema.safeParse(rawFilters ?? {});
     if (!parsed.success) {
       return { ok: false, error: 'Invalid request filter parameters.' };
@@ -231,7 +232,7 @@ export async function approveAccessRequestAction(rawInput: unknown): Promise<
   }>
 > {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireDrivePortalPermission('drive.requests.review');
     const parsed = approveAccessRequestSchema.safeParse(rawInput);
     if (!parsed.success) {
       return {
@@ -431,7 +432,7 @@ export async function rejectAccessRequestAction(
   rawInput: unknown
 ): Promise<ActionResult<{ requestId: string }>> {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireDrivePortalPermission('drive.requests.review');
     const parsed = rejectAccessRequestSchema.safeParse(rawInput);
     if (!parsed.success) {
       return {
@@ -498,7 +499,7 @@ export async function retryRequestGoogleSyncAction(requestId: string): Promise<
   ActionResult<{ googleSyncStatus: 'NOT_APPLICABLE' | 'SYNCED' | 'FAILED'; error: string }>
 > {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireDrivePortalPermission('drive.requests.review');
     const req = await prisma.driveAccessRequest.findUnique({
       where: { id: requestId },
     });

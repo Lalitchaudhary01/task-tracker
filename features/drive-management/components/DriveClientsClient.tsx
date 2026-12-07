@@ -23,7 +23,7 @@ import { Modal } from '@/components/common/Modal';
 import { PaginationBar } from '@/components/common/PaginationBar';
 import { SearchInput } from '@/components/common/SearchInput';
 import { cn, formatTimestamp } from '@/lib/utils';
-import { useWorkspace } from '@/features/providers';
+import { useWorkspaceToasts } from '@/features/providers';
 import {
   archiveDriveClientAction,
   listDriveClientsAction,
@@ -45,7 +45,7 @@ import { DriveSectionHeader } from './DriveSectionHeader';
 const PAGE_SIZE = 10;
 
 export function DriveClientsClient() {
-  const { pushToast } = useWorkspace();
+  const { pushToast } = useWorkspaceToasts();
   const [listData, setListData] = useState<DriveClientListResultDTO | null>(null);
   const [integration, setIntegration] = useState<DriveIntegrationStatusDTO | undefined>();
   const [loading, setLoading] = useState(true);

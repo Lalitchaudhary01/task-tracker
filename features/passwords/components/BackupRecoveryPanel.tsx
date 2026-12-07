@@ -23,6 +23,7 @@ import {
   verifyVaultReauthAction,
 } from '../actions/recovery.actions';
 import { listVaultDevicesAction, revokeVaultDeviceAction } from '../actions/security.actions';
+import { AuthenticatorSecurityCard } from './AuthenticatorSecurityCard';
 import {
   createEncryptedBackup,
   decryptEncryptedBackup,
@@ -64,6 +65,8 @@ interface BackupRecoveryPanelProps {
   onImportedItem: (item: DecryptedVaultItem, rawDto: VaultItemDTO) => void;
   onNotify: (title: string, variant?: 'default' | 'success' | 'danger') => void;
   onVaultLocked: () => void;
+  onTotpStatusChanged?: (enabled: boolean) => void;
+  autoStartEnrollSeq?: number;
 }
 
 export function BackupRecoveryPanel({
@@ -80,6 +83,8 @@ export function BackupRecoveryPanel({
   onImportedItem,
   onNotify,
   onVaultLocked,
+  onTotpStatusChanged,
+  autoStartEnrollSeq = 0,
 }: BackupRecoveryPanelProps) {
   const [backupPass, setBackupPass] = useState('');
   const [importPass, setImportPass] = useState('');
@@ -350,6 +355,14 @@ export function BackupRecoveryPanel({
 
   return (
     <div className="space-y-5">
+      {/* 0. Account-Level Authenticator MFA Settings */}
+      <AuthenticatorSecurityCard
+        kdfParams={bootstrap.kdfParams}
+        onNotify={onNotify}
+        onTotpStatusChanged={onTotpStatusChanged}
+        autoStartEnrollSeq={autoStartEnrollSeq}
+      />
+
       {/* 1. Encrypted Backup Export & Import */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <form

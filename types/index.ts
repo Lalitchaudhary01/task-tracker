@@ -35,7 +35,53 @@ export type PermissionKey =
   | 'analytics.view'
   | 'analytics.team_view'
   | 'settings.view'
-  | 'settings.manage';
+  | 'settings.manage'
+  | 'hr.view'
+  | 'hr.manage_employees'
+  | 'hr.manage_departments'
+  | 'hr.manage_teams'
+  | 'hr.documents.view'
+  | 'hr.documents.upload'
+  | 'hr.documents.verify'
+  | 'hr.documents.archive'
+  | 'hr.documents.manage'
+  | 'hr.offboarding.view'
+  | 'hr.offboarding.create'
+  | 'hr.offboarding.manage'
+  | 'hr.offboarding.approve'
+  | 'hr.offboarding.complete'
+  | 'hr.onboarding.view'
+  | 'hr.onboarding.manage'
+  | 'hr.onboarding.assign'
+  | 'hr.onboarding.complete'
+  | 'hr.training.view'
+  | 'hr.training.manage'
+  | 'hr.training.assign'
+  | 'hr.training.complete'
+  | 'drive.portal.view'
+  | 'drive.clients.manage'
+  | 'drive.access.manage'
+  | 'drive.requests.review'
+  | 'drive.shared_drives.manage'
+  | 'drive.security.view'
+  | 'analytics.portal.view'
+  | 'analytics.overview.view'
+  | 'analytics.revenue.view'
+  | 'analytics.sales.view'
+  | 'analytics.marketing.view'
+  | 'analytics.employee.view'
+  | 'analytics.service.view'
+  | 'analytics.collections.view'
+  | 'analytics.operations.view'
+  | 'analytics.partner.view'
+  | 'analytics.reports.view'
+  | 'analytics.reports.export'
+  | 'analytics.reports.manage'
+  | 'analytics.schedules.view'
+  | 'analytics.schedules.manage'
+  | 'analytics.schedules.execute'
+  | 'analytics.goals.manage'
+  | 'analytics.settings.manage';
 
 export interface RolePermissionSet {
   canCreateProject: boolean;
@@ -87,10 +133,18 @@ export type ActivityType =
   | 'settings_updated'
   | string;
 
+export type EmploymentType = 'FULL_TIME' | 'PART_TIME' | 'CONTRACT' | 'INTERN';
+
+export type OnboardingStatus =
+  | 'NOT_STARTED'
+  | 'IN_PROGRESS'
+  | 'COMPLETED'
+  | 'ON_HOLD';
+
 export interface PermissionDefinition {
   id: string;
   key: PermissionKey;
-  resource: 'users' | 'projects' | 'tasks' | 'analytics' | 'settings';
+  resource: 'users' | 'projects' | 'tasks' | 'analytics' | 'settings' | 'hr' | 'drive';
   action: string;
   label: string;
   description: string;
@@ -110,16 +164,24 @@ export interface RoleDefinition {
 
 export interface DepartmentItem {
   id: string;
+  workspaceId?: string;
   name: string;
   description: string;
+  isActive?: boolean;
+  headId?: string | null;
+  headName?: string | null;
 }
 
 export interface TeamItem {
   id: string;
+  workspaceId?: string;
   name: string;
+  description?: string;
+  isActive?: boolean;
   departmentId: string;
   departmentName?: string;
   leadId: string | null;
+  leadName?: string | null;
 }
 
 export interface Attachment {
@@ -127,6 +189,9 @@ export interface Attachment {
   name: string;
   size: string;
   type: string;
+  mimeType?: string;
+  hasFile?: boolean;
+  dataBase64?: string;
   uploadedAt: string;
 }
 
@@ -174,6 +239,7 @@ export interface TimelineEntry {
 
 export interface TeamMember {
   id: string;
+  workspaceId?: string;
   name: string;
   email: string;
   loginRole: LoginRole;
@@ -189,6 +255,13 @@ export interface TeamMember {
   managerName?: string | null;
   teamLeadId?: string | null;
   teamLeadName?: string | null;
+  employeeCode?: string | null;
+  employmentType?: EmploymentType;
+  phone?: string;
+  onboardingStatus?: OnboardingStatus;
+  offboardedAt?: string | null;
+  deletedAt?: string | null;
+  tokenVersion?: number;
   status: UserStatus;
   availability: AvailabilityStatus;
   avatarColor: string;
@@ -338,6 +411,7 @@ export interface WorkspaceBundle {
   currentUser: TeamMember;
   workspace: WorkspaceOption;
   settings: WorkspaceSettings;
+  hasFinanceAccess?: boolean;
   projects: Project[];
   tasks: Task[];
   teamMembers: TeamMember[];

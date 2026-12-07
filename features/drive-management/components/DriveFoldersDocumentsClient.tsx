@@ -38,7 +38,7 @@ import { FilterDropdown } from '@/components/common/FilterDropdown';
 import { Modal } from '@/components/common/Modal';
 import { SearchInput } from '@/components/common/SearchInput';
 import { cn, formatTimestamp } from '@/lib/utils';
-import { useWorkspace } from '@/features/providers';
+import { useWorkspaceToasts } from '@/features/providers';
 import { listDriveClientsAction } from '../actions/clients.actions';
 import {
   archiveDriveDocumentAction,
@@ -94,7 +94,7 @@ function DocIcon({ mimeType }: { mimeType: string }) {
 export function DriveFoldersDocumentsClient() {
   const searchParams = useSearchParams();
   const initialClientParam = searchParams.get('clientId') ?? '';
-  const { pushToast } = useWorkspace();
+  const { pushToast } = useWorkspaceToasts();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [clients, setClients] = useState<DriveClientDTO[]>([]);

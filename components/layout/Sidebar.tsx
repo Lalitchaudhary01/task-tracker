@@ -7,41 +7,36 @@ import { usePathname, useRouter } from 'next/navigation';
 import {
   BarChart3,
   Bell,
-  Building2,
+  BriefcaseBusiness,
   Check,
   CheckSquare,
   ChevronDown,
-  ChevronRight,
   FileSpreadsheet,
+  FileText,
   FolderKanban,
-  FolderTree,
+  GraduationCap,
   HardDrive,
-  History,
   Inbox,
   KeyRound,
   Landmark,
   LayoutDashboard,
+  LineChart,
   ListTodo,
-  Lock,
   LogOut,
   PanelLeftClose,
   PanelLeftOpen,
   ScrollText,
   Settings,
-  Share2,
-  ShieldAlert,
   ShieldCheck,
   Sun,
-  Table2,
   UserCircle,
   UserCog,
   Users,
 } from 'lucide-react';
 import { useWorkspace } from '@/features/providers';
-import { getMyFinanceSessionAction } from '@/features/finance/actions/finance-dashboard.actions';
 import { UserAvatar } from '@/components/common/UserAvatar';
 import { RoleBadge } from '@/components/common/RoleBadge';
-import { formatRoleLabel } from '@/lib/auth-client';
+import { formatRoleLabel, hasClientPermission } from '@/lib/auth-client';
 import { cn } from '@/lib/utils';
 
 interface NavItem {
@@ -71,6 +66,7 @@ export function SidebarContent({
     activeWorkspace,
     setActiveWorkspaceId,
     currentMember,
+    hasFinanceAccess: hasExplicitFinanceAccess,
     activeRole,
     permissions,
     notifications,
@@ -79,26 +75,7 @@ export function SidebarContent({
   } = useWorkspace();
 
   const [wsOpen, setWsOpen] = useState(false);
-  const isInDriveSection = pathname.startsWith('/admin/drive-management');
-  const [driveExpanded, setDriveExpanded] = useState(isInDriveSection);
-  const [hasExplicitFinanceAccess, setHasExplicitFinanceAccess] = useState(false);
   const wsRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!currentMember || currentMember.isAdminRole || activeRole === 'ADMIN') {
-      return;
-    }
-    let active = true;
-    Promise.resolve().then(async () => {
-      const res = await getMyFinanceSessionAction({});
-      if (active) {
-        setHasExplicitFinanceAccess(res.ok);
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, [currentMember, activeRole]);
 
   useEffect(() => {
     const onOutside = (e: MouseEvent) => {
@@ -111,8 +88,16 @@ export function SidebarContent({
   }, []);
 
   const unreadCount = notifications.filter((n) => !n.read).length;
+  const isAdminSidebar =
+    activeRole === 'ADMIN' || Boolean(currentMember?.isAdminRole);
+  const canViewHrWorkspace = hasClientPermission(currentMember, 'hr.view');
+  const canViewDrivePortal = hasClientPermission(currentMember, 'drive.portal.view');
+  const canViewBusinessAnalyticsPortal = hasClientPermission(
+    currentMember,
+    'analytics.portal.view'
+  );
 
-  const { primaryItems, adminItems, driveItems, myDriveItems } = useMemo(() => {
+  const { primaryItems, adminItems, myDriveItems } = useMemo(() => {
     const role = activeRole ?? 'EMPLOYEE';
 
     if (role === 'ADMIN' || currentMember?.isAdminRole) {
@@ -124,18 +109,6 @@ export function SidebarContent({
           { label: 'Analytics', href: '/dashboard/analytics', icon: BarChart3 },
           { label: 'Reports', href: '/dashboard/reports', icon: FileSpreadsheet },
           { label: 'Password Manager', href: '/dashboard/passwords', icon: KeyRound },
-        ] as NavItem[],
-        driveItems: [
-          { label: 'Drive Overview', href: '/admin/drive-management', icon: HardDrive },
-          { label: 'Clients', href: '/admin/drive-management/clients', icon: Building2 },
-          { label: 'Folders & Documents', href: '/admin/drive-management/folders', icon: FolderTree },
-          { label: 'Access Management', href: '/admin/drive-management/access', icon: Lock },
-          { label: 'Permission Matrix', href: '/admin/drive-management/permissions', icon: Table2 },
-          { label: 'Team Access', href: '/admin/drive-management/team', icon: Users },
-          { label: 'Shared Drives', href: '/admin/drive-management/shared-drives', icon: Share2 },
-          { label: 'Access Requests', href: '/admin/drive-management/requests', icon: Inbox },
-          { label: 'Activity Logs', href: '/admin/drive-management/activity', icon: History },
-          { label: 'Security & Audit', href: '/admin/drive-management/security', icon: ShieldAlert },
         ] as NavItem[],
         myDriveItems: [] as NavItem[],
         adminItems: [
@@ -154,6 +127,21 @@ export function SidebarContent({
             label: 'Finance Panel',
             href: '/finance/overview',
             icon: Landmark,
+          },
+          {
+            label: 'HR Portal',
+            href: '/hr',
+            icon: BriefcaseBusiness,
+          },
+          {
+            label: 'Drive Management',
+            href: '/admin/drive-management',
+            icon: HardDrive,
+          },
+          {
+            label: 'Business Analytics & MIS',
+            href: '/analytics',
+            icon: LineChart,
           },
           { label: 'Audit Logs', href: '/dashboard/audit-logs', icon: ScrollText },
           { label: 'Settings', href: '/dashboard/settings', icon: Settings },
@@ -174,10 +162,12 @@ export function SidebarContent({
           { label: 'Analytics', href: '/dashboard/analytics', icon: BarChart3 },
           { label: 'Reports', href: '/dashboard/reports', icon: FileSpreadsheet },
         ] as NavItem[],
-        driveItems: [] as NavItem[],
-        myDriveItems: [
+          myDriveItems: [
           { label: 'My Drive', href: '/dashboard/my-drive', icon: HardDrive },
           { label: 'Access Requests', href: '/dashboard/my-drive/requests', icon: Inbox },
+          { label: 'My Documents', href: '/dashboard/my-documents', icon: FileText },
+          { label: 'My Onboarding', href: '/dashboard/my-onboarding', icon: CheckSquare },
+          { label: 'My Training', href: '/dashboard/my-training', icon: GraduationCap },
         ] as NavItem[],
       };
     }
@@ -192,10 +182,12 @@ export function SidebarContent({
           { label: 'Password Manager', href: '/dashboard/passwords', icon: KeyRound },
         ] as NavItem[],
         adminItems: [] as NavItem[],
-        driveItems: [] as NavItem[],
-        myDriveItems: [
+          myDriveItems: [
           { label: 'My Drive', href: '/dashboard/my-drive', icon: HardDrive },
           { label: 'Access Requests', href: '/dashboard/my-drive/requests', icon: Inbox },
+          { label: 'My Documents', href: '/dashboard/my-documents', icon: FileText },
+          { label: 'My Onboarding', href: '/dashboard/my-onboarding', icon: CheckSquare },
+          { label: 'My Training', href: '/dashboard/my-training', icon: GraduationCap },
         ] as NavItem[],
       };
     }
@@ -207,6 +199,9 @@ export function SidebarContent({
           { label: 'My Tasks', href: '/dashboard/my-tasks', icon: CheckSquare },
           { label: 'My Day', href: '/dashboard/my-day', icon: Sun },
           { label: 'My Projects', href: '/dashboard/projects', icon: FolderKanban },
+          { label: 'My Documents', href: '/dashboard/my-documents', icon: FileText },
+          { label: 'My Onboarding', href: '/dashboard/my-onboarding', icon: CheckSquare },
+          { label: 'My Training', href: '/dashboard/my-training', icon: GraduationCap },
           { label: 'Password Manager', href: '/dashboard/passwords', icon: KeyRound },
         ] as NavItem[],
         adminItems: [
@@ -218,8 +213,7 @@ export function SidebarContent({
           },
           { label: 'Profile', href: '/dashboard/profile', icon: UserCircle },
         ] as NavItem[],
-        driveItems: [] as NavItem[],
-        myDriveItems: [
+          myDriveItems: [
           { label: 'My Drive', href: '/dashboard/my-drive', icon: HardDrive },
           { label: 'Access Requests', href: '/dashboard/my-drive/requests', icon: Inbox },
         ] as NavItem[],
@@ -248,8 +242,7 @@ export function SidebarContent({
           { label: 'Password Manager', href: '/dashboard/passwords', icon: KeyRound },
         ] as NavItem[],
         adminItems: [] as NavItem[],
-        driveItems: [] as NavItem[],
-        myDriveItems: [
+          myDriveItems: [
           { label: 'My Drive', href: '/dashboard/my-drive', icon: HardDrive },
           { label: 'Access Requests', href: '/dashboard/my-drive/requests', icon: Inbox },
         ] as NavItem[],
@@ -305,10 +298,12 @@ export function SidebarContent({
     return {
       primaryItems: customPrimary,
       adminItems: customSecondary,
-      driveItems: [] as NavItem[],
       myDriveItems: [
         { label: 'My Drive', href: '/dashboard/my-drive', icon: HardDrive },
         { label: 'Access Requests', href: '/dashboard/my-drive/requests', icon: Inbox },
+        { label: 'My Documents', href: '/dashboard/my-documents', icon: FileText },
+        { label: 'My Onboarding', href: '/dashboard/my-onboarding', icon: CheckSquare },
+        { label: 'My Training', href: '/dashboard/my-training', icon: GraduationCap },
       ] as NavItem[],
     };
   }, [activeRole, currentMember, permissions, unreadCount]);
@@ -479,63 +474,6 @@ export function SidebarContent({
           )}
           <div className="space-y-0.5">
             {primaryItems.map(renderNavLink)}
-            {driveItems.length > 0 && (
-              collapsed ? (
-                <Link
-                  href="/admin/drive-management"
-                  onClick={onNavigate}
-                  title="Drive Management"
-                  className={cn(
-                    'group relative flex items-center justify-center rounded-[10px] px-2 py-2 text-[13px] font-medium transition-all duration-150 cursor-pointer',
-                    isInDriveSection
-                      ? 'bg-[#635BDB]/10 text-[#5249C9]'
-                      : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
-                  )}
-                >
-                  <HardDrive
-                    className={cn(
-                      'h-[17px] w-[17px] shrink-0 transition-colors',
-                      isInDriveSection ? 'text-[#635BDB]' : 'text-slate-400 group-hover:text-slate-600'
-                    )}
-                  />
-                </Link>
-              ) : (
-                <div>
-                  <button
-                    type="button"
-                    onClick={() => setDriveExpanded((prev) => !prev)}
-                    aria-expanded={driveExpanded}
-                    className={cn(
-                      'group relative flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left text-[13px] font-medium transition-all duration-150 cursor-pointer',
-                      isInDriveSection
-                        ? 'bg-[#635BDB]/10 text-[#5249C9]'
-                        : 'text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
-                    )}
-                  >
-                    <HardDrive
-                      className={cn(
-                        'h-[17px] w-[17px] shrink-0 transition-colors',
-                        isInDriveSection
-                          ? 'text-[#635BDB]'
-                          : 'text-slate-400 group-hover:text-slate-600'
-                      )}
-                    />
-                    <span className="truncate flex-1">Drive Management</span>
-                    {driveExpanded ? (
-                      <ChevronDown className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                    ) : (
-                      <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                    )}
-                  </button>
-
-                  {driveExpanded && (
-                    <div className="mt-1 ml-3.5 space-y-0.5 border-l border-slate-200 pl-2.5">
-                      {driveItems.map(renderNavLink)}
-                    </div>
-                  )}
-                </div>
-              )
-            )}
           </div>
         </div>
 
@@ -562,6 +500,57 @@ export function SidebarContent({
                 label: 'Finance Panel',
                 href: '/finance/overview',
                 icon: Landmark,
+              })}
+            </div>
+          </div>
+        )}
+
+        {canViewHrWorkspace && !isAdminSidebar && (
+          <div>
+            {!collapsed && (
+              <div className="mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                HR Management
+              </div>
+            )}
+            <div className="space-y-0.5">
+              {renderNavLink({
+                label: 'HR Workspace',
+                href: '/hr',
+                icon: BriefcaseBusiness,
+              })}
+            </div>
+          </div>
+        )}
+
+        {canViewDrivePortal && !isAdminSidebar && (
+          <div>
+            {!collapsed && (
+              <div className="mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                Drive Governance
+              </div>
+            )}
+            <div className="space-y-0.5">
+              {renderNavLink({
+                label: 'Drive Management',
+                href: '/admin/drive-management',
+                icon: HardDrive,
+              })}
+            </div>
+          </div>
+        )}
+
+        {canViewBusinessAnalyticsPortal && !isAdminSidebar && (
+          <div>
+            {!collapsed && (
+              <div className="mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                Business Analytics &amp; MIS
+              </div>
+            )}
+            <div className="space-y-0.5">
+              {renderNavLink({
+                label: 'Analytics & MIS Portal',
+                href: '/analytics',
+                icon: LineChart,
               })}
             </div>
           </div>

@@ -67,12 +67,17 @@ import {
   updateWorkspaceSettingsSchema,
 } from '../../features/providers/schemas/workspace.schemas';
 import { PaginationBar } from '../../components/common/PaginationBar';
+import {
+  sanitizeAuditString,
+  sanitizeSharedAuditMetadata,
+} from '../audit-sanitize';
 
 const ROOT = process.cwd();
 
 function makeAuthUser(overrides: Partial<AuthUser> = {}): AuthUser {
   return {
     id: 'user-1',
+    workspaceId: 'default',
     name: 'Test User',
     email: 'user@arthovista.com',
     loginRole: 'IT',
@@ -86,6 +91,13 @@ function makeAuthUser(overrides: Partial<AuthUser> = {}): AuthUser {
     teamId: null,
     managerId: null,
     teamLeadId: null,
+    employeeCode: null,
+    employmentType: 'FULL_TIME',
+    phone: '',
+    onboardingStatus: 'COMPLETED',
+    offboardedAt: null,
+    deletedAt: null,
+    tokenVersion: 1,
     status: 'ACTIVE',
     availability: 'Available',
     avatarColor: '#635BDB',
@@ -173,7 +185,7 @@ test('Login throttle enforces rate limits per identifier/context and clears on s
 
   const initial = await checkLoginThrottle(email, fp);
   assert.equal(initial.allowed, true);
-  assert.equal(initial.backend, 'memory-fallback');
+  assert.equal(initial.backend, 'memory');
 
   for (let i = 0; i < 8; i++) {
     await recordLoginFailure(email, fp);
@@ -501,5 +513,88 @@ test('all "use server" modules export only async functions and TypeScript types'
       );
     }
     assert.equal(/export\s*\{/.test(content), false, `Disallowed re-export block in ${rel}`);
+  }
+});
+
+test('centralized audit metadata sanitizer strips forbidden keys, tokens, and PEM keys', () => {
+  const sanitized = sanitizeSharedAuditMetadata({
+    projectCode: 'AV-101',
+    password: 'super-secret-password',
+    nested: {
+      api_key: 'rzp_live_secret',
+      secretToken: 'tok_123',
+      note: 'Header Bearer abc.def.ghi and Google ya29.test_token_val',
+    },
+    privateKeyPem: '-----BEGIN PRIVATE KEY-----\nMII\n-----END PRIVATE KEY-----',
+  });
+
+  assert.equal(sanitized.projectCode, 'AV-101');
+  assert.equal('password' in sanitized, false);
+  assert.equal('privateKeyPem' in sanitized, false);
+  const nested = sanitized.nested as Record<string, unknown>;
+  assert.equal('api_key' in nested, false);
+  assert.equal('secretToken' in nested, false);
+  assert.equal(
+    String(nested.note).includes('abc.def.ghi') ||
+      String(nested.note).includes('ya29.test_token_val'),
+    false
+  );
+  assert.equal(
+    sanitizeAuditString('Auth Bearer xyz123'),
+    'Auth Bearer [REDACTED]'
+  );
+
+  const globalAuditSrc = fs.readFileSync(
+    path.join(ROOT, 'lib/audit.ts'),
+    'utf8'
+  );
+  assert.ok(globalAuditSrc.includes('sanitizeSharedAuditMetadata'));
+});
+
+test('workspace isolation, timeouts, request memoization, and lazy-loading optimizations hold', () => {
+  const driveDocRoute = fs.readFileSync(
+    path.join(ROOT, 'app/api/drive/documents/[id]/route.ts'),
+    'utf8'
+  );
+  assert.ok(driveDocRoute.includes('doc.workspaceId !== user.workspaceId'));
+  assert.equal(driveDocRoute.includes("doc.workspaceId !== 'default'"), false);
+
+  for (const rel of [
+    'lib/session.ts',
+    'lib/rbac.ts',
+    'features/hr/lib/authorization.ts',
+    'features/finance/lib/authorization.ts',
+    'features/drive-management/lib/authorization.ts',
+  ]) {
+    const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    assert.ok(src.includes("from 'react'"), `Expected React import in ${rel}`);
+    assert.ok(/\bcache\s*\(/.test(src), `Expected React.cache memoization in ${rel}`);
+  }
+
+  for (const rel of [
+    'features/finance/services/email.service.ts',
+    'features/finance/services/whatsapp.service.ts',
+  ]) {
+    const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    assert.ok(
+      src.includes('AbortSignal.timeout('),
+      `Expected AbortSignal.timeout guard in ${rel}`
+    );
+  }
+
+  for (const rel of [
+    'features/hr/components/HrDocumentsClient.tsx',
+    'features/hr/components/MyDocumentsClient.tsx',
+    'features/hr/components/HrOffboardingDetailClient.tsx',
+    'features/finance/components/schedules/PaymentSchedulesClient.tsx',
+    'features/finance/components/schedules/PaymentScheduleDetailDrawer.tsx',
+    'features/finance/components/installments/InstallmentsClient.tsx',
+    'features/tasks/components/TasksWorkspace.tsx',
+  ]) {
+    const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+    assert.ok(
+      src.includes("from 'next/dynamic'"),
+      `Expected next/dynamic lazy loading in ${rel}`
+    );
   }
 });

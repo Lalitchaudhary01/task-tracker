@@ -1,7 +1,8 @@
 'use server';
 
-import { getActionErrorMessage, requireAdmin } from '@/lib/rbac';
+import { getActionErrorMessage } from '@/lib/rbac';
 import type { ActionResult } from '@/types';
+import { requireDrivePortalPermission } from '../lib/authorization';
 import { recordDriveActivityLog } from '../lib/audit';
 import { matrixFilterSchema, teamAccessFilterSchema } from '../schemas';
 import {
@@ -15,7 +16,7 @@ export async function exportPermissionMatrixAction(
   rawFilters?: unknown
 ): Promise<ActionResult<{ filename: string; csvContent: string; rowCount: number }>> {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireDrivePortalPermission('drive.security.view');
     const parsed = matrixFilterSchema.safeParse(rawFilters ?? {});
     if (!parsed.success) {
       return { ok: false, error: 'Invalid matrix export filter parameters.' };
@@ -54,7 +55,7 @@ export async function exportTeamAccessAction(
   rawFilters?: unknown
 ): Promise<ActionResult<{ filename: string; csvContent: string; rowCount: number }>> {
   try {
-    const admin = await requireAdmin();
+    const admin = await requireDrivePortalPermission('drive.security.view');
     const parsed = teamAccessFilterSchema.safeParse(rawFilters ?? {});
     if (!parsed.success) {
       return { ok: false, error: 'Invalid team export filter parameters.' };

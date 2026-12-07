@@ -1,5 +1,7 @@
+import { cache } from 'react';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
+import { recordPerfMetric } from '@/lib/perf';
 import { getSessionFromCookies } from '@/lib/session';
 import { LoginRole, PermissionKey, UserRole } from '@/types';
 
@@ -14,6 +16,7 @@ export class AuthError extends Error {
 
 export interface AuthUser {
   id: string;
+  workspaceId: string;
   name: string;
   email: string;
   loginRole: LoginRole;
@@ -27,6 +30,13 @@ export interface AuthUser {
   teamId: string | null;
   managerId: string | null;
   teamLeadId: string | null;
+  employeeCode: string | null;
+  employmentType: string;
+  phone: string;
+  onboardingStatus: string;
+  offboardedAt: Date | null;
+  deletedAt: Date | null;
+  tokenVersion: number;
   status: 'ACTIVE' | 'INACTIVE';
   availability: string;
   avatarColor: string;
@@ -79,100 +89,127 @@ export function invalidateAuthCache(userId?: string): void {
   }
 }
 
-export async function loadAuthUserById(userId: string): Promise<AuthUser | null> {
-  const cache = getAuthCache();
-  const cached = cache.get(userId);
-  if (cached && cached.expiresAt > Date.now()) {
-    return cached.user;
-  }
+export function setAuthCache(user: AuthUser): void {
+  const authCache = getAuthCache();
+  authCache.set(user.id, {
+    user,
+    expiresAt: Date.now() + AUTH_CACHE_TTL_MS,
+  });
+}
 
-  const user = await prisma.user.findUnique({
-    where: { id: userId },
+export const AUTH_USER_SELECT = {
+  id: true,
+  workspaceId: true,
+  name: true,
+  email: true,
+  loginRole: true,
+  roleTitle: true,
+  roleId: true,
+  departmentId: true,
+  teamId: true,
+  managerId: true,
+  teamLeadId: true,
+  employeeCode: true,
+  employmentType: true,
+  phone: true,
+  onboardingStatus: true,
+  offboardedAt: true,
+  deletedAt: true,
+  tokenVersion: true,
+  status: true,
+  availability: true,
+  avatarColor: true,
+  initials: true,
+  location: true,
+  joinedDate: true,
+  bio: true,
+  role: {
     select: {
-      id: true,
       name: true,
-      email: true,
-      loginRole: true,
-      roleTitle: true,
-      roleId: true,
-      departmentId: true,
-      teamId: true,
-      managerId: true,
-      teamLeadId: true,
-      status: true,
-      availability: true,
-      avatarColor: true,
-      initials: true,
-      location: true,
-      joinedDate: true,
-      bio: true,
-      role: {
+      isAdmin: true,
+      isSystem: true,
+      rolePermissions: {
         select: {
-          name: true,
-          isAdmin: true,
-          isSystem: true,
-          rolePermissions: {
-            select: {
-              permission: { select: { key: true } },
-            },
-          },
+          permission: { select: { key: true } },
         },
       },
-      department: { select: { name: true } },
     },
-  });
+  },
+  department: { select: { name: true } },
+} as const;
 
-  if (!user || user.status !== 'ACTIVE') {
-    cache.delete(userId);
-    return null;
+export type AuthUserDbRow = Prisma.UserGetPayload<{
+  select: typeof AUTH_USER_SELECT;
+}>;
+
+export interface AuthScopeRelations {
+  memberProjectIds: Set<string>;
+  ownedProjectIds: Set<string>;
+  assignedTaskProjectIds: Set<string>;
+  directLeadReportIds: Set<string>;
+  directManagerReportIds: Set<string>;
+}
+
+export async function loadAuthScopeRelations(
+  userId: string,
+  isAdmin: boolean
+): Promise<AuthScopeRelations> {
+  if (isAdmin) {
+    return {
+      memberProjectIds: new Set<string>(),
+      ownedProjectIds: new Set<string>(),
+      assignedTaskProjectIds: new Set<string>(),
+      directLeadReportIds: new Set<string>(),
+      directManagerReportIds: new Set<string>(),
+    };
   }
 
+  const [memberships, owned, assigned, leadReports, directReports] =
+    await Promise.all([
+      prisma.projectMember.findMany({
+        where: { userId },
+        select: { projectId: true },
+      }),
+      prisma.project.findMany({
+        where: { ownerId: userId },
+        select: { id: true },
+      }),
+      prisma.task.findMany({
+        where: { assigneeId: userId },
+        select: { projectId: true },
+        distinct: ['projectId'],
+      }),
+      prisma.user.findMany({
+        where: { teamLeadId: userId },
+        select: { id: true },
+      }),
+      prisma.user.findMany({
+        where: { managerId: userId },
+        select: { id: true },
+      }),
+    ]);
+
+  return {
+    memberProjectIds: new Set(memberships.map((m) => m.projectId)),
+    ownedProjectIds: new Set(owned.map((p) => p.id)),
+    assignedTaskProjectIds: new Set(assigned.map((t) => t.projectId)),
+    directLeadReportIds: new Set(leadReports.map((r) => r.id)),
+    directManagerReportIds: new Set(directReports.map((r) => r.id)),
+  };
+}
+
+export function hydrateAuthUserFromDbRow(
+  user: AuthUserDbRow,
+  scopes: AuthScopeRelations
+): AuthUser {
   const isAdmin = user.role.isAdmin || user.role.name === 'ADMIN';
   const permissions = user.role.rolePermissions.map(
     (rp) => rp.permission.key as PermissionKey
   );
 
-  let memberProjectIds = new Set<string>();
-  let ownedProjectIds = new Set<string>();
-  let assignedTaskProjectIds = new Set<string>();
-  let directLeadReportIds = new Set<string>();
-  let directManagerReportIds = new Set<string>();
-
-  if (!isAdmin) {
-    const [memberships, owned, assigned, leadReports, directReports] =
-      await Promise.all([
-        prisma.projectMember.findMany({
-          where: { userId },
-          select: { projectId: true },
-        }),
-        prisma.project.findMany({
-          where: { ownerId: userId },
-          select: { id: true },
-        }),
-        prisma.task.findMany({
-          where: { assigneeId: userId },
-          select: { projectId: true },
-          distinct: ['projectId'],
-        }),
-        prisma.user.findMany({
-          where: { teamLeadId: userId },
-          select: { id: true },
-        }),
-        prisma.user.findMany({
-          where: { managerId: userId },
-          select: { id: true },
-        }),
-      ]);
-
-    memberProjectIds = new Set(memberships.map((m) => m.projectId));
-    ownedProjectIds = new Set(owned.map((p) => p.id));
-    assignedTaskProjectIds = new Set(assigned.map((t) => t.projectId));
-    directLeadReportIds = new Set(leadReports.map((r) => r.id));
-    directManagerReportIds = new Set(directReports.map((r) => r.id));
-  }
-
-  const authUser: AuthUser = {
+  return {
     id: user.id,
+    workspaceId: user.workspaceId,
     name: user.name,
     email: user.email,
     loginRole: normalizeLoginRole(user.loginRole, user.department.name, isAdmin),
@@ -186,6 +223,13 @@ export async function loadAuthUserById(userId: string): Promise<AuthUser | null>
     teamId: user.teamId,
     managerId: user.managerId,
     teamLeadId: user.teamLeadId,
+    employeeCode: user.employeeCode,
+    employmentType: user.employmentType,
+    phone: user.phone,
+    onboardingStatus: user.onboardingStatus,
+    offboardedAt: user.offboardedAt,
+    deletedAt: user.deletedAt,
+    tokenVersion: user.tokenVersion,
     status: user.status as 'ACTIVE' | 'INACTIVE',
     availability: user.availability,
     avatarColor: user.avatarColor,
@@ -194,27 +238,101 @@ export async function loadAuthUserById(userId: string): Promise<AuthUser | null>
     joinedDate: user.joinedDate,
     bio: user.bio,
     permissions,
-    memberProjectIds,
-    ownedProjectIds,
-    assignedTaskProjectIds,
-    directLeadReportIds,
-    directManagerReportIds,
+    ...scopes,
   };
+}
 
-  cache.set(userId, { user: authUser, expiresAt: Date.now() + AUTH_CACHE_TTL_MS });
+export async function loadAuthUserById(userId: string): Promise<AuthUser | null> {
+  const start = performance.now();
+  const cache = getAuthCache();
+  const cached = cache.get(userId);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.user;
+  }
+
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: AUTH_USER_SELECT,
+  });
+
+  if (!user || user.status !== 'ACTIVE' || user.deletedAt !== null) {
+    cache.delete(userId);
+    recordPerfMetric('auth:loadUserById', performance.now() - start, {
+      category: 'auth',
+      ok: false,
+    });
+    return null;
+  }
+
+  const isAdmin = user.role.isAdmin || user.role.name === 'ADMIN';
+  const scopes = await loadAuthScopeRelations(userId, isAdmin);
+  const authUser = hydrateAuthUserFromDbRow(user, scopes);
+
+  setAuthCache(authUser);
+  recordPerfMetric('auth:loadUserById', performance.now() - start, {
+    category: 'auth',
+    ok: true,
+  });
   return authUser;
 }
 
-export async function getAuthenticatedUser(): Promise<AuthUser | null> {
-  const session = await getSessionFromCookies();
-  if (!session) return null;
-  return loadAuthUserById(session.userId);
+export function isSessionStateValid(
+  session: { userId: string; tokenVersion: number } | null | undefined,
+  dbState:
+    | { status: string; deletedAt: Date | null; tokenVersion: number }
+    | null
+    | undefined
+): boolean {
+  if (!session || !dbState) return false;
+  if (dbState.status !== 'ACTIVE' || dbState.deletedAt !== null) return false;
+  return dbState.tokenVersion === session.tokenVersion;
 }
+
+export const getAuthenticatedUser = cache(
+  async (): Promise<AuthUser | null> => {
+    const session = await getSessionFromCookies();
+    if (!session) return null;
+
+    const authCache = getAuthCache();
+    const cached = authCache.get(session.userId);
+    if (cached && cached.expiresAt > Date.now()) {
+      // Lightweight persistent revocation check when warm cache hits
+      const dbState = await prisma.user.findUnique({
+        where: { id: session.userId },
+        select: { status: true, deletedAt: true, tokenVersion: true },
+      });
+
+      if (!isSessionStateValid(session, dbState)) {
+        invalidateAuthCache(session.userId);
+        return null;
+      }
+
+      if (cached.user.tokenVersion === dbState?.tokenVersion) {
+        return cached.user;
+      }
+      invalidateAuthCache(session.userId);
+    }
+
+    // Cache miss or tokenVersion bump: load full AuthUser in one User query + parallel relations
+    const fresh = await loadAuthUserById(session.userId);
+    if (!fresh || !isSessionStateValid(session, fresh)) {
+      invalidateAuthCache(session.userId);
+      return null;
+    }
+
+    return fresh;
+  }
+);
 
 export function hasPermission(
   user: Pick<AuthUser, 'isAdmin' | 'roleName' | 'permissions'>,
   permission: PermissionKey
 ): boolean {
+  // HR permissions are explicit dynamic RBAC assignments — never auto-granted
+  // to all admins or all employees by default.
+  if (permission.startsWith('hr.')) {
+    return user.permissions.includes(permission);
+  }
   if (user.isAdmin || user.roleName === 'ADMIN') return true;
   return user.permissions.includes(permission);
 }
@@ -502,6 +620,16 @@ export function normalizeLoginRole(
     return departmentName as LoginRole;
   }
   return 'IT';
+}
+
+export function isUserAssignable(
+  target:
+    | { id: string; status: string; deletedAt?: Date | null }
+    | null
+    | undefined
+): boolean {
+  if (!target) return false;
+  return target.status === 'ACTIVE' && (target.deletedAt ?? null) === null;
 }
 
 export function getActionErrorMessage(err: unknown, fallback = 'Operation failed.'): string {

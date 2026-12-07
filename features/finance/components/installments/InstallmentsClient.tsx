@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import {
   AlertCircle,
@@ -20,6 +21,7 @@ import { Modal } from '@/components/common/Modal';
 import { PageHeader } from '@/components/common/PageHeader';
 import { PaginationBar } from '@/components/common/PaginationBar';
 import { SearchInput } from '@/components/common/SearchInput';
+import { OverlayLoadingFallback } from '@/components/common/LazyFallback';
 import { cn } from '@/lib/utils';
 import {
   listInstallmentsAction,
@@ -34,7 +36,14 @@ import type {
   ManualPaymentRecordDTO,
   PaymentInstallmentDTO,
 } from '../../types';
-import { RecordManualPaymentModal } from '../payment-records/RecordManualPaymentModal';
+
+const RecordManualPaymentModal = dynamic(
+  () =>
+    import('../payment-records/RecordManualPaymentModal').then(
+      (m) => m.RecordManualPaymentModal
+    ),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
 
 interface InstallmentsClientProps {
   initialData: InstallmentsListResponseDTO;
@@ -582,20 +591,22 @@ export function InstallmentsClient({ initialData }: InstallmentsClientProps) {
         )}
       </div>
 
-      <RecordManualPaymentModal
-        open={Boolean(payTarget)}
-        installment={payTarget}
-        proofDocs={data.proofDocs}
-        timezone={data.profile.timezone}
-        onClose={() => setPayTarget(null)}
-        onSuccess={(created) => {
-          setBanner({
-            type: 'success',
-            text: `Recorded ${created.paymentReference} (${created.amountDisplay}) — awaiting verification.`,
-          });
-          void fetchInstallments();
-        }}
-      />
+      {Boolean(payTarget) && (
+        <RecordManualPaymentModal
+          open={Boolean(payTarget)}
+          installment={payTarget}
+          proofDocs={data.proofDocs}
+          timezone={data.profile.timezone}
+          onClose={() => setPayTarget(null)}
+          onSuccess={(created) => {
+            setBanner({
+              type: 'success',
+              text: `Recorded ${created.paymentReference} (${created.amountDisplay}) — awaiting verification.`,
+            });
+            void fetchInstallments();
+          }}
+        />
+      )}
 
       {/* Installment History Modal */}
       <Modal

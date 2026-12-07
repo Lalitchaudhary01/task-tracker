@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { EmptyState } from '@/components/common/EmptyState';
 import { cn, formatTimestamp } from '@/lib/utils';
-import { useWorkspace } from '@/features/providers';
+import { useWorkspaceToasts } from '@/features/providers';
 import { getDriveOverviewAction } from '../actions/overview.actions';
 import { DRIVE_MANAGEMENT_ROUTES } from '../constants';
 import type { DriveOverviewDataDTO } from '../types';
@@ -39,7 +39,7 @@ const SEVERITY_BADGE: Record<string, string> = {
 };
 
 export function DriveOverviewClient() {
-  const { pushToast } = useWorkspace();
+  const { pushToast } = useWorkspaceToasts();
   const [data, setData] = useState<DriveOverviewDataDTO | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);

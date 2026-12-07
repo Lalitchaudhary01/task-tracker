@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
+import { useRouter } from 'next/navigation';
 import {
   AlertTriangle,
   Archive,
@@ -41,6 +42,7 @@ import {
   listVaultItemsAction,
   toggleVaultItemFavoriteAction,
 } from '../actions/items.actions';
+import { cancelPendingTotpChallengeAction } from '../actions/totp.actions';
 import {
   getVaultAuditEventsAction,
   getVaultBootstrapAction,
@@ -57,6 +59,7 @@ import {
 } from '../lib/item-meta';
 import type {
   DecryptedVaultItem,
+  TotpEnrollmentSetupDTO,
   VaultAuditEventDTO,
   VaultBootstrapInfo,
   VaultIconName,
@@ -154,7 +157,8 @@ function getQuickCopyTarget(item: DecryptedVaultItem): { label: string; value: s
 }
 
 export function PasswordVaultWorkspace() {
-  const { currentMember, pushToast } = useWorkspace();
+  const router = useRouter();
+  const { currentMember, pushToast, logout } = useWorkspace();
 
   // Memory-only key stores; never persisted to localStorage, sessionStorage, or cookies.
   const aukKeyRef = useRef<CryptoKey | null>(null);
@@ -162,6 +166,11 @@ export function PasswordVaultWorkspace() {
   const vaultKeysRef = useRef<Map<string, CryptoKey>>(new Map());
   const rawItemDtosRef = useRef<Map<string, VaultItemDTO>>(new Map());
   const clipboardTimerRef = useRef<number | null>(null);
+  const [initialEnrollChallenge, setInitialEnrollChallenge] = useState<{
+    setup: TotpEnrollmentSetupDTO;
+    challengeExpiresAt: number;
+    aukKey: CryptoKey;
+  } | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [bootstrap, setBootstrap] = useState<VaultBootstrapInfo | null>(null);
@@ -205,6 +214,20 @@ export function PasswordVaultWorkspace() {
   const [migrationOpen, setMigrationOpen] = useState(false);
   const [activityOpen, setActivityOpen] = useState(false);
   const [auditEvents, setAuditEvents] = useState<VaultAuditEventDTO[]>([]);
+  const [enrollRequestSeq, setEnrollRequestSeq] = useState(0);
+
+  const handleSecurityNotify = useCallback(
+    (title: string, variant: 'default' | 'success' | 'danger' = 'default') => {
+      pushToast({ title, variant });
+    },
+    [pushToast]
+  );
+
+  const handleTotpStatusChanged = useCallback((enabled: boolean) => {
+    setBootstrap((prev) =>
+      !prev || prev.totpEnabled === enabled ? prev : { ...prev, totpEnabled: enabled }
+    );
+  }, []);
 
   const clearMemoryKeysAndLock = useCallback(
     async (notify = false) => {
@@ -228,6 +251,7 @@ export function PasswordVaultWorkspace() {
       setManagingSharedVault(null);
       setSharingItem(null);
       setMigrationOpen(false);
+      setEnrollRequestSeq(0);
       setActiveTool('items');
       setClipboardCountdown(0);
       if (clipboardTimerRef.current) {
@@ -235,6 +259,11 @@ export function PasswordVaultWorkspace() {
         clipboardTimerRef.current = null;
       }
       await lockVaultAction().catch(() => {});
+      getVaultBootstrapAction()
+        .then((res) => {
+          if (res.ok) setBootstrap(res.data);
+        })
+        .catch(() => {});
       if (notify) {
         pushToast({
           title: 'Vault locked',
@@ -245,6 +274,18 @@ export function PasswordVaultWorkspace() {
     },
     [pushToast]
   );
+
+  const handleVaultLockedFromSecurity = useCallback(() => {
+    void clearMemoryKeysAndLock(false);
+  }, [clearMemoryKeysAndLock]);
+
+  const handleVaultSignOut = useCallback(async () => {
+    setInitialEnrollChallenge(null);
+    await clearMemoryKeysAndLock(false);
+    await cancelPendingTotpChallengeAction().catch(() => {});
+    await logout();
+    router.replace('/login');
+  }, [clearMemoryKeysAndLock, logout, router]);
 
   useEffect(() => {
     let active = true;
@@ -357,17 +398,16 @@ export function PasswordVaultWorkspace() {
     vaultKey: CryptoKey;
     aukKey: CryptoKey;
     privateKey: CryptoKey;
-    expiresAt: number;
-    inactivityMinutes: number;
+    challengeExpiresAt: number;
+    setup: TotpEnrollmentSetupDTO;
   }) => {
-    aukKeyRef.current = payload.aukKey;
-    privateKeyRef.current = payload.privateKey;
-    vaultKeysRef.current.set(payload.vault.id, payload.vaultKey);
-    setVaults([payload.vault]);
-    setArchivedVaults([]);
-    setScope({ kind: 'vault', vaultId: payload.vault.id });
-    setInactivityMinutes(payload.inactivityMinutes);
-    setUnlocked(true);
+    // Hold derived AUK only in memory while forcing mandatory Authenticator enrollment before vault access.
+    setInitialEnrollChallenge({
+      setup: payload.setup,
+      challengeExpiresAt: payload.challengeExpiresAt,
+      aukKey: payload.aukKey,
+    });
+    setUnlocked(false);
     setItems([]);
     setNextCursor(null);
 
@@ -377,9 +417,9 @@ export function PasswordVaultWorkspace() {
     }
 
     pushToast({
-      title: 'Zero-Knowledge Vault created',
-      description: 'Client-side keys active in memory.',
-      variant: 'success',
+      title: 'Vault credentials created',
+      description: 'Complete Authenticator MFA setup to access your vault.',
+      variant: 'default',
     });
   };
 
@@ -392,6 +432,7 @@ export function PasswordVaultWorkspace() {
     expiresAt: number;
     inactivityMinutes: number;
   }) => {
+    setInitialEnrollChallenge(null);
     aukKeyRef.current = payload.aukKey;
     privateKeyRef.current = payload.privateKey;
     vaultKeysRef.current = payload.vaultKeys;
@@ -399,6 +440,7 @@ export function PasswordVaultWorkspace() {
     setArchivedVaults(payload.archivedVaults);
     setScope({ kind: 'all' });
     setInactivityMinutes(payload.inactivityMinutes);
+    setBootstrap((prev) => (prev ? { ...prev, totpEnabled: true } : prev));
     setUnlocked(true);
     await loadItemsForScope('all');
     pushToast({ title: 'Vault unlocked', variant: 'success' });
@@ -672,6 +714,24 @@ export function PasswordVaultWorkspace() {
             <>
               <button
                 type="button"
+                onClick={() => {
+                  setActiveTool('recovery');
+                  if (!bootstrap?.totpEnabled) {
+                    setEnrollRequestSeq((n) => n + 1);
+                  }
+                }}
+                className={cn(
+                  'inline-flex h-9 items-center gap-1.5 rounded-[10px] border px-3 text-xs font-medium transition-colors',
+                  bootstrap?.totpEnabled
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100/70'
+                    : 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100/70'
+                )}
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                {bootstrap?.totpEnabled ? '2FA Active' : 'Enable 2FA MFA'}
+              </button>
+              <button
+                type="button"
                 onClick={handleOpenActivity}
                 className="inline-flex h-9 items-center gap-1.5 rounded-[10px] border border-slate-200 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
               >
@@ -730,6 +790,9 @@ export function PasswordVaultWorkspace() {
             privateKeyTag={bootstrap.privateKeyTag}
             initialLockedUntil={bootstrap.lockedUntil}
             legacyUnmigratedCount={bootstrap.legacyUnmigratedCount}
+            totpEnabled={bootstrap.totpEnabled}
+            initialEnrollChallenge={initialEnrollChallenge}
+            onSignOut={handleVaultSignOut}
             onUnlocked={handleUnlocked}
           />
         )
@@ -1044,14 +1107,26 @@ export function PasswordVaultWorkspace() {
                   type="button"
                   onClick={() => setActiveTool('recovery')}
                   className={cn(
-                    'flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors',
+                    'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors',
                     activeTool === 'recovery'
                       ? 'bg-indigo-50 text-[#5249C9]'
                       : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                   )}
                 >
-                  <KeyRound className="h-3.5 w-3.5 text-[#635BDB]" />
-                  Backup & Recovery
+                  <span className="flex items-center gap-2 truncate">
+                    <KeyRound className="h-3.5 w-3.5 shrink-0 text-[#635BDB]" />
+                    <span className="truncate">Security &amp; 2FA</span>
+                  </span>
+                  <span
+                    className={cn(
+                      'rounded px-1.5 py-0.5 text-[9px] font-semibold',
+                      bootstrap.totpEnabled
+                        ? 'bg-emerald-50 text-emerald-700'
+                        : 'bg-amber-50 text-amber-700'
+                    )}
+                  >
+                    {bootstrap.totpEnabled ? 'ON' : 'OFF'}
+                  </span>
                 </button>
               </div>
             </div>
@@ -1170,8 +1245,10 @@ export function PasswordVaultWorkspace() {
                   rawItemDtosRef.current.set(item.id, rawDto);
                   setItems((prev) => [item, ...prev]);
                 }}
-                onNotify={(title, variant) => pushToast({ title, variant })}
-                onVaultLocked={() => void clearMemoryKeysAndLock(false)}
+                onNotify={handleSecurityNotify}
+                onVaultLocked={handleVaultLockedFromSecurity}
+                onTotpStatusChanged={handleTotpStatusChanged}
+                autoStartEnrollSeq={enrollRequestSeq}
               />
             ) : (
               <>

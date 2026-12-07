@@ -1,7 +1,8 @@
 'use server';
 
-import { getActionErrorMessage, requireAdmin } from '@/lib/rbac';
+import { getActionErrorMessage } from '@/lib/rbac';
 import type { ActionResult } from '@/types';
+import { requireDrivePortalPermission } from '../lib/authorization';
 import {
   matrixDetailQuerySchema,
   matrixFilterSchema,
@@ -20,7 +21,7 @@ export async function getPermissionMatrixAction(
   rawFilters?: unknown
 ): Promise<ActionResult<PermissionMatrixResultDTO>> {
   try {
-    await requireAdmin();
+    await requireDrivePortalPermission('drive.access.manage');
     const parsed = matrixFilterSchema.safeParse(rawFilters ?? {});
     if (!parsed.success) {
       return { ok: false, error: 'Invalid Permission Matrix filter parameters.' };
@@ -36,7 +37,7 @@ export async function getPermissionMatrixStatsAction(): Promise<
   ActionResult<PermissionMatrixStatsDTO>
 > {
   try {
-    await requireAdmin();
+    await requireDrivePortalPermission('drive.access.manage');
     const data = await loadPermissionMatrixData({ workspaceId: 'default', page: 1, pageSize: 5 });
     return { ok: true, data: data.stats };
   } catch (err) {
@@ -48,7 +49,7 @@ export async function getPermissionDetailsAction(
   rawQuery: unknown
 ): Promise<ActionResult<PermissionDetailsDTO>> {
   try {
-    await requireAdmin();
+    await requireDrivePortalPermission('drive.access.manage');
     const parsed = matrixDetailQuerySchema.safeParse(rawQuery);
     if (!parsed.success) {
       return { ok: false, error: 'Invalid permission detail query.' };

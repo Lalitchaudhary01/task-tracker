@@ -1,8 +1,10 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Check,
+  Clock,
   Copy,
   Eye,
   EyeOff,
@@ -10,9 +12,15 @@ import {
   Lock,
   ShieldAlert,
   ShieldCheck,
+  Smartphone,
   Unlock,
 } from 'lucide-react';
 import { registerUserKeyPairAction, unlockVaultAction } from '../actions/vault.actions';
+import {
+  cancelPendingTotpChallengeAction,
+  verifyVaultRecoveryCodeUnlockAction,
+  verifyVaultTotpUnlockAction,
+} from '../actions/totp.actions';
 import {
   completeVaultRecoveryAction,
   fetchRecoveryBundleAction,
@@ -35,7 +43,13 @@ import {
   wrapVaultKey,
   zeroizeBytes,
 } from '../lib/crypto';
-import type { VaultKdfParams, VaultSummaryDTO } from '../types';
+import { MandatoryTotpEnrollmentCard } from './MandatoryTotpEnrollmentCard';
+import type {
+  CompleteVaultUnlockDTO,
+  TotpEnrollmentSetupDTO,
+  VaultKdfParams,
+  VaultSummaryDTO,
+} from '../types';
 
 interface VaultUnlockCardProps {
   userId: string;
@@ -48,6 +62,13 @@ interface VaultUnlockCardProps {
   privateKeyTag: string;
   initialLockedUntil: string | null;
   legacyUnmigratedCount: number;
+  totpEnabled?: boolean;
+  initialEnrollChallenge?: {
+    setup: TotpEnrollmentSetupDTO;
+    challengeExpiresAt: number;
+    aukKey?: CryptoKey;
+  } | null;
+  onSignOut?: () => Promise<void>;
   onUnlocked: (payload: {
     vaults: VaultSummaryDTO[];
     archivedVaults: VaultSummaryDTO[];
@@ -70,8 +91,29 @@ export function VaultUnlockCard({
   privateKeyTag,
   initialLockedUntil,
   legacyUnmigratedCount,
+  totpEnabled = false,
+  initialEnrollChallenge = null,
+  onSignOut,
   onUnlocked,
 }: VaultUnlockCardProps) {
+  const pendingAukRef = useRef<CryptoKey | null>(initialEnrollChallenge?.aukKey ?? null);
+  const [stage, setStage] = useState<'credentials' | 'totp' | 'enroll'>(
+    initialEnrollChallenge ? 'enroll' : 'credentials'
+  );
+  const [enrollChallenge, setEnrollChallenge] = useState<{
+    setup: TotpEnrollmentSetupDTO;
+    challengeExpiresAt: number;
+  } | null>(initialEnrollChallenge);
+  const [challengeExpiresAt, setChallengeExpiresAt] = useState<number | null>(null);
+  const [challengeRemainingSecs, setChallengeRemainingSecs] = useState(0);
+  const [totpCode, setTotpCode] = useState('');
+  const [totpRecoveryMode, setTotpRecoveryMode] = useState(false);
+  const [totpRecoveryCode, setTotpRecoveryCode] = useState('');
+  const [totpWindowSecs, setTotpWindowSecs] = useState(() =>
+    30 - (Math.floor(Date.now() / 1000) % 30)
+  );
+  const [verifyingTotp, setVerifyingTotp] = useState(false);
+
   const [masterPassword, setMasterPassword] = useState('');
   const [secretKey, setSecretKey] = useState('');
   const [showMaster, setShowMaster] = useState(false);
@@ -92,6 +134,26 @@ export function VaultUnlockCard({
   );
 
   useEffect(() => {
+    return () => {
+      pendingAukRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (stage !== 'totp') return;
+    const tick = () => {
+      const nowSec = Math.floor(Date.now() / 1000);
+      setTotpWindowSecs(30 - (nowSec % 30));
+      if (challengeExpiresAt) {
+        setChallengeRemainingSecs(Math.max(0, challengeExpiresAt - nowSec));
+      }
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [stage, challengeExpiresAt]);
+
+  useEffect(() => {
     if (!lockedUntilIso) return;
     const id = window.setInterval(() => {
       const diff = Math.ceil((new Date(lockedUntilIso).getTime() - Date.now()) / 1000);
@@ -104,6 +166,91 @@ export function VaultUnlockCard({
     }, 1000);
     return () => window.clearInterval(id);
   }, [lockedUntilIso]);
+
+  const applyLockoutFromError = useCallback((msg: string) => {
+    const match = msg.match(/(\d+)s\.?$/);
+    if (match) {
+      const secs = Number(match[1]);
+      setSecondsLeft(secs);
+      setLockedUntilIso(new Date(Date.now() + secs * 1000).toISOString());
+    }
+  }, []);
+
+  const finalizeClientUnlock = useCallback(
+    async (
+      unlockData: {
+        vaults: VaultSummaryDTO[];
+        archivedVaults: VaultSummaryDTO[];
+        expiresAt: number;
+        inactivityMinutes: number;
+      },
+      aukKey: CryptoKey
+    ) => {
+      let privateKey: CryptoKey;
+      if (hasKeyPair && encryptedPrivateKey && privateKeyIv && privateKeyTag) {
+        privateKey = await unwrapUserPrivateKey(
+          { encryptedPrivateKey, privateKeyIv, privateKeyTag },
+          aukKey,
+          userId
+        );
+      } else {
+        const pair = await generateAndWrapUserKeyPair(aukKey, userId);
+        await registerUserKeyPairAction({
+          publicKey: pair.publicKey,
+          encryptedPrivateKey: pair.encryptedPrivateKey,
+          privateKeyIv: pair.privateKeyIv,
+          privateKeyTag: pair.privateKeyTag,
+        });
+        privateKey = pair.privateKeyCryptoKey;
+      }
+
+      const vaultKeys = new Map<string, CryptoKey>();
+      for (const vault of [...unlockData.vaults, ...unlockData.archivedVaults]) {
+        const canExtract = vault.role === 'MANAGER';
+        const unwrapped =
+          vault.envelope.wrappingAlg === 'RSA-OAEP-256'
+            ? await unwrapAesKeyWithPrivateKey(
+                vault.envelope.wrappedKey,
+                privateKey,
+                canExtract
+              )
+            : await unwrapVaultKey(
+                vault.envelope,
+                aukKey,
+                getVaultEnvelopeAad(vault.envelope.wrappingAlg, userId),
+                canExtract
+              );
+        vaultKeys.set(vault.id, unwrapped);
+      }
+
+      pendingAukRef.current = null;
+      setMasterPassword('');
+      setSecretKey('');
+      setTotpCode('');
+      setTotpRecoveryCode('');
+      setTotpRecoveryMode(false);
+      setChallengeExpiresAt(null);
+      zeroizeBytes(null);
+
+      onUnlocked({
+        vaults: unlockData.vaults,
+        archivedVaults: unlockData.archivedVaults,
+        vaultKeys,
+        aukKey,
+        privateKey,
+        expiresAt: unlockData.expiresAt,
+        inactivityMinutes: unlockData.inactivityMinutes,
+      });
+    },
+    [
+      encryptedPrivateKey,
+      hasKeyPair,
+      onUnlocked,
+      privateKeyIv,
+      privateKeyTag,
+      userId,
+    ]
+  );
 
   const handleRecoverWithKey = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -239,30 +386,29 @@ export function VaultUnlockCard({
         return;
       }
 
-      const privKey = await unwrapUserPrivateKey(rewrappedPriv, newAuk, userId);
-      const vaultKeys = new Map<string, CryptoKey>();
-      for (const v of [...unlockRes.data.vaults, ...unlockRes.data.archivedVaults]) {
-        const vk = await unwrapVaultKey(
-          v.envelope,
-          newAuk,
-          getVaultEnvelopeAad(v.envelope.wrappingAlg, userId),
-          v.role === 'MANAGER'
-        );
-        vaultKeys.set(v.id, vk);
-      }
-
       setRecoveryKeyInput('');
       setNewMasterPassword('');
       setConfirmNewMaster('');
-      onUnlocked({
-        vaults: unlockRes.data.vaults,
-        archivedVaults: unlockRes.data.archivedVaults,
-        vaultKeys,
-        aukKey: newAuk,
-        privateKey: privKey,
-        expiresAt: unlockRes.data.expiresAt,
-        inactivityMinutes: unlockRes.data.inactivityMinutes,
-      });
+      setRecoveryMode(false);
+
+      if (unlockRes.data.totpRequired) {
+        pendingAukRef.current = newAuk;
+        setChallengeExpiresAt(unlockRes.data.challengeExpiresAt);
+        setStage('totp');
+        return;
+      }
+
+      if (unlockRes.data.enrollmentRequired) {
+        pendingAukRef.current = newAuk;
+        setEnrollChallenge({
+          setup: unlockRes.data.setup,
+          challengeExpiresAt: unlockRes.data.challengeExpiresAt,
+        });
+        setStage('enroll');
+        return;
+      }
+
+      throw new Error('Authenticator MFA verification is required to unlock the vault.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Recovery failed.');
     } finally {
@@ -299,66 +445,35 @@ export function VaultUnlockCard({
       const res = await unlockVaultAction({ authProof });
       if (!res.ok) {
         setError(res.error);
-        const match = res.error.match(/(\d+)s\.?$/);
-        if (match) {
-          const secs = Number(match[1]);
-          setSecondsLeft(secs);
-          setLockedUntilIso(new Date(Date.now() + secs * 1000).toISOString());
-        }
+        applyLockoutFromError(res.error);
         return;
       }
 
-      let privateKey: CryptoKey;
-      if (hasKeyPair && encryptedPrivateKey && privateKeyIv && privateKeyTag) {
-        privateKey = await unwrapUserPrivateKey(
-          { encryptedPrivateKey, privateKeyIv, privateKeyTag },
-          aukKey,
-          userId
-        );
-      } else {
-        const pair = await generateAndWrapUserKeyPair(aukKey, userId);
-        await registerUserKeyPairAction({
-          publicKey: pair.publicKey,
-          encryptedPrivateKey: pair.encryptedPrivateKey,
-          privateKeyIv: pair.privateKeyIv,
-          privateKeyTag: pair.privateKeyTag,
+      if (res.data.totpRequired) {
+        pendingAukRef.current = aukKey;
+        setMasterPassword('');
+        setSecretKey('');
+        setTotpCode('');
+        setTotpRecoveryCode('');
+        setTotpRecoveryMode(false);
+        setChallengeExpiresAt(res.data.challengeExpiresAt);
+        setStage('totp');
+        return;
+      }
+
+      if (res.data.enrollmentRequired) {
+        pendingAukRef.current = aukKey;
+        setMasterPassword('');
+        setSecretKey('');
+        setEnrollChallenge({
+          setup: res.data.setup,
+          challengeExpiresAt: res.data.challengeExpiresAt,
         });
-        privateKey = pair.privateKeyCryptoKey;
+        setStage('enroll');
+        return;
       }
 
-      const vaultKeys = new Map<string, CryptoKey>();
-      for (const vault of [...res.data.vaults, ...res.data.archivedVaults]) {
-        const canExtract = vault.role === 'MANAGER';
-        const unwrapped =
-          vault.envelope.wrappingAlg === 'RSA-OAEP-256'
-            ? await unwrapAesKeyWithPrivateKey(
-                vault.envelope.wrappedKey,
-                privateKey,
-                canExtract
-              )
-            : await unwrapVaultKey(
-                vault.envelope,
-                aukKey,
-                getVaultEnvelopeAad(vault.envelope.wrappingAlg, userId),
-                canExtract
-              );
-        vaultKeys.set(vault.id, unwrapped);
-      }
-
-      // Clear sensitive inputs from component state immediately after unwrapping.
-      setMasterPassword('');
-      setSecretKey('');
-      zeroizeBytes(null);
-
-      onUnlocked({
-        vaults: res.data.vaults,
-        archivedVaults: res.data.archivedVaults,
-        vaultKeys,
-        aukKey,
-        privateKey,
-        expiresAt: res.data.expiresAt,
-        inactivityMinutes: res.data.inactivityMinutes,
-      });
+      setError('Authenticator verification is required before unlocking.');
     } catch (err) {
       setError(
         err instanceof Error ? err.message : 'Unable to derive keys or unwrap vault.'
@@ -368,21 +483,135 @@ export function VaultUnlockCard({
     }
   };
 
+  const handleVerifyTotpStep = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    const aukKey = pendingAukRef.current;
+    if (!aukKey) {
+      setStage('credentials');
+      setError('Key derivation session cleared. Re-enter Master Password and Secret Key.');
+      return;
+    }
+
+    if (!totpRecoveryMode && !/^\d{6}$/.test(totpCode.trim())) {
+      setError('Enter the 6-digit code from your authenticator app.');
+      return;
+    }
+    if (totpRecoveryMode && totpRecoveryCode.trim().length < 8) {
+      setError('Enter a valid single-use recovery code.');
+      return;
+    }
+
+    setVerifyingTotp(true);
+    try {
+      const res = totpRecoveryMode
+        ? await verifyVaultRecoveryCodeUnlockAction({
+            recoveryCode: totpRecoveryCode.trim(),
+          })
+        : await verifyVaultTotpUnlockAction({
+            code: totpCode.trim(),
+          });
+
+      if (!res.ok) {
+        setError(res.error);
+        applyLockoutFromError(res.error);
+        return;
+      }
+
+      await finalizeClientUnlock(res.data, aukKey);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to complete verification or decrypt vault.'
+      );
+    } finally {
+      setVerifyingTotp(false);
+    }
+  };
+
+  const handleCancelTotpStage = async () => {
+    pendingAukRef.current = null;
+    setTotpCode('');
+    setTotpRecoveryCode('');
+    setTotpRecoveryMode(false);
+    setChallengeExpiresAt(null);
+    setError('');
+    setStage('credentials');
+    await cancelPendingTotpChallengeAction().catch(() => {});
+  };
+
+  const handleMandatoryEnrollmentUnlocked = async (
+    unlockData: CompleteVaultUnlockDTO
+  ) => {
+    const aukKey = pendingAukRef.current;
+    if (!aukKey) {
+      setEnrollChallenge(null);
+      setStage('credentials');
+      setError('Key derivation session cleared. Sign in with Master Password, Secret Key, and Authenticator OTP.');
+      return;
+    }
+    await finalizeClientUnlock(unlockData, aukKey);
+  };
+
+  const handleMandatorySignOut = async () => {
+    pendingAukRef.current = null;
+    setMasterPassword('');
+    setSecretKey('');
+    setTotpCode('');
+    setTotpRecoveryCode('');
+    setEnrollChallenge(null);
+    await cancelPendingTotpChallengeAction().catch(() => {});
+    if (onSignOut) {
+      await onSignOut();
+    } else {
+      setStage('credentials');
+    }
+  };
+
+  if (stage === 'enroll' && enrollChallenge) {
+    return (
+      <MandatoryTotpEnrollmentCard
+        initialSetup={enrollChallenge.setup}
+        initialChallengeExpiresAt={enrollChallenge.challengeExpiresAt}
+        userEmail={userEmail}
+        onUnlockCompleted={handleMandatoryEnrollmentUnlocked}
+        onSignOut={handleMandatorySignOut}
+      />
+    );
+  }
+
   return (
     <div className="mx-auto max-w-[480px] rounded-2xl border border-slate-200 bg-white p-6 shadow-xs space-y-5">
       <div className="flex items-start gap-3.5">
         <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-indigo-200 bg-indigo-50 text-[#635BDB]">
-          <Lock className="h-5 w-5" />
+          {stage === 'totp' ? (
+            <Smartphone className="h-5 w-5" />
+          ) : (
+            <Lock className="h-5 w-5" />
+          )}
         </div>
         <div className="min-w-0">
           <h2 className="text-base font-semibold text-slate-900">
-            Unlock Zero-Knowledge Vault
+            {stage === 'totp' ? 'Verify Your Identity' : 'Unlock Zero-Knowledge Vault'}
           </h2>
           <p className="mt-1 text-xs text-slate-500 leading-relaxed">
-            Signed in as <strong className="text-slate-700">{userName}</strong> ({userEmail}).
-            Keys exist only in memory while unlocked and are never stored in cookies or browser
-            storage.
+            {stage === 'totp' ? (
+              'Enter the 6-digit code from your authenticator app.'
+            ) : (
+              <>
+                Signed in as <strong className="text-slate-700">{userName}</strong> ({userEmail}).
+                Keys exist only in memory while unlocked and are never stored in cookies or
+                browser storage.
+              </>
+            )}
           </p>
+          {stage === 'credentials' && totpEnabled && (
+            <span className="mt-2 inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+              <ShieldCheck className="h-3 w-3" />
+              3-Step Authenticator MFA Active
+            </span>
+          )}
         </div>
       </div>
 
@@ -400,7 +629,120 @@ export function VaultUnlockCard({
         </div>
       )}
 
-      {recoveryMode ? (
+      {stage === 'totp' ? (
+        <form onSubmit={handleVerifyTotpStep} className="space-y-4">
+          {error && (
+            <div
+              role="alert"
+              className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700"
+            >
+              {error}
+            </div>
+          )}
+
+          {!totpRecoveryMode ? (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <label
+                  htmlFor="zk-totp-code"
+                  className="font-medium text-slate-700"
+                >
+                  6-Digit Authenticator Code
+                </label>
+                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 tabular-nums">
+                  <Clock className="h-3 w-3 text-[#635BDB]" />
+                  Next code in {totpWindowSecs}s
+                </span>
+              </div>
+              <input
+                id="zk-totp-code"
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                maxLength={6}
+                autoFocus
+                autoComplete="one-time-code"
+                value={totpCode}
+                onChange={(e) =>
+                  setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))
+                }
+                placeholder="000000"
+                className="h-11 w-full rounded-[10px] border border-slate-200 px-3 text-center font-mono text-lg tracking-[0.4em] text-slate-900 placeholder:text-slate-300 focus:border-[#635BDB] focus:outline-none focus:ring-2 focus:ring-[#635BDB]/15"
+              />
+              <div className="h-1 w-full overflow-hidden rounded-full bg-slate-100">
+                <div
+                  className="h-full bg-[#635BDB] transition-all duration-1000"
+                  style={{ width: `${Math.round((totpWindowSecs / 30) * 100)}%` }}
+                />
+              </div>
+            </div>
+          ) : (
+            <div>
+              <label
+                htmlFor="zk-totp-recovery"
+                className="mb-1.5 block text-xs font-medium text-slate-700"
+              >
+                Single-Use Recovery Code
+              </label>
+              <input
+                id="zk-totp-recovery"
+                type="text"
+                autoFocus
+                autoComplete="off"
+                spellCheck={false}
+                value={totpRecoveryCode}
+                onChange={(e) => setTotpRecoveryCode(e.target.value)}
+                placeholder="XXXX-XXXX-XXXX"
+                className="h-10 w-full rounded-[10px] border border-slate-200 px-3 font-mono text-xs uppercase text-slate-900 placeholder:text-slate-400 focus:border-[#635BDB] focus:outline-none focus:ring-2 focus:ring-[#635BDB]/15"
+              />
+            </div>
+          )}
+
+          {challengeExpiresAt !== null && (
+            <p className="text-[11px] text-slate-400 tabular-nums">
+              Challenge expires in{' '}
+              {Math.floor(challengeRemainingSecs / 60)}:
+              {String(challengeRemainingSecs % 60).padStart(2, '0')}
+            </p>
+          )}
+
+          <button
+            type="submit"
+            disabled={
+              verifyingTotp ||
+              activeSecondsLeft > 0 ||
+              (!totpRecoveryMode && totpCode.length !== 6)
+            }
+            className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-[10px] bg-[#635BDB] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#5249C9] disabled:opacity-60"
+          >
+            <ShieldCheck className="h-4 w-4" />
+            {verifyingTotp ? 'Verifying & Decrypting...' : 'Verify'}
+          </button>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                setTotpRecoveryMode((v) => !v);
+                setError('');
+              }}
+              className="text-xs font-medium text-[#635BDB] hover:underline"
+            >
+              {totpRecoveryMode
+                ? 'Use 6-digit Authenticator code'
+                : 'Use a recovery code'}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleCancelTotpStage()}
+              className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-800"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Back / Cancel
+            </button>
+          </div>
+        </form>
+      ) : recoveryMode ? (
         <form onSubmit={handleRecoverWithKey} className="space-y-3.5">
           {error && (
             <div

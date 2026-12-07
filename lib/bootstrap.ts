@@ -126,7 +126,7 @@ export async function ensureSystemCatalog(): Promise<void> {
             where: { roleId: role.id },
           });
 
-          if (existingCount === 0) {
+          if (existingCount === 0 || spec.isAdmin) {
             const rpRows = spec.permissions
               .map((key) => permByKey.get(key))
               .filter((pid): pid is string => Boolean(pid))

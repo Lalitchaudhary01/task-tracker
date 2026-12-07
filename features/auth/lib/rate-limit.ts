@@ -4,19 +4,18 @@ import { headers } from 'next/headers';
 export interface LoginRateLimitResult {
   allowed: boolean;
   retryAfterSeconds: number;
-  backend: 'redis-rest' | 'memory-fallback';
+  backend: 'memory';
 }
 
 const WINDOW_MS = 10 * 60_000;
 const WINDOW_SECONDS = Math.ceil(WINDOW_MS / 1000);
 const MAX_ATTEMPTS_PER_ACCOUNT_CTX = 8;
 const MAX_ATTEMPTS_PER_IP = 30;
+const MAX_STORE_KEYS = 2000;
 
 /**
- * Single-instance in-memory sliding-window store used ONLY when a distributed Redis
- * REST backend (`RATE_LIMIT_REDIS_REST_URL` / `UPSTASH_REDIS_REST_URL`) is not
- * configured. Limitation: counters reset on cold restart and are not shared across
- * horizontally scaled server instances.
+ * Process-local sliding-window login throttle (Next.js + PostgreSQL architecture,
+ * zero external Redis/cache dependencies).
  */
 const memoryStore = new Map<string, { count: number; resetAt: number }>();
 
@@ -33,18 +32,8 @@ export async function getLoginRequestFingerprint(): Promise<string> {
     const rawIp = forwardedFor || realIp || 'local';
     return hashContextValue(`${rawIp}|${userAgent.slice(0, 80)}`);
   } catch {
-    // Outside request context (e.g. CLI tests)
     return 'test-context';
   }
-}
-
-function getRedisConfig(): { url: string; token: string } | null {
-  const url =
-    process.env.RATE_LIMIT_REDIS_REST_URL ?? process.env.UPSTASH_REDIS_REST_URL;
-  const token =
-    process.env.RATE_LIMIT_REDIS_REST_TOKEN ?? process.env.UPSTASH_REDIS_REST_TOKEN;
-  if (!url || !token) return null;
-  return { url: url.replace(/\/$/, ''), token };
 }
 
 function readMemoryCount(key: string, now = Date.now()): number {
@@ -57,35 +46,22 @@ function readMemoryCount(key: string, now = Date.now()): number {
   return entry.count;
 }
 
-function incrementMemoryKey(key: string, now = Date.now()): { count: number; resetAt: number } {
+function incrementMemoryKey(
+  key: string,
+  now = Date.now()
+): { count: number; resetAt: number } {
   const existing = memoryStore.get(key);
   if (!existing || now >= existing.resetAt) {
+    if (memoryStore.size >= MAX_STORE_KEYS) {
+      const oldestKey = memoryStore.keys().next().value;
+      if (oldestKey) memoryStore.delete(oldestKey);
+    }
     const fresh = { count: 1, resetAt: now + WINDOW_MS };
     memoryStore.set(key, fresh);
     return fresh;
   }
   existing.count += 1;
   return existing;
-}
-
-async function redisCommand(
-  cfg: { url: string; token: string },
-  command: Array<string | number>
-): Promise<unknown> {
-  const res = await fetch(cfg.url, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${cfg.token}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(command),
-    cache: 'no-store',
-  });
-  if (!res.ok) {
-    throw new Error(`Redis REST failed with status ${res.status}`);
-  }
-  const data = (await res.json()) as { result?: unknown };
-  return data.result;
 }
 
 function buildKeys(normalizedEmail: string, fingerprint: string) {
@@ -102,29 +78,6 @@ export async function checkLoginThrottle(
 ): Promise<LoginRateLimitResult> {
   const fp = fingerprint ?? (await getLoginRequestFingerprint());
   const { accountContextKey, ipKey } = buildKeys(normalizedEmail, fp);
-  const cfg = getRedisConfig();
-
-  if (cfg) {
-    try {
-      const [acctRaw, ipRaw, acctTtlRaw] = await Promise.all([
-        redisCommand(cfg, ['GET', accountContextKey]),
-        redisCommand(cfg, ['GET', ipKey]),
-        redisCommand(cfg, ['TTL', accountContextKey]),
-      ]);
-      const acctCount = Number(acctRaw ?? 0);
-      const ipCount = Number(ipRaw ?? 0);
-      const allowed =
-        acctCount < MAX_ATTEMPTS_PER_ACCOUNT_CTX && ipCount < MAX_ATTEMPTS_PER_IP;
-      return {
-        allowed,
-        retryAfterSeconds: Math.max(60, Number(acctTtlRaw ?? WINDOW_SECONDS)),
-        backend: 'redis-rest',
-      };
-    } catch {
-      // Explicit fallback to local memory store if Redis REST is unreachable
-    }
-  }
-
   const now = Date.now();
   const acctCount = readMemoryCount(accountContextKey, now);
   const ipCount = readMemoryCount(ipKey, now);
@@ -134,9 +87,10 @@ export async function checkLoginThrottle(
     : WINDOW_SECONDS;
 
   return {
-    allowed: acctCount < MAX_ATTEMPTS_PER_ACCOUNT_CTX && ipCount < MAX_ATTEMPTS_PER_IP,
+    allowed:
+      acctCount < MAX_ATTEMPTS_PER_ACCOUNT_CTX && ipCount < MAX_ATTEMPTS_PER_IP,
     retryAfterSeconds,
-    backend: 'memory-fallback',
+    backend: 'memory',
   };
 }
 
@@ -146,28 +100,6 @@ export async function recordLoginFailure(
 ): Promise<void> {
   const fp = fingerprint ?? (await getLoginRequestFingerprint());
   const { accountContextKey, ipKey } = buildKeys(normalizedEmail, fp);
-  const cfg = getRedisConfig();
-
-  if (cfg) {
-    try {
-      await Promise.all([
-        redisCommand(cfg, ['INCR', accountContextKey]).then((count) =>
-          Number(count) === 1
-            ? redisCommand(cfg, ['EXPIRE', accountContextKey, WINDOW_SECONDS])
-            : undefined
-        ),
-        redisCommand(cfg, ['INCR', ipKey]).then((count) =>
-          Number(count) === 1
-            ? redisCommand(cfg, ['EXPIRE', ipKey, WINDOW_SECONDS])
-            : undefined
-        ),
-      ]);
-      return;
-    } catch {
-      // Fall back to in-memory tracking below
-    }
-  }
-
   const now = Date.now();
   incrementMemoryKey(accountContextKey, now);
   incrementMemoryKey(ipKey, now);
@@ -180,15 +112,6 @@ export async function clearLoginThrottle(
   const fp = fingerprint ?? (await getLoginRequestFingerprint());
   const { accountContextKey } = buildKeys(normalizedEmail, fp);
   memoryStore.delete(accountContextKey);
-
-  const cfg = getRedisConfig();
-  if (cfg) {
-    try {
-      await redisCommand(cfg, ['DEL', accountContextKey]);
-    } catch {
-      // Non-fatal
-    }
-  }
 }
 
 export function resetInMemoryLoginThrottleForTests(): void {

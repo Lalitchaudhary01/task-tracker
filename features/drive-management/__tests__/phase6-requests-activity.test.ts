@@ -244,7 +244,7 @@ test('Audit log immutability, admin boundaries, and approval transaction invaria
     path.join(process.cwd(), 'features/drive-management/actions/activity.actions.ts'),
     'utf8'
   );
-  assert.equal(activityActions.includes('requireAdmin'), true);
+  assert.equal(activityActions.includes('requireDrivePortalPermission'), true);
   assert.equal(activityActions.includes('driveActivityLog.update'), false);
   assert.equal(activityActions.includes('driveActivityLog.delete'), false);
 
@@ -253,7 +253,7 @@ test('Audit log immutability, admin boundaries, and approval transaction invaria
     'utf8'
   );
   assert.equal(requestActions.includes('requireAuth'), true);
-  assert.equal(requestActions.includes('requireAdmin'), true);
+  assert.equal(requestActions.includes('requireDrivePortalPermission'), true);
   assert.equal(requestActions.includes('prisma.$transaction'), true);
   assert.equal(requestActions.includes('syncSinglePermissionWithGoogle'), true);
   assert.equal(requestActions.includes('notifyWorkspaceAdminsOfAccessRequest'), true);

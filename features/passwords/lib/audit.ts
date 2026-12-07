@@ -1,53 +1,13 @@
 import { prisma } from '@/lib/prisma';
-
-const FORBIDDEN_METADATA_KEYS = new Set([
-  'password',
-  'masterpassword',
-  'secretkey',
-  'secret',
-  'token',
-  'passphrase',
-  'authproof',
-  'recoverykey',
-  'recoveryproof',
-  'rawkey',
-  'rawkeyb64',
-  'privatekeypkcs8b64',
-  'dek',
-  'encryptedpayload',
-  'wrappedkey',
-  'wrappeditemkey',
-  'totpsecret',
-  'apisecret',
-  'privatekey',
-  'cvv',
-  'cardnumber',
-]);
-
-function sanitizeValue(value: unknown, depth = 0): unknown {
-  if (depth > 4) return undefined;
-  if (Array.isArray(value)) {
-    return value.slice(0, 50).map((entry) => sanitizeValue(entry, depth + 1));
-  }
-  if (value && typeof value === 'object') {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      if (FORBIDDEN_METADATA_KEYS.has(k.toLowerCase())) continue;
-      const sanitized = sanitizeValue(v, depth + 1);
-      if (sanitized !== undefined) {
-        out[k] = sanitized;
-      }
-    }
-    return out;
-  }
-  return value;
-}
+import { sanitizeSharedAuditMetadata } from '@/lib/audit-sanitize';
 
 export function sanitizeAuditMetadata(
   input?: Record<string, unknown>
 ): Record<string, unknown> {
-  if (!input) return {};
-  return (sanitizeValue(input, 0) as Record<string, unknown>) ?? {};
+  return sanitizeSharedAuditMetadata(input, {
+    maxDepth: 4,
+    truncatedMarker: undefined,
+  });
 }
 
 export type VaultAuditEventType =
@@ -83,7 +43,15 @@ export type VaultAuditEventType =
   | 'MIGRATION_STARTED'
   | 'MIGRATION_COMPLETED'
   | 'MIGRATION_FAILED'
-  | 'SETTINGS_UPDATED';
+  | 'SETTINGS_UPDATED'
+  | 'TOTP_ENROLLMENT_STARTED'
+  | 'TOTP_ENABLED'
+  | 'TOTP_VERIFIED_SUCCESS'
+  | 'TOTP_VERIFIED_FAILED'
+  | 'TOTP_RECOVERY_CODE_USED'
+  | 'TOTP_RECOVERY_CODES_REGENERATED'
+  | 'TOTP_DISABLED'
+  | 'TOTP_REENROLLED';
 
 export async function recordVaultAuditEvent(input: {
   workspaceId?: string;
@@ -92,9 +60,11 @@ export async function recordVaultAuditEvent(input: {
   eventType: VaultAuditEventType;
   targetId?: string | null;
   metadata?: Record<string, unknown>;
+  db?: { vaultAuditEvent: { create: typeof prisma.vaultAuditEvent.create } };
 }): Promise<void> {
   try {
-    await prisma.vaultAuditEvent.create({
+    const client = input.db ?? prisma;
+    await client.vaultAuditEvent.create({
       data: {
         workspaceId: input.workspaceId ?? 'default',
         vaultId: input.vaultId ?? null,

@@ -1,7 +1,9 @@
 import type {
   AvailabilityStatus,
   DepartmentName,
+  EmploymentType,
   LoginRole,
+  OnboardingStatus,
   PermissionKey,
   Priority,
   Project,
@@ -17,6 +19,7 @@ import { normalizeLoginRole, type AuthUser } from '@/lib/rbac';
 export function serializeAuthUser(user: AuthUser): TeamMember {
   return {
     id: user.id,
+    workspaceId: user.workspaceId,
     name: user.name,
     email: user.email,
     loginRole: user.loginRole,
@@ -29,6 +32,13 @@ export function serializeAuthUser(user: AuthUser): TeamMember {
     teamId: user.teamId,
     managerId: user.managerId,
     teamLeadId: user.teamLeadId,
+    employeeCode: user.employeeCode,
+    employmentType: user.employmentType as EmploymentType,
+    phone: user.phone,
+    onboardingStatus: user.onboardingStatus as OnboardingStatus,
+    offboardedAt: user.offboardedAt ? user.offboardedAt.toISOString() : null,
+    deletedAt: user.deletedAt ? user.deletedAt.toISOString() : null,
+    tokenVersion: user.tokenVersion,
     status: user.status,
     availability: user.availability as AvailabilityStatus,
     avatarColor: user.avatarColor,
@@ -42,6 +52,7 @@ export function serializeAuthUser(user: AuthUser): TeamMember {
 
 export interface DbUserWithRelations {
   id: string;
+  workspaceId?: string;
   name: string;
   email: string;
   loginRole?: string | null;
@@ -61,6 +72,13 @@ export interface DbUserWithRelations {
   manager?: { id: string; name: string } | null;
   teamLeadId: string | null;
   teamLead?: { id: string; name: string } | null;
+  employeeCode?: string | null;
+  employmentType?: string | null;
+  phone?: string | null;
+  onboardingStatus?: string | null;
+  offboardedAt?: Date | null;
+  deletedAt?: Date | null;
+  tokenVersion?: number;
   status: string;
   availability: string;
   avatarColor: string;
@@ -79,6 +97,7 @@ export function serializeUser(u: DbUserWithRelations): TeamMember {
   );
   return {
     id: u.id,
+    workspaceId: u.workspaceId ?? 'default',
     name: u.name,
     email: u.email,
     loginRole,
@@ -94,6 +113,13 @@ export function serializeUser(u: DbUserWithRelations): TeamMember {
     managerName: u.manager?.name ?? null,
     teamLeadId: u.teamLeadId,
     teamLeadName: u.teamLead?.name ?? null,
+    employeeCode: u.employeeCode ?? null,
+    employmentType: (u.employmentType as EmploymentType) || 'FULL_TIME',
+    phone: u.phone ?? '',
+    onboardingStatus: (u.onboardingStatus as OnboardingStatus) || 'NOT_STARTED',
+    offboardedAt: u.offboardedAt ? u.offboardedAt.toISOString() : null,
+    deletedAt: u.deletedAt ? u.deletedAt.toISOString() : null,
+    tokenVersion: u.tokenVersion ?? 1,
     status: u.status as UserStatus,
     availability: u.availability as AvailabilityStatus,
     avatarColor: u.avatarColor,
@@ -166,6 +192,8 @@ export interface DbTaskWithRelations {
     name: string;
     size: string;
     type: string;
+    mimeType?: string | null;
+    hasFile?: boolean;
     uploadedAt: string;
   }>;
   comments: Array<{
@@ -220,6 +248,8 @@ export function serializeTask(t: DbTaskWithRelations): Task {
       name: a.name,
       size: a.size,
       type: a.type,
+      mimeType: a.mimeType ?? undefined,
+      hasFile: Boolean(a.hasFile),
       uploadedAt: a.uploadedAt,
     })),
     comments: t.comments.map((c) => ({

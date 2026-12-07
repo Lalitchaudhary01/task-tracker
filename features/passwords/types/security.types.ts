@@ -50,3 +50,39 @@ export interface VaultAuditEventDTO {
   metadata: Record<string, unknown>;
   createdAt: string;
 }
+
+export interface TotpSecurityStatusDTO {
+  encryptionConfigured: boolean;
+  configurationError: string | null;
+  isEnabled: boolean;
+  enrolledAt: string | null;
+  lastVerifiedAt: string | null;
+  remainingRecoveryCodes: number;
+  totalRecoveryCodes: number;
+  hasPendingEnrollment: boolean;
+  pendingExpiresAt: string | null;
+  lockedUntil: string | null;
+}
+
+export interface TotpEnrollmentSetupDTO {
+  manualSecret: string;
+  otpAuthUri: string;
+  qrCodeDataUrl: string;
+  issuer: string;
+  accountEmail: string;
+  algorithm: 'SHA1';
+  digits: 6;
+  period: 30;
+  pendingExpiresAt: string;
+  isReenrollment: boolean;
+}
+
+export interface TotpEnableConfirmDTO {
+  enabled: boolean;
+  enrolledAt: string;
+  recoveryCodes: string[];
+}
+
+export interface TotpMandatoryConfirmDTO extends TotpEnableConfirmDTO {
+  challengeExpiresAt: number;
+}
