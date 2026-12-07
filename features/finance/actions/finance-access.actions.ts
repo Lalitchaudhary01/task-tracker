@@ -1,8 +1,9 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { getActionErrorMessage, requireAdmin } from '@/lib/rbac';
+import { AuthError, getActionErrorMessage, requireAdmin } from '@/lib/rbac';
 import type { ActionResult } from '@/types';
+import { DEFAULT_FINANCE_WORKSPACE_ID } from '../constants/navigation';
 import {
   financeAccessQuerySchema,
   grantFinanceAccessSchema,
@@ -24,12 +25,16 @@ export async function getFinanceAccessManagementAction(
   rawInput?: unknown
 ): Promise<ActionResult<FinanceAccessManagementDTO>> {
   try {
-    await requireAdmin();
+    const actor = await requireAdmin();
     const parsed = financeAccessQuerySchema.safeParse(rawInput ?? {});
     if (!parsed.success) {
       return { ok: false, error: 'Invalid query parameters.' };
     }
-    const data = await loadFinanceAccessManagementData(parsed.data.workspaceId);
+    const actorWs = actor.workspaceId || DEFAULT_FINANCE_WORKSPACE_ID;
+    if (parsed.data.workspaceId !== actorWs) {
+      throw new AuthError('Forbidden: cross-workspace Finance access denied.', 403);
+    }
+    const data = await loadFinanceAccessManagementData(actorWs);
     return { ok: true, data };
   } catch (err) {
     return {
@@ -54,6 +59,12 @@ export async function grantFinanceAccessAction(
         error:
           parsed.error.issues[0]?.message || 'Invalid Finance access request.',
       };
+    }
+    if (
+      parsed.data.workspaceId !==
+      (actor.workspaceId || DEFAULT_FINANCE_WORKSPACE_ID)
+    ) {
+      throw new AuthError('Forbidden: cross-workspace Finance access denied.', 403);
     }
     const created = await grantFinanceAccessForUser(actor, parsed.data);
     revalidatePath('/admin/finance-access');
@@ -80,6 +91,12 @@ export async function updateFinanceAccessRoleAction(
         error:
           parsed.error.issues[0]?.message || 'Invalid Finance role update.',
       };
+    }
+    if (
+      parsed.data.workspaceId !==
+      (actor.workspaceId || DEFAULT_FINANCE_WORKSPACE_ID)
+    ) {
+      throw new AuthError('Forbidden: cross-workspace Finance access denied.', 403);
     }
     const updated = await updateFinanceAccessRoleForUser(actor, parsed.data);
     revalidatePath('/admin/finance-access');
@@ -109,6 +126,12 @@ export async function revokeFinanceAccessAction(
         error:
           parsed.error.issues[0]?.message || 'Invalid Finance revoke request.',
       };
+    }
+    if (
+      parsed.data.workspaceId !==
+      (actor.workspaceId || DEFAULT_FINANCE_WORKSPACE_ID)
+    ) {
+      throw new AuthError('Forbidden: cross-workspace Finance access denied.', 403);
     }
     const revoked = await revokeFinanceAccessForUser(actor, parsed.data);
     revalidatePath('/admin/finance-access');

@@ -1,9 +1,10 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { getActionErrorMessage, requireAuth } from '@/lib/rbac';
+import { getActionErrorMessage } from '@/lib/rbac';
 import type { ActionResult } from '@/types';
 import { requireFinanceContext } from '../lib/authorization';
+import { financeWorkspaceQuerySchema } from '../schemas/finance-settings.schema';
 import {
   listRemindersQuerySchema,
   reminderJobActionSchema,
@@ -68,8 +69,7 @@ export async function saveReminderRuleAction(
       };
     }
 
-    const actor = await requireAuth();
-    const { context } = await requireFinanceContext(
+    const { user: actor, context } = await requireFinanceContext(
       'finance.reminders.configure',
       parsed.data.workspaceId
     );
@@ -96,8 +96,7 @@ export async function toggleReminderRuleAction(
       };
     }
 
-    const actor = await requireAuth();
-    const { context } = await requireFinanceContext(
+    const { user: actor, context } = await requireFinanceContext(
       'finance.reminders.configure',
       parsed.data.workspaceId
     );
@@ -116,10 +115,15 @@ export async function initializeRecommendedRulesAction(
   workspaceId?: string
 ): Promise<ActionResult<{ createdCount: number }>> {
   try {
-    const actor = await requireAuth();
-    const { context } = await requireFinanceContext(
+    const parsed = financeWorkspaceQuerySchema.safeParse({
+      workspaceId,
+    });
+    if (!parsed.success) {
+      return { ok: false, error: 'Invalid workspace identifier.' };
+    }
+    const { user: actor, context } = await requireFinanceContext(
       'finance.reminders.configure',
-      workspaceId
+      parsed.data.workspaceId
     );
     const res = await initializeRecommendedReminderRules(actor, context);
     revalidatePath('/finance/collections/reminders');
@@ -146,8 +150,7 @@ export async function sendManualReminderAction(
       };
     }
 
-    const actor = await requireAuth();
-    const { context } = await requireFinanceContext(
+    const { user: actor, context } = await requireFinanceContext(
       'finance.reminders.send',
       parsed.data.workspaceId
     );
@@ -183,8 +186,7 @@ export async function runReminderJobActionAction(
         ? 'finance.reminders.cancel'
         : 'finance.reminders.retry';
 
-    const actor = await requireAuth();
-    const { context } = await requireFinanceContext(
+    const { user: actor, context } = await requireFinanceContext(
       requiredCap,
       parsed.data.workspaceId
     );
@@ -214,8 +216,7 @@ export async function runReminderSchedulerNowAction(
       };
     }
 
-    const actor = await requireAuth();
-    const { context } = await requireFinanceContext(
+    const { user: actor, context } = await requireFinanceContext(
       'finance.reminders.configure',
       parsed.data.workspaceId
     );

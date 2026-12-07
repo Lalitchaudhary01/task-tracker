@@ -35,10 +35,13 @@ import {
   copyDocumentSchema,
   deleteDocumentSchema,
   documentExplorerQuerySchema,
+  driveEntityIdSchema,
   listFolderDocumentsSchema,
   moveDocumentSchema,
   renameDocumentSchema,
+  restoreDocumentVersionSchema,
 } from '../schemas';
+import { resolveDriveWorkspaceId } from '../repositories/drive.repository';
 import { assertDriveFolderAccess } from '../services/authorization.service';
 import type {
   BulkDocumentOperationResultDTO,
@@ -596,15 +599,20 @@ export async function listDocumentVersionsAction(
 ): Promise<ActionResult<{ versions: DriveDocumentVersionDTO[]; provider: string }>> {
   try {
     const user = await requireAuth();
-    const doc = await prisma.driveDocument.findUnique({ where: { id: documentId } });
-    if (!doc || doc.workspaceId !== WORKSPACE_ID) {
+    const parsedId = driveEntityIdSchema.safeParse(documentId);
+    if (!parsedId.success) {
+      return { ok: false, error: 'Invalid document identifier.' };
+    }
+    const workspaceId = resolveDriveWorkspaceId(user.workspaceId);
+    const doc = await prisma.driveDocument.findUnique({ where: { id: parsedId.data } });
+    if (!doc || doc.workspaceId !== workspaceId) {
       return { ok: false, error: 'Document not found.' };
     }
 
-    await assertDriveFolderAccess(user, doc.folderId, 'VIEW', WORKSPACE_ID);
+    await assertDriveFolderAccess(user, doc.folderId, 'VIEW', workspaceId);
 
     if (doc.storageProvider === 'GOOGLE_DRIVE' && doc.googleFileId) {
-      const { accessToken } = await getValidWorkspaceGoogleToken(WORKSPACE_ID);
+      const { accessToken } = await getValidWorkspaceGoogleToken(workspaceId);
       const url = new URL(
         `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(
           doc.googleFileId
@@ -642,7 +650,7 @@ export async function listDocumentVersionsAction(
     }
 
     const versionRows = await prisma.driveDocumentVersion.findMany({
-      where: { documentId: doc.id, workspaceId: WORKSPACE_ID },
+      where: { documentId: doc.id, workspaceId },
       orderBy: { versionNumber: 'desc' },
     });
 
@@ -670,12 +678,17 @@ export async function restoreDocumentVersionAction(input: {
 }): Promise<ActionResult<{ document: DriveDocumentDTO; restoredVersion: number }>> {
   try {
     const user = await requireAuth();
-    const doc = await prisma.driveDocument.findUnique({ where: { id: input.documentId } });
-    if (!doc || doc.workspaceId !== WORKSPACE_ID) {
+    const parsed = restoreDocumentVersionSchema.safeParse(input);
+    if (!parsed.success) {
+      return { ok: false, error: 'Invalid version restore payload.' };
+    }
+    const workspaceId = resolveDriveWorkspaceId(user.workspaceId);
+    const doc = await prisma.driveDocument.findUnique({ where: { id: parsed.data.documentId } });
+    if (!doc || doc.workspaceId !== workspaceId) {
       return { ok: false, error: 'Document not found.' };
     }
 
-    await assertDriveFolderAccess(user, doc.folderId, 'EDIT', WORKSPACE_ID);
+    await assertDriveFolderAccess(user, doc.folderId, 'EDIT', workspaceId);
 
     if (doc.storageProvider !== 'LOCAL_PRIVATE') {
       return {
@@ -760,16 +773,21 @@ export async function getDocumentPreviewContentAction(
 ): Promise<ActionResult<StructuredPreviewPayload>> {
   try {
     const user = await requireAuth();
-    const doc = await prisma.driveDocument.findUnique({ where: { id: documentId } });
-    if (!doc || doc.workspaceId !== WORKSPACE_ID) {
+    const parsedId = driveEntityIdSchema.safeParse(documentId);
+    if (!parsedId.success) {
+      return { ok: false, error: 'Invalid document identifier.' };
+    }
+    const workspaceId = resolveDriveWorkspaceId(user.workspaceId);
+    const doc = await prisma.driveDocument.findUnique({ where: { id: parsedId.data } });
+    if (!doc || doc.workspaceId !== workspaceId) {
       return { ok: false, error: 'Document not found.' };
     }
 
-    await assertDriveFolderAccess(user, doc.folderId, 'VIEW', WORKSPACE_ID);
+    await assertDriveFolderAccess(user, doc.folderId, 'VIEW', workspaceId);
 
     let fileBytes: Buffer;
     if (doc.storageProvider === 'GOOGLE_DRIVE' && doc.googleFileId) {
-      const { accessToken } = await getValidWorkspaceGoogleToken(WORKSPACE_ID);
+      const { accessToken } = await getValidWorkspaceGoogleToken(workspaceId);
       fileBytes = await downloadGoogleDriveFile({ token: accessToken, fileId: doc.googleFileId });
     } else if (doc.storageProvider === 'LOCAL_PRIVATE' && doc.storageKey) {
       fileBytes = await readPrivateDriveObject(doc.storageKey);
@@ -1125,6 +1143,7 @@ export async function bulkDocumentOperationAction(
 ): Promise<ActionResult<BulkDocumentOperationResultDTO>> {
   try {
     const user = await requireAuth();
+    const workspaceId = resolveDriveWorkspaceId(user.workspaceId);
     const parsed = bulkDocumentActionSchema.safeParse(rawInput);
     if (!parsed.success) {
       return {
@@ -1140,19 +1159,19 @@ export async function bulkDocumentOperationAction(
       if (!targetFolderId) {
         return { ok: false, error: 'Target destination folder is required for bulk move.' };
       }
-      await assertDriveFolderAccess(user, targetFolderId, 'UPLOAD', WORKSPACE_ID);
+      await assertDriveFolderAccess(user, targetFolderId, 'UPLOAD', workspaceId);
     }
 
     const targetFolder = targetFolderId
       ? await prisma.driveFolder.findUnique({ where: { id: targetFolderId } })
       : null;
 
-    if (operation === 'MOVE' && (!targetFolder || targetFolder.workspaceId !== WORKSPACE_ID || targetFolder.isArchived)) {
+    if (operation === 'MOVE' && (!targetFolder || targetFolder.workspaceId !== workspaceId || targetFolder.isArchived)) {
       return { ok: false, error: 'Target folder is unavailable or archived.' };
     }
 
     const docs = await prisma.driveDocument.findMany({
-      where: { id: { in: uniqueDocIds }, workspaceId: WORKSPACE_ID },
+      where: { id: { in: uniqueDocIds }, workspaceId },
       include: { versions: { select: { storageKey: true } } },
     });
 
@@ -1165,7 +1184,7 @@ export async function bulkDocumentOperationAction(
     for (const doc of docs) {
       const requiredCap = operation === 'DELETE' ? 'DELETE' : 'EDIT';
       try {
-        await assertDriveFolderAccess(user, doc.folderId, requiredCap, WORKSPACE_ID);
+        await assertDriveFolderAccess(user, doc.folderId, requiredCap, workspaceId);
       } catch {
         deniedCount += 1;
         results.push({
@@ -1194,7 +1213,7 @@ export async function bulkDocumentOperationAction(
             data: { folderId: targetFolder.id, localModifiedAt: new Date() },
           });
           pendingLogs.push({
-            workspaceId: WORKSPACE_ID,
+            workspaceId,
             actorId: user.id,
             action: 'DOCUMENT_MOVED',
             clientId: doc.clientId,
@@ -1209,7 +1228,7 @@ export async function bulkDocumentOperationAction(
             data: { isArchived, localModifiedAt: new Date() },
           });
           pendingLogs.push({
-            workspaceId: WORKSPACE_ID,
+            workspaceId,
             actorId: user.id,
             action: 'DOCUMENT_ARCHIVED',
             clientId: doc.clientId,
@@ -1223,7 +1242,7 @@ export async function bulkDocumentOperationAction(
             data: { description: description ?? doc.description, localModifiedAt: new Date() },
           });
           pendingLogs.push({
-            workspaceId: WORKSPACE_ID,
+            workspaceId,
             actorId: user.id,
             action: 'DOCUMENT_RENAMED',
             clientId: doc.clientId,
@@ -1232,6 +1251,10 @@ export async function bulkDocumentOperationAction(
             targetLabel: `Bulk metadata update: ${doc.name}`,
           });
         } else if (operation === 'DELETE') {
+          if (doc.storageProvider === 'GOOGLE_DRIVE' && doc.googleFileId) {
+            const { accessToken } = await getValidWorkspaceGoogleToken(workspaceId);
+            await deleteGoogleDriveFile({ token: accessToken, fileId: doc.googleFileId });
+          }
           await prisma.driveDocument.delete({ where: { id: doc.id } });
           if (doc.storageProvider === 'LOCAL_PRIVATE') {
             const keys = new Set<string>([
@@ -1243,7 +1266,7 @@ export async function bulkDocumentOperationAction(
             }
           }
           pendingLogs.push({
-            workspaceId: WORKSPACE_ID,
+            workspaceId,
             actorId: user.id,
             action: 'DOCUMENT_DELETED',
             clientId: doc.clientId,

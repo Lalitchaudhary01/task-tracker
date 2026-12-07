@@ -12,6 +12,7 @@ import {
 import { useWorkspace } from '@/features/providers';
 import { PageHeader } from '@/components/common/PageHeader';
 import { Modal } from '@/components/common/Modal';
+import { ProgressBar } from '@/components/common/ProgressBar';
 import {
   getEmployeeOnboardingDetailAction,
   updateOnboardingItemByHrAction,
@@ -192,12 +193,11 @@ export function HrOnboardingDetailClient({
           <div className="mt-1 text-xl font-bold text-[#5249C9]">
             {onboarding.progressPct}%
           </div>
-          <div className="mt-1.5 h-1.5 w-full rounded-full bg-slate-100">
-            <div
-              className="h-full rounded-full bg-[#635BDB]"
-              style={{ width: `${onboarding.progressPct}%` }}
-            />
-          </div>
+          <ProgressBar
+            value={onboarding.progressPct}
+            label="Overall onboarding progress"
+            className="mt-1.5"
+          />
         </div>
         <div>
           <div className="text-[11px] text-slate-400">Checklist Status</div>

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
@@ -111,6 +111,7 @@ export function DriveFoldersDocumentsClient() {
 
   const [includeArchived, setIncludeArchived] = useState(false);
   const [docSearch, setDocSearch] = useState('');
+  const deferredDocSearch = useDeferredValue(docSearch);
   const [fileTypeFilter, setFileTypeFilter] = useState<'all' | 'pdf' | 'word' | 'excel' | 'image'>('all');
   const [dateRangeFilter, setDateRangeFilter] = useState<'all' | '7d' | '30d' | '90d'>('all');
   const [uploaderFilter, setUploaderFilter] = useState('ALL');
@@ -229,7 +230,7 @@ export function DriveFoldersDocumentsClient() {
     const res = await listFolderDocumentsAction({
       clientId: selectedClientId,
       folderId: selectedFolderId,
-      search: docSearch,
+      search: deferredDocSearch,
       fileType: fileTypeFilter,
       dateRange: dateRangeFilter,
       includeArchived,
@@ -243,7 +244,7 @@ export function DriveFoldersDocumentsClient() {
   }, [
     selectedClientId,
     selectedFolderId,
-    docSearch,
+    deferredDocSearch,
     fileTypeFilter,
     dateRangeFilter,
     includeArchived,

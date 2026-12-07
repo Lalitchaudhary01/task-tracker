@@ -432,8 +432,12 @@ test('Architectural invariants: transactional employee creation integration, not
     path.join(ROOT, 'features/hr/services/training.service.ts'),
     'utf8'
   );
-  const teamActionsSrc = fs.readFileSync(
-    path.join(ROOT, 'features/team/actions/team.actions.ts'),
+  const teamServiceSrc = fs.readFileSync(
+    path.join(ROOT, 'features/team/services/team.service.ts'),
+    'utf8'
+  );
+  const teamRepoSrc = fs.readFileSync(
+    path.join(ROOT, 'features/team/repositories/team.repository.ts'),
     'utf8'
   );
 
@@ -443,9 +447,9 @@ test('Architectural invariants: transactional employee creation integration, not
   assert.ok(trainingSvc.includes('cutoff24h'));
 
   // Employee creation does not auto-mark COMPLETED and wraps template assignment in $transaction
-  assert.ok(teamActionsSrc.includes('initiateOnboardingInsideTransaction'));
-  assert.ok(teamActionsSrc.includes('Never auto-mark onboarding COMPLETED on user creation'));
-  assert.ok(teamActionsSrc.includes('prisma.$transaction'));
+  assert.ok(teamServiceSrc.includes('initiateOnboardingInsideTransaction'));
+  assert.ok(teamServiceSrc.includes("onboardingStatus") && !teamServiceSrc.includes("onboardingStatus: 'COMPLETED'"));
+  assert.ok(teamRepoSrc.includes('prisma.$transaction'));
 
   // Training & onboarding preserve historical data (never cascade delete completed user training on offboard)
   assert.ok(trainingSvc.includes('employee.status === \'ACTIVE\'') || trainingSvc.includes("status: 'ACTIVE'"));

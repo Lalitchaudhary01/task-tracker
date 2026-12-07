@@ -115,10 +115,11 @@ export function buildDrivePortalAccessContext(
 
 export async function requireDrivePortalPermission(
   requiredPermission?: DrivePermissionKey | DrivePermissionKey[],
-  workspaceId = 'default'
+  workspaceId?: string
 ): Promise<AuthUser> {
   const user = await requireAuth();
-  const decision = resolveDrivePortalAuthorizationForUser(user, workspaceId);
+  const resolvedWorkspaceId = workspaceId ?? (user.workspaceId || 'default');
+  const decision = resolveDrivePortalAuthorizationForUser(user, resolvedWorkspaceId);
   if (!decision.authorized) {
     throw new AuthError(decision.message, 403);
   }
@@ -143,7 +144,7 @@ export async function requireDrivePortalPermission(
 
 export const resolveOptionalDrivePortalContextForCurrentUser = cache(
   async (
-    workspaceId = 'default'
+    workspaceId?: string
   ): Promise<{
     user: AuthUser | null;
     context: DrivePortalAccessContextDTO | null;
@@ -162,8 +163,9 @@ export const resolveOptionalDrivePortalContextForCurrentUser = cache(
       };
     }
 
+    const resolvedWorkspaceId = workspaceId ?? (user.workspaceId || 'default');
     const isMainAdmin = Boolean(user.isAdmin || user.roleName === 'ADMIN');
-    const decision = resolveDrivePortalAuthorizationForUser(user, workspaceId);
+    const decision = resolveDrivePortalAuthorizationForUser(user, resolvedWorkspaceId);
     if (!decision.authorized) {
       return {
         user,
@@ -174,7 +176,7 @@ export const resolveOptionalDrivePortalContextForCurrentUser = cache(
     }
 
     const ws = await prisma.workspaceSettings.findUnique({
-      where: { id: workspaceId },
+      where: { id: resolvedWorkspaceId },
       select: { workspaceName: true },
     });
 
@@ -183,7 +185,7 @@ export const resolveOptionalDrivePortalContextForCurrentUser = cache(
       context: buildDrivePortalAccessContext(
         user,
         decision.grantedPermissions,
-        workspaceId,
+        resolvedWorkspaceId,
         ws?.workspaceName || 'ArthoVista Workspace'
       ),
       deniedReason: null,

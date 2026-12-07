@@ -36,10 +36,11 @@ export async function queryServiceDeliveryAnalytics(params: {
   departmentId?: string;
 }): Promise<ServiceAnalyticsDTO> {
   const { user, context, dateRange, clientId, departmentId } = params;
-  const defaults = await resolveAnalyticsWorkspaceDefaults(context.workspaceId);
+  const [defaults, hasFinancePortalAccess] = await Promise.all([
+    resolveAnalyticsWorkspaceDefaults(context.workspaceId),
+    checkUserFinancePortalAccess(user),
+  ]);
   const todayIso = toIsoDateInTimezone(new Date(), defaults.timezone);
-
-  const hasFinancePortalAccess = await checkUserFinancePortalAccess(user);
 
   const [
     projects,

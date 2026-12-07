@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useMemo, useState, useTransition } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import {
   ArrowUpDown,
@@ -14,6 +15,7 @@ import {
   Users,
 } from 'lucide-react';
 import { EmptyState } from '@/components/common/EmptyState';
+import { OverlayLoadingFallback } from '@/components/common/LazyFallback';
 import { PageHeader } from '@/components/common/PageHeader';
 import { triggerBrowserCsvDownload } from '@/lib/utils';
 import {
@@ -30,7 +32,11 @@ import type {
 } from '../../types';
 import { ExecutiveDashboardSkeleton } from '../executive/ExecutiveDashboardSkeleton';
 import { Phase3KpiCard } from '../revenue/Phase3KpiCard';
-import { EmployeeDetailDrawer } from './EmployeeDetailDrawer';
+
+const EmployeeDetailDrawer = dynamic(
+  () => import('./EmployeeDetailDrawer').then((m) => m.EmployeeDetailDrawer),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
 
 interface EmployeeAnalyticsClientProps {
   context: AnalyticsPortalAccessContextDTO;

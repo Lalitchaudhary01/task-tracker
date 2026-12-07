@@ -1,6 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { z } from 'zod';
 import { getActionErrorMessage, requireAuth } from '@/lib/rbac';
 import type { ActionResult } from '@/types';
 import { requireFinanceContext } from '../lib/authorization';
@@ -158,16 +159,21 @@ export async function updateMilestoneAction(
   }
 }
 
+const projectSideIdSchema = z.string().trim().min(1, 'Project ID is required.').max(80);
+
 export async function getProjectSideMilestonesAction(
   projectId: string
 ): Promise<ActionResult<ProjectSideMilestonesResponseDTO>> {
   try {
-    const cleanId = projectId?.trim();
-    if (!cleanId) {
-      return { ok: false, error: 'Project ID is required.' };
+    const parsedId = projectSideIdSchema.safeParse(projectId);
+    if (!parsedId.success) {
+      return {
+        ok: false,
+        error: parsedId.error.issues[0]?.message || 'Project ID is required.',
+      };
     }
     const user = await requireAuth();
-    const data = await loadProjectSideMilestones(user, cleanId);
+    const data = await loadProjectSideMilestones(user, parsedId.data);
     return { ok: true, data };
   } catch (err) {
     return {

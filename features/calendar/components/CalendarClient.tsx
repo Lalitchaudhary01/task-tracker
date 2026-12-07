@@ -14,7 +14,8 @@ import { FilterDropdown } from '@/components/common/FilterDropdown';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { PriorityBadge } from '@/components/common/PriorityBadge';
 import { UserAvatar } from '@/components/common/UserAvatar';
-import { Priority } from '@/types';
+import { Priority, type ProjectStatus, type TaskStatus } from '@/types';
+import { todayYmdLocal } from '@/lib/domain-helpers';
 import { cn, formatShortDate } from '@/lib/utils';
 
 type CalendarView = 'month' | 'week' | 'day';
@@ -27,7 +28,7 @@ interface CalendarEvent {
   code: string;
   projectId: string;
   priority?: Priority;
-  status: string;
+  status: TaskStatus | ProjectStatus;
   assigneeId?: string;
 }
 
@@ -80,8 +81,9 @@ export function CalendarClient() {
     openCreateTaskModal,
   } = useWorkspace();
 
+  const todayYmd = todayYmdLocal();
   const [view, setView] = useState<CalendarView>('month');
-  const [cursorYmd, setCursorYmd] = useState('2026-12-01');
+  const [cursorYmd, setCursorYmd] = useState(() => todayYmdLocal());
   const [projectFilter, setProjectFilter] = useState('all');
   const [typeFilter, setTypeFilter] = useState<'all' | 'task' | 'milestone'>('all');
 
@@ -218,7 +220,7 @@ export function CalendarClient() {
             </button>
             <button
               type="button"
-              onClick={() => setCursorYmd('2026-12-01')}
+              onClick={() => setCursorYmd(todayYmdLocal())}
               className="h-8 border-x border-slate-200 px-3 text-xs font-medium text-slate-700 hover:bg-slate-50"
             >
               Today
@@ -323,7 +325,7 @@ export function CalendarClient() {
               const ymd = toYmd(dateObj);
               const inMonth =
                 dateObj.getUTCMonth() === cursorDate.getUTCMonth();
-              const isToday = ymd === '2026-12-01';
+              const isToday = ymd === todayYmd;
               const dayEvents = eventsByDate.get(ymd) ?? [];
 
               return (
@@ -412,7 +414,7 @@ export function CalendarClient() {
         <div className="grid grid-cols-1 gap-3 md:grid-cols-7">
           {weekDays.map((dateObj) => {
             const ymd = toYmd(dateObj);
-            const isToday = ymd === '2026-12-01';
+            const isToday = ymd === todayYmd;
             const dayEvents = eventsByDate.get(ymd) ?? [];
             const weekdayName =
               WEEKDAYS[(dateObj.getUTCDay() + 6) % 7];
@@ -544,7 +546,7 @@ export function CalendarClient() {
                         </span>
                       </div>
                       {ev.priority && <PriorityBadge priority={ev.priority} />}
-                      <StatusBadge status={ev.status as Priority & never} />
+                      <StatusBadge status={ev.status} />
                     </div>
                   </button>
                 );

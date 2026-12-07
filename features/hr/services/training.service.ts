@@ -5,6 +5,11 @@ import { AuthError, type AuthUser } from '@/lib/rbac';
 import { todayYmdLocal } from '@/lib/domain-helpers';
 import type { UserStatus } from '@/types';
 import { assertSelfTrainingAccess } from '../lib/authorization';
+import {
+  findHrDepartmentInWorkspace,
+  findHrDocumentForTrainingMaterial,
+  findHrRoleById,
+} from '../repositories';
 import { listEmployeeDocuments } from './employee-document.service';
 import {
   computeOffsetDateYmd,
@@ -140,6 +145,37 @@ export async function listTrainingCourses(
   };
 }
 
+async function validateTrainingCourseRefs(
+  workspaceId: string,
+  refs: {
+    departmentId?: string | null;
+    roleId?: string | null;
+    materialDocumentId?: string | null;
+  }
+): Promise<void> {
+  const [dept, role, doc] = await Promise.all([
+    refs.departmentId
+      ? findHrDepartmentInWorkspace(refs.departmentId, workspaceId)
+      : Promise.resolve(null),
+    refs.roleId ? findHrRoleById(refs.roleId) : Promise.resolve(null),
+    refs.materialDocumentId
+      ? findHrDocumentForTrainingMaterial(refs.materialDocumentId, workspaceId)
+      : Promise.resolve(null),
+  ]);
+  if (refs.departmentId && !dept) {
+    throw new AuthError(
+      'Selected department does not belong to this workspace.',
+      400
+    );
+  }
+  if (refs.roleId && !role) {
+    throw new AuthError('Selected role not found.', 400);
+  }
+  if (refs.materialDocumentId && (!doc || doc.workspaceId !== workspaceId || doc.archivedAt)) {
+    throw new AuthError('Attached training material document is unavailable.', 400);
+  }
+}
+
 export async function createTrainingCourse(
   actor: AuthUser,
   workspaceId: string,
@@ -159,26 +195,14 @@ export async function createTrainingCourse(
     renewalDays?: number | null;
   }
 ): Promise<TrainingCourseDTO> {
-  if (input.departmentId) {
-    const dept = await prisma.department.findUnique({
-      where: { id: input.departmentId },
-      select: { workspaceId: true },
-    });
-    if (!dept || dept.workspaceId !== workspaceId) {
-      throw new AuthError('Selected department does not belong to this workspace.', 400);
-    }
-  }
-  if (input.materialDocumentId) {
-    const doc = await prisma.employeeDocument.findUnique({
-      where: { id: input.materialDocumentId },
-      select: { workspaceId: true, archivedAt: true },
-    });
-    if (!doc || doc.workspaceId !== workspaceId || doc.archivedAt) {
-      throw new AuthError('Attached training material document is unavailable.', 400);
-    }
-  }
-
-  const total = await prisma.trainingCourse.count({ where: { workspaceId } });
+  const [, total] = await Promise.all([
+    validateTrainingCourseRefs(workspaceId, {
+      departmentId: input.departmentId,
+      roleId: input.roleId,
+      materialDocumentId: input.materialDocumentId,
+    }),
+    prisma.trainingCourse.count({ where: { workspaceId } }),
+  ]);
   const courseCode = `TRN-${String(total + 1).padStart(3, '0')}`;
 
   const created = await prisma.trainingCourse.create({
@@ -242,10 +266,17 @@ export async function updateTrainingCourse(
     isActive?: boolean;
   }
 ): Promise<TrainingCourseDTO> {
-  const existing = await prisma.trainingCourse.findUnique({
-    where: { id: input.courseId },
-    select: { id: true, workspaceId: true },
-  });
+  const [existing] = await Promise.all([
+    prisma.trainingCourse.findUnique({
+      where: { id: input.courseId },
+      select: { id: true, workspaceId: true },
+    }),
+    validateTrainingCourseRefs(workspaceId, {
+      departmentId: input.departmentId,
+      roleId: input.roleId,
+      materialDocumentId: input.materialDocumentId,
+    }),
+  ]);
   if (!existing || existing.workspaceId !== workspaceId) {
     throw new AuthError('Training course not found.', 404);
   }

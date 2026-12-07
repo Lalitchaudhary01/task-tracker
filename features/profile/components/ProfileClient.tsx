@@ -15,28 +15,46 @@ const AVAILABILITIES: AvailabilityStatus[] = [
   'On Leave',
 ];
 
+interface ProfileDraft {
+  name?: string;
+  roleTitle?: string;
+  location?: string;
+  bio?: string;
+  availability?: AvailabilityStatus;
+}
+
 export function ProfileClient() {
   const { currentMember, permissions, updateProfile } = useWorkspace();
 
-  const [name, setName] = useState(currentMember?.name ?? '');
-  const [roleTitle, setRoleTitle] = useState(currentMember?.roleTitle ?? '');
-  const [location, setLocation] = useState(currentMember?.location ?? '');
-  const [bio, setBio] = useState(currentMember?.bio ?? '');
-  const [availability, setAvailability] = useState<AvailabilityStatus>(
-    currentMember?.availability ?? 'Available'
-  );
+  const [draft, setDraft] = useState<ProfileDraft>({});
+  const [isSaving, setIsSaving] = useState(false);
 
   if (!currentMember) return null;
 
+  const name = draft.name ?? currentMember.name ?? '';
+  const roleTitle = draft.roleTitle ?? currentMember.roleTitle ?? '';
+  const location = draft.location ?? currentMember.location ?? '';
+  const bio = draft.bio ?? currentMember.bio ?? '';
+  const availability = draft.availability ?? currentMember.availability ?? 'Available';
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    await updateProfile({
-      name: name.trim() || currentMember.name,
-      roleTitle: roleTitle.trim() || currentMember.roleTitle,
-      location: location.trim(),
-      bio: bio.trim(),
-      availability,
-    });
+    if (isSaving || permissions.isReadOnly) return;
+    setIsSaving(true);
+    try {
+      const ok = await updateProfile({
+        name: name.trim() || currentMember.name,
+        roleTitle: roleTitle.trim() || currentMember.roleTitle,
+        location: location.trim(),
+        bio: bio.trim(),
+        availability,
+      });
+      if (ok) {
+        setDraft({});
+      }
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -92,7 +110,7 @@ export function ProfileClient() {
                 type="text"
                 disabled={permissions.isReadOnly}
                 value={name}
-                onChange={(e) => setName(e.target.value)}
+                onChange={(e) => setDraft((prev) => ({ ...prev, name: e.target.value }))}
                 className="h-9 w-full rounded-[10px] border border-slate-200 px-3 text-sm text-slate-900 disabled:bg-slate-50 focus:border-[#635BDB] focus:outline-none"
               />
             </div>
@@ -109,7 +127,7 @@ export function ProfileClient() {
                 type="text"
                 disabled={permissions.isReadOnly}
                 value={roleTitle}
-                onChange={(e) => setRoleTitle(e.target.value)}
+                onChange={(e) => setDraft((prev) => ({ ...prev, roleTitle: e.target.value }))}
                 className="h-9 w-full rounded-[10px] border border-slate-200 px-3 text-sm text-slate-900 disabled:bg-slate-50 focus:border-[#635BDB] focus:outline-none"
               />
             </div>
@@ -126,7 +144,7 @@ export function ProfileClient() {
                 type="text"
                 disabled={permissions.isReadOnly}
                 value={location}
-                onChange={(e) => setLocation(e.target.value)}
+                onChange={(e) => setDraft((prev) => ({ ...prev, location: e.target.value }))}
                 className="h-9 w-full rounded-[10px] border border-slate-200 px-3 text-sm text-slate-900 disabled:bg-slate-50 focus:border-[#635BDB] focus:outline-none"
               />
             </div>
@@ -143,7 +161,10 @@ export function ProfileClient() {
                 disabled={permissions.isReadOnly}
                 value={availability}
                 onChange={(e) =>
-                  setAvailability(e.target.value as AvailabilityStatus)
+                  setDraft((prev) => ({
+                    ...prev,
+                    availability: e.target.value as AvailabilityStatus,
+                  }))
                 }
                 className="h-9 w-full rounded-[10px] border border-slate-200 bg-white px-2.5 text-sm text-slate-900 disabled:bg-slate-50 focus:border-[#635BDB] focus:outline-none"
               >
@@ -168,7 +189,7 @@ export function ProfileClient() {
               rows={2}
               disabled={permissions.isReadOnly}
               value={bio}
-              onChange={(e) => setBio(e.target.value)}
+              onChange={(e) => setDraft((prev) => ({ ...prev, bio: e.target.value }))}
               className="w-full rounded-[10px] border border-slate-200 px-3 py-2 text-sm text-slate-900 disabled:bg-slate-50 focus:border-[#635BDB] focus:outline-none"
             />
           </div>
@@ -177,9 +198,10 @@ export function ProfileClient() {
             <div>
               <button
                 type="submit"
-                className="h-9 rounded-[10px] bg-[#635BDB] px-4 text-xs font-medium text-white hover:bg-[#5249C9]"
+                disabled={isSaving}
+                className="h-9 rounded-[10px] bg-[#635BDB] px-4 text-xs font-medium text-white hover:bg-[#5249C9] disabled:opacity-60"
               >
-                Save Profile
+                {isSaving ? 'Saving...' : 'Save Profile'}
               </button>
             </div>
           )}

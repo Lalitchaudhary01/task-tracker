@@ -126,19 +126,34 @@ export async function findAssignableUserInWorkspace(
   });
 }
 
+async function resolvePersonalProjectCode(userId: string): Promise<string> {
+  const candidates = [
+    `DAILY-${userId.slice(-4).toUpperCase()}`,
+    `DAILY-${userId.slice(-8).toUpperCase()}`,
+    `DAILY-${userId.toUpperCase()}`,
+  ];
+
+  for (const code of candidates) {
+    const clash = await prisma.project.findUnique({
+      where: { code },
+      select: { id: true },
+    });
+    if (!clash) return code;
+  }
+
+  return `DAILY-${userId.slice(-4).toUpperCase()}-${Date.now().toString(36).toUpperCase()}`;
+}
+
 export async function findOrCreatePersonalProjectForUser(
   user: AuthUser,
   todayYmd: string,
-  timestamp: string
+  _timestamp?: string
 ): Promise<{ project: ProjectForTaskAccess; created: boolean }> {
-  const personalCode = `DAILY-${user.id.slice(-4).toUpperCase()}`;
   const existing = await prisma.project.findFirst({
     where: {
       department: { workspaceId: user.workspaceId },
-      OR: [
-        { code: personalCode },
-        { ownerId: user.id, name: 'My Daily Plan' },
-      ],
+      ownerId: user.id,
+      name: 'My Daily Plan',
     },
     select: PROJECT_TASK_ACCESS_SELECT,
   });
@@ -146,6 +161,8 @@ export async function findOrCreatePersonalProjectForUser(
   if (existing) {
     return { project: existing, created: false };
   }
+
+  const personalCode = await resolvePersonalProjectCode(user.id);
 
   const created = await prisma.project.create({
     data: {
@@ -157,7 +174,6 @@ export async function findOrCreatePersonalProjectForUser(
       status: 'Active',
       startDate: todayYmd,
       deadline: `${todayYmd.slice(0, 4)}-12-31`,
-      createdAt: timestamp,
       members: {
         create: [{ userId: user.id, projectRole: 'OWNER' }],
       },

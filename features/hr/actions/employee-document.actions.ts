@@ -1,6 +1,5 @@
 'use server';
 
-import { prisma } from '@/lib/prisma';
 import { recordAuditLog } from '@/lib/audit';
 import {
   getActionErrorMessage,
@@ -17,6 +16,7 @@ import {
   archiveEmployeeDocumentSchema,
   employeeDocumentsQuerySchema,
   hrEntityIdSchema,
+  replaceDocumentVersionMetaSchema,
   updateEmployeeDocumentMetaSchema,
   uploadEmployeeDocumentMetaSchema,
   verifyEmployeeDocumentSchema,
@@ -53,7 +53,18 @@ export async function getEmployeeDocumentSummaryAction(
       'hr.documents.archive',
       'hr.documents.manage',
     ]);
-    const data = await getEmployeeDocumentSummary(context.workspaceId, employeeId);
+    let safeEmployeeId: string | undefined;
+    if (employeeId !== undefined) {
+      const parsedId = hrEntityIdSchema.safeParse(employeeId);
+      if (!parsedId.success) {
+        return { ok: false, error: 'Invalid employee ID.' };
+      }
+      safeEmployeeId = parsedId.data;
+    }
+    const data = await getEmployeeDocumentSummary(
+      context.workspaceId,
+      safeEmployeeId
+    );
     return { ok: true, data };
   } catch (err) {
     return {
@@ -280,43 +291,37 @@ export async function replaceEmployeeDocumentVersionAction(
       return { ok: false, error: 'Invalid document ID.' };
     }
 
-    const existing = await prisma.employeeDocument.findUnique({
-      where: { id: parsedId.data },
-      select: { workspaceId: true, employeeId: true, visibility: true },
+    const rawExpiry = formData.get('expiryDate');
+    const parsedMeta = replaceDocumentVersionMetaSchema.safeParse({
+      changeNote: String(formData.get('changeNote') ?? '').trim(),
+      expiryDate:
+        rawExpiry === null
+          ? undefined
+          : String(rawExpiry).trim() || null,
     });
-    if (!existing || existing.workspaceId !== actor.workspaceId) {
-      return { ok: false, error: 'Employee document not found.' };
-    }
-
-    const hasHrUpload =
-      hasPermission(actor, 'hr.view') &&
-      (hasPermission(actor, 'hr.documents.upload') ||
-        hasPermission(actor, 'hr.documents.manage'));
-    const isSelfAllowed =
-      canUserUploadSelfDocument(actor) &&
-      existing.employeeId === actor.id &&
-      existing.visibility === 'HR_AND_EMPLOYEE';
-
-    if (!hasHrUpload && !isSelfAllowed) {
+    if (!parsedMeta.success) {
       return {
         ok: false,
-        error: 'Forbidden: you do not have permission to replace this document.',
+        error:
+          parsedMeta.error.issues[0]?.message ?? 'Invalid document metadata.',
       };
     }
 
-    const rawExpiry = formData.get('expiryDate');
-    const expiryDate =
-      rawExpiry === null
-        ? undefined
-        : String(rawExpiry).trim() || null;
+    const allowHrUpload =
+      hasPermission(actor, 'hr.view') &&
+      (hasPermission(actor, 'hr.documents.upload') ||
+        hasPermission(actor, 'hr.documents.manage'));
+    const allowSelfUpload = canUserUploadSelfDocument(actor);
 
     const buffer = Buffer.from(await fileEntry.arrayBuffer());
     const data = await replaceEmployeeDocumentVersion({
       actor,
       workspaceId: actor.workspaceId,
       documentId: parsedId.data,
-      changeNote: String(formData.get('changeNote') ?? '').trim(),
-      expiryDate,
+      allowHrUpload,
+      allowSelfUpload,
+      changeNote: parsedMeta.data.changeNote,
+      expiryDate: parsedMeta.data.expiryDate,
       file: {
         name: fileEntry.name,
         type: fileEntry.type,

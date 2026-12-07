@@ -12,8 +12,10 @@ import {
   assignEmployeeOnboardingSchema,
   createOnboardingTemplateSchema,
   hrEntityIdSchema,
+  listOnboardingTemplatesOptionsSchema,
   onboardingListQuerySchema,
   selfCompleteOnboardingItemSchema,
+  toggleOnboardingTemplateStateSchema,
   updateOnboardingItemSchema,
   updateOnboardingRecordStatusSchema,
   updateOnboardingTemplateSchema,
@@ -100,9 +102,13 @@ export async function listOnboardingTemplatesAction(options?: {
         error: 'Forbidden: missing onboarding template view permissions.',
       };
     }
+    const parsedOpts = listOnboardingTemplatesOptionsSchema.safeParse(options);
+    if (!parsedOpts.success) {
+      return { ok: false, error: 'Invalid template list options.' };
+    }
     const data = await listOnboardingTemplates(
       user.workspaceId || DEFAULT_HR_WORKSPACE_ID,
-      options
+      parsedOpts.data
     );
     return { ok: true, data };
   } catch (err) {
@@ -233,15 +239,21 @@ export async function toggleOnboardingTemplateStateAction(input: {
 }): Promise<ActionResult<OnboardingTemplateDTO>> {
   try {
     const { user, context } = await requireHrContext('hr.onboarding.manage');
-    const idCheck = hrEntityIdSchema.safeParse(input.templateId);
-    if (!idCheck.success) {
-      return { ok: false, error: 'Invalid template ID.' };
+    const parsed = toggleOnboardingTemplateStateSchema.safeParse(input);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error: parsed.error.issues[0]?.message ?? 'Invalid template state payload.',
+      };
     }
     const data = await toggleOnboardingTemplateState(
       user,
       context.workspaceId,
-      idCheck.data,
-      { isActive: input.isActive, isArchived: input.isArchived }
+      parsed.data.templateId,
+      {
+        isActive: parsed.data.isActive,
+        isArchived: parsed.data.isArchived,
+      }
     );
     return { ok: true, data };
   } catch (err) {
@@ -355,11 +367,6 @@ export async function updateOnboardingRecordStatusAction(input: {
   hrNotes?: string;
 }): Promise<ActionResult<EmployeeOnboardingSummaryDTO>> {
   try {
-    const required =
-      input.status === 'COMPLETED'
-        ? (['hr.onboarding.complete'] as const)
-        : (['hr.onboarding.manage', 'hr.onboarding.complete'] as const);
-    const { user, context } = await requireHrContext([...required]);
     const parsed = updateOnboardingRecordStatusSchema.safeParse(input);
     if (!parsed.success) {
       return {
@@ -367,6 +374,11 @@ export async function updateOnboardingRecordStatusAction(input: {
         error: parsed.error.issues[0]?.message ?? 'Invalid status update.',
       };
     }
+    const required =
+      parsed.data.status === 'COMPLETED'
+        ? (['hr.onboarding.complete'] as const)
+        : (['hr.onboarding.manage', 'hr.onboarding.complete'] as const);
+    const { user, context } = await requireHrContext([...required]);
     const data = await updateOnboardingRecordStatus(
       user,
       context.workspaceId,

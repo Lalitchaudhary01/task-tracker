@@ -226,12 +226,7 @@ export async function getEffectiveFolderPermissions(
     };
   }
 
-  const hasDelegatedDriveManage =
-    Array.isArray(user.permissions) &&
-    user.permissions.includes('drive.portal.view') &&
-    user.permissions.includes('drive.clients.manage');
-
-  if (user.isAdmin || user.roleName === 'ADMIN' || hasDelegatedDriveManage) {
+  if (user.isAdmin || user.roleName === 'ADMIN') {
     return {
       folderId,
       ...FULL_CAPABILITIES,

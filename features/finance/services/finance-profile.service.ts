@@ -12,6 +12,7 @@ import type {
 } from '../types';
 import { formatRazorpayStatusLabel } from '../utils/format';
 import { inspectRazorpayConfig } from './razorpay.service';
+import { updateRazorpayStatusForWorkspace } from '../repositories';
 
 const ALLOWED_PAYMENT_METHODS = new Set<FinancePaymentMethod>([
   'UPI',
@@ -180,4 +181,25 @@ export async function saveFinanceProfileSettings(
   });
 
   return serializeFinanceProfile(updated);
+}
+
+export async function recordRazorpayConnectionCheck(
+  actor: AuthUser,
+  workspaceId: string,
+  result: { status: RazorpayIntegrationStatus; reachable: boolean }
+): Promise<void> {
+  await updateRazorpayStatusForWorkspace(workspaceId, result.status);
+
+  await recordAuditLog({
+    actor,
+    action: 'finance.gateway.connection_tested',
+    targetType: 'PAYMENT_GATEWAY',
+    targetId: workspaceId,
+    targetLabel: `Razorpay status check: ${result.status}`,
+    metadata: {
+      workspaceId,
+      status: result.status,
+      reachable: result.reachable,
+    },
+  });
 }

@@ -1,10 +1,10 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { getActionErrorMessage, requireAuth } from '@/lib/rbac';
+import { getActionErrorMessage } from '@/lib/rbac';
 import type { ActionResult } from '@/types';
 import { requireFinanceContext } from '../lib/authorization';
-import { DEFAULT_FINANCE_WORKSPACE_ID } from '../constants/navigation';
+import { financeWorkspaceQuerySchema } from '../schemas/finance-settings.schema';
 import {
   updateClientCommunicationPrefSchema,
   updateReminderSettingsSchema,
@@ -22,12 +22,16 @@ import type {
 } from '../types';
 
 export async function loadReminderSettingsAction(
-  workspaceId = DEFAULT_FINANCE_WORKSPACE_ID
+  workspaceId?: string
 ): Promise<ActionResult<ReminderSettingsPageResponseDTO>> {
   try {
+    const parsed = financeWorkspaceQuerySchema.safeParse({ workspaceId });
+    if (!parsed.success) {
+      return { ok: false, error: 'Invalid workspace identifier.' };
+    }
     const { context } = await requireFinanceContext(
       'finance.collections.view',
-      workspaceId
+      parsed.data.workspaceId
     );
     const profile = await getOrInitializeFinanceProfile(context.workspaceId);
     const data = await loadReminderSettingsPageData(context, profile);
@@ -52,8 +56,7 @@ export async function updateReminderSettingsAction(
       };
     }
 
-    const actor = await requireAuth();
-    const { context } = await requireFinanceContext(
+    const { user: actor, context } = await requireFinanceContext(
       'finance.reminders.configure',
       parsed.data.workspaceId
     );
@@ -81,8 +84,7 @@ export async function updateClientCommunicationPrefAction(
       };
     }
 
-    const actor = await requireAuth();
-    const { context } = await requireFinanceContext(
+    const { user: actor, context } = await requireFinanceContext(
       'finance.collections.manage',
       parsed.data.workspaceId
     );

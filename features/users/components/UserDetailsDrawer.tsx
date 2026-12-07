@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Building2,
   Calendar,
@@ -17,6 +17,7 @@ import { UserAvatar } from '@/components/common/UserAvatar';
 import { RoleBadge } from '@/components/common/RoleBadge';
 import { useWorkspace } from '@/features/providers';
 import { getUserByIdAction } from '@/features/team/actions/team.actions';
+import { PERMISSION_CATALOG } from '@/lib/permissions-catalog';
 import { PermissionKey, TeamMember } from '@/types';
 import { cn, formatShortDate } from '@/lib/utils';
 
@@ -26,89 +27,25 @@ interface UserDetailsDrawerProps {
   onEdit: (user: TeamMember) => void;
 }
 
-const PERMISSION_GROUPS: Array<{
-  resource: string;
-  items: Array<{ key: PermissionKey; label: string }>;
-}> = [
-  {
-    resource: 'Users',
-    items: [
-      { key: 'users.view', label: 'users.view' },
-      { key: 'users.create', label: 'users.create' },
-      { key: 'users.edit', label: 'users.edit' },
-      { key: 'users.delete', label: 'users.delete' },
-      { key: 'users.manage_roles', label: 'users.manage_roles' },
-    ],
-  },
-  {
-    resource: 'Projects',
-    items: [
-      { key: 'projects.view', label: 'projects.view' },
-      { key: 'projects.create', label: 'projects.create' },
-      { key: 'projects.edit', label: 'projects.edit' },
-      { key: 'projects.delete', label: 'projects.delete' },
-      { key: 'projects.manage_members', label: 'projects.manage_members' },
-    ],
-  },
-  {
-    resource: 'Tasks',
-    items: [
-      { key: 'tasks.view', label: 'tasks.view' },
-      { key: 'tasks.create', label: 'tasks.create' },
-      { key: 'tasks.edit', label: 'tasks.edit' },
-      { key: 'tasks.delete', label: 'tasks.delete' },
-      { key: 'tasks.assign', label: 'tasks.assign' },
-      { key: 'tasks.update_status', label: 'tasks.update_status' },
-    ],
-  },
-  {
-    resource: 'Analytics & Settings',
-    items: [
-      { key: 'analytics.view', label: 'analytics.view' },
-      { key: 'analytics.team_view', label: 'analytics.team_view' },
-      { key: 'settings.view', label: 'settings.view' },
-      { key: 'settings.manage', label: 'settings.manage' },
-    ],
-  },
-  {
-    resource: 'HR Management',
-    items: [
-      { key: 'hr.view', label: 'hr.view' },
-      { key: 'hr.manage_employees', label: 'hr.manage_employees' },
-      { key: 'hr.manage_departments', label: 'hr.manage_departments' },
-      { key: 'hr.manage_teams', label: 'hr.manage_teams' },
-      { key: 'hr.documents.view', label: 'hr.documents.view' },
-      { key: 'hr.documents.upload', label: 'hr.documents.upload' },
-      { key: 'hr.documents.verify', label: 'hr.documents.verify' },
-      { key: 'hr.documents.archive', label: 'hr.documents.archive' },
-      { key: 'hr.documents.manage', label: 'hr.documents.manage' },
-      { key: 'hr.offboarding.view', label: 'hr.offboarding.view' },
-      { key: 'hr.offboarding.create', label: 'hr.offboarding.create' },
-      { key: 'hr.offboarding.manage', label: 'hr.offboarding.manage' },
-      { key: 'hr.offboarding.approve', label: 'hr.offboarding.approve' },
-      { key: 'hr.offboarding.complete', label: 'hr.offboarding.complete' },
-      { key: 'hr.onboarding.view', label: 'hr.onboarding.view' },
-      { key: 'hr.onboarding.manage', label: 'hr.onboarding.manage' },
-      { key: 'hr.onboarding.assign', label: 'hr.onboarding.assign' },
-      { key: 'hr.onboarding.complete', label: 'hr.onboarding.complete' },
-      { key: 'hr.training.view', label: 'hr.training.view' },
-      { key: 'hr.training.manage', label: 'hr.training.manage' },
-      { key: 'hr.training.assign', label: 'hr.training.assign' },
-      { key: 'hr.training.complete', label: 'hr.training.complete' },
-    ],
-  },
-  {
-    resource: 'Drive Management Portal',
-    items: [
-      { key: 'drive.portal.view', label: 'drive.portal.view' },
-      { key: 'drive.clients.manage', label: 'drive.clients.manage' },
-      { key: 'drive.access.manage', label: 'drive.access.manage' },
-      { key: 'drive.requests.review', label: 'drive.requests.review' },
-      { key: 'drive.shared_drives.manage', label: 'drive.shared_drives.manage' },
-      { key: 'drive.security.view', label: 'drive.security.view' },
-    ],
-  },
-];
+const RESOURCE_TITLES: Record<string, string> = {
+  users: 'Users',
+  projects: 'Projects',
+  tasks: 'Tasks',
+  analytics: 'Analytics & MIS Portal',
+  settings: 'Settings',
+  hr: 'HR Management',
+  drive: 'Drive Management Portal',
+};
+
+const RESOURCE_ORDER = [
+  'users',
+  'projects',
+  'tasks',
+  'analytics',
+  'settings',
+  'hr',
+  'drive',
+] as const;
 
 export function UserDetailsDrawer({
   user,
@@ -117,6 +54,20 @@ export function UserDetailsDrawer({
 }: UserDetailsDrawerProps) {
   const { permissions, roles, tasks, projects, currentMember } = useWorkspace();
   const [detailedUser, setDetailedUser] = useState<TeamMember | null>(user);
+
+  const permissionGroups = useMemo(() => {
+    const byRes = new Map<string, Array<{ key: PermissionKey; label: string }>>();
+    for (const perm of PERMISSION_CATALOG) {
+      const list = byRes.get(perm.resource);
+      const entry = { key: perm.key, label: perm.key };
+      if (list) list.push(entry);
+      else byRes.set(perm.resource, [entry]);
+    }
+    return RESOURCE_ORDER.map((res) => ({
+      resource: RESOURCE_TITLES[res] ?? res,
+      items: byRes.get(res) ?? [],
+    })).filter((g) => g.items.length > 0);
+  }, []);
 
   useEffect(() => {
     if (!user) return;
@@ -267,7 +218,9 @@ export function UserDetailsDrawer({
           {/* Scope Metrics */}
           <div className="grid grid-cols-2 gap-3">
             <div className="rounded-xl border border-slate-200 bg-white p-3.5">
-              <div className="text-[11px] text-slate-500">Authorized Projects</div>
+              <div className="text-[11px] text-slate-500">
+                Authorized Projects
+              </div>
               <div className="mt-0.5 text-lg font-semibold text-slate-900 tabular-nums">
                 {projectCount}
               </div>
@@ -280,7 +233,7 @@ export function UserDetailsDrawer({
             </div>
           </div>
 
-          {/* Effective Permissions */}
+          {/* Effective Permissions from Canonical Catalog */}
           <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1.5">
@@ -295,7 +248,7 @@ export function UserDetailsDrawer({
             </div>
 
             <div className="space-y-3">
-              {PERMISSION_GROUPS.map((group) => (
+              {permissionGroups.map((group) => (
                 <div key={group.resource}>
                   <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                     {group.resource}
@@ -334,7 +287,9 @@ export function UserDetailsDrawer({
                 <UserCheck className="h-3.5 w-3.5" />
                 Summary
               </div>
-              <p className="text-xs text-slate-600 leading-relaxed">{target.bio}</p>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                {target.bio}
+              </p>
             </div>
           )}
         </div>
@@ -342,4 +297,3 @@ export function UserDetailsDrawer({
     </Modal>
   );
 }
-

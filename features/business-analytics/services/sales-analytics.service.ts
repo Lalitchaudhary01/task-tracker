@@ -11,6 +11,7 @@ import {
   checkUserFinancePortalAccess,
   loadPhase3FinanceDataset,
 } from './revenue-collections-dataset.service';
+import { createEmptyPhase3FinanceDataset } from '../repositories/analytics.repository';
 import { computeSalesAnalytics } from './sales-analytics-calculations.service';
 
 export async function querySalesAnalytics(params: {
@@ -19,9 +20,9 @@ export async function querySalesAnalytics(params: {
   dateRange: AnalyticsDateRange;
 }): Promise<SalesAnalyticsDTO> {
   const { user, context, dateRange } = params;
-  const defaults = await resolveAnalyticsWorkspaceDefaults(context.workspaceId);
-
-  const [clients, financeDataset, hasFinancePortalAccess] = await Promise.all([
+  const [defaults, hasFinancePortalAccess, clients] = await Promise.all([
+    resolveAnalyticsWorkspaceDefaults(context.workspaceId),
+    checkUserFinancePortalAccess(user),
     prisma.driveClient.findMany({
       where: { workspaceId: context.workspaceId },
       select: {
@@ -34,9 +35,11 @@ export async function querySalesAnalytics(params: {
       },
       orderBy: { createdAt: 'desc' },
     }),
-    loadPhase3FinanceDataset(context.workspaceId, defaults.timezone),
-    checkUserFinancePortalAccess(user),
   ]);
+
+  const financeDataset = hasFinancePortalAccess
+    ? await loadPhase3FinanceDataset(context.workspaceId, defaults.timezone)
+    : createEmptyPhase3FinanceDataset();
 
   const hasDriveClientsAccess = Boolean(
     user.isAdmin ||

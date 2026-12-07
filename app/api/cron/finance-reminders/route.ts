@@ -1,8 +1,10 @@
 import { timingSafeEqual } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
+/* PAUSED FOR VERCEL HOBBY DEPLOYMENT — re-enable imports when restoring /api/cron/finance-reminders:
 import { prisma } from '@/lib/prisma';
 import { getOrInitializeFinanceProfile } from '@/features/finance/services/finance-profile.service';
 import { runReminderSchedulerBatch } from '@/features/finance/services/reminder-scheduler.service';
+*/
 
 function isAuthorizedCronRequest(request: NextRequest): boolean {
   const secret = process.env.CRON_SECRET?.trim() || '';
@@ -38,6 +40,7 @@ async function handleCronExecution(request: NextRequest) {
     );
   }
 
+  /* PAUSED FOR VERCEL HOBBY DEPLOYMENT — uncomment below when re-enabling finance reminder cron:
   const enabledWorkspaces = await prisma.financeReminderSettings.findMany({
     where: { isEnabled: true },
     select: { workspaceId: true },
@@ -63,6 +66,15 @@ async function handleCronExecution(request: NextRequest) {
     ok: true,
     workspacesProcessed: enabledWorkspaces.length,
     results,
+  });
+  */
+
+  return NextResponse.json({
+    ok: true,
+    paused: true,
+    status: 'PAUSED',
+    message:
+      'Finance reminder cron execution is temporarily paused for Vercel Hobby deployment.',
   });
 }
 

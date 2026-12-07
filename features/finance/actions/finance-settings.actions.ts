@@ -1,8 +1,6 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { recordAuditLog } from '@/lib/audit';
-import { prisma } from '@/lib/prisma';
 import { getActionErrorMessage } from '@/lib/rbac';
 import type { ActionResult } from '@/types';
 import { requireFinanceContext } from '../lib/authorization';
@@ -13,6 +11,7 @@ import {
 import { listAuthorizedFinanceMembers } from '../services/finance-access.service';
 import {
   getOrInitializeFinanceProfile,
+  recordRazorpayConnectionCheck,
   saveFinanceProfileSettings,
 } from '../services/finance-profile.service';
 import {
@@ -112,24 +111,7 @@ export async function testRazorpayConnectionAction(
     );
 
     const result = await testRazorpayGatewayConnection();
-
-    await prisma.financeProfile.updateMany({
-      where: { workspaceId: context.workspaceId },
-      data: { razorpayStatus: result.status },
-    });
-
-    await recordAuditLog({
-      actor: user,
-      action: 'finance.gateway.connection_tested',
-      targetType: 'PAYMENT_GATEWAY',
-      targetId: context.workspaceId,
-      targetLabel: `Razorpay status check: ${result.status}`,
-      metadata: {
-        workspaceId: context.workspaceId,
-        status: result.status,
-        reachable: result.reachable,
-      },
-    });
+    await recordRazorpayConnectionCheck(user, context.workspaceId, result);
 
     revalidatePath('/finance/settings');
     revalidatePath('/finance/overview');

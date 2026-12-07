@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useTransition } from 'react';
+import dynamic from 'next/dynamic';
 import {
   AlertTriangle,
   Bell,
@@ -22,6 +23,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { EmptyState } from '@/components/common/EmptyState';
+import { OverlayLoadingFallback } from '@/components/common/LazyFallback';
 import { PageHeader } from '@/components/common/PageHeader';
 import {
   getScheduledReportsDashboardAction,
@@ -39,8 +41,15 @@ import type {
   ScheduledReportsDashboardDTO,
   ScheduledReportStatus,
 } from '../../types';
-import { CreateScheduleWizardModal } from './CreateScheduleWizardModal';
-import { ScheduleDetailDrawer } from './ScheduleDetailDrawer';
+
+const CreateScheduleWizardModal = dynamic(
+  () => import('./CreateScheduleWizardModal').then((m) => m.CreateScheduleWizardModal),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
+const ScheduleDetailDrawer = dynamic(
+  () => import('./ScheduleDetailDrawer').then((m) => m.ScheduleDetailDrawer),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
 
 interface ScheduledReportsClientProps {
   context: AnalyticsPortalAccessContextDTO;

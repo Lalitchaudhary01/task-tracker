@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
 import {
   Ban,
@@ -58,6 +58,8 @@ export function DriveAccessManagementClient() {
 
   const [searchEmployee, setSearchEmployee] = useState('');
   const [searchClient, setSearchClient] = useState('');
+  const deferredSearchEmployee = useDeferredValue(searchEmployee);
+  const deferredSearchClient = useDeferredValue(searchClient);
   const [departmentId, setDepartmentId] = useState('ALL');
   const [roleName, setRoleName] = useState('ALL');
   const [status, setStatus] = useState<'ALL' | 'ACTIVE' | 'EXPIRED' | 'REVOKED'>('ALL');
@@ -75,8 +77,8 @@ export function DriveAccessManagementClient() {
   const loadData = useCallback(async () => {
     const [accessRes, overviewRes] = await Promise.all([
       listAccessManagementDataAction({
-        searchEmployee,
-        searchClient,
+        searchEmployee: deferredSearchEmployee,
+        searchClient: deferredSearchClient,
         departmentId,
         roleName,
         status,
@@ -94,8 +96,8 @@ export function DriveAccessManagementClient() {
     }
     setData(accessRes.data);
   }, [
-    searchEmployee,
-    searchClient,
+    deferredSearchEmployee,
+    deferredSearchClient,
     departmentId,
     roleName,
     status,

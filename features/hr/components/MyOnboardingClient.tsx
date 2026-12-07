@@ -12,6 +12,7 @@ import {
 import { useWorkspace } from '@/features/providers';
 import { PageHeader } from '@/components/common/PageHeader';
 import { EmptyState } from '@/components/common/EmptyState';
+import { ProgressBar } from '@/components/common/ProgressBar';
 import {
   acknowledgeOnboardingPolicyAction,
   getMyOnboardingAction,
@@ -163,12 +164,12 @@ export function MyOnboardingClient() {
           <div className="mt-1 text-2xl font-bold text-[#5249C9]">
             {onboarding.progressPct}%
           </div>
-          <div className="mt-2 h-2 w-full rounded-full bg-slate-100">
-            <div
-              className="h-full rounded-full bg-[#635BDB]"
-              style={{ width: `${onboarding.progressPct}%` }}
-            />
-          </div>
+          <ProgressBar
+            value={onboarding.progressPct}
+            size="md"
+            label="My onboarding completion"
+            className="mt-2"
+          />
         </div>
         <div className="rounded-2xl border border-slate-200 bg-white p-5">
           <div className="text-xs text-slate-500">Checklist Tasks</div>

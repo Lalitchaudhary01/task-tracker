@@ -673,3 +673,13 @@ export const scheduledReportsListQuerySchema = z.object({
   page: z.number().int().min(1).max(200).default(1),
   pageSize: z.number().int().min(5).max(50).default(15),
 });
+
+export const goalIdQuerySchema = z.object({
+  goalId: z.string().trim().min(1, 'goalId is required.').max(128),
+  workspaceId: z.string().trim().min(1).max(64).optional(),
+});
+
+export const scheduledExecutionRetrySchema = z.object({
+  executionId: z.string().trim().min(1, 'executionId is required.').max(128),
+  workspaceId: z.string().trim().min(1).max(64).optional(),
+});

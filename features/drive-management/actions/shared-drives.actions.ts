@@ -39,6 +39,7 @@ import {
 import { resolveWorkspaceGoogleConnectionDetails } from '../lib/integration';
 import { getWorkspaceSecurityPolicy } from '../services/security-center.service';
 import {
+  driveEntityIdSchema,
   googleDriveIdSchema,
   mapApplicationClientSchema,
   mapApplicationDocumentSchema,
@@ -50,6 +51,7 @@ import {
   sharedDriveQuerySchema,
   syncScopeSchema,
 } from '../schemas';
+import { resolveDriveWorkspaceId } from '../repositories/drive.repository';
 import type {
   DocumentSyncRowDTO,
   DocumentSyncStatus,
@@ -1130,15 +1132,20 @@ export async function disconnectSharedDriveMappingAction(
 ): Promise<ActionResult<{ disconnected: boolean }>> {
   try {
     const admin = await requireDrivePortalPermission('drive.shared_drives.manage');
-    const row = await prisma.driveSharedDrive.findUnique({ where: { id: driveRecordId } });
-    if (!row || row.workspaceId !== WORKSPACE_ID) {
+    const parsedId = driveEntityIdSchema.safeParse(driveRecordId);
+    if (!parsedId.success) {
+      return { ok: false, error: 'Invalid Shared Drive record identifier.' };
+    }
+    const workspaceId = resolveDriveWorkspaceId(admin.workspaceId);
+    const row = await prisma.driveSharedDrive.findUnique({ where: { id: parsedId.data } });
+    if (!row || row.workspaceId !== workspaceId) {
       return { ok: false, error: 'Shared Drive record not found.' };
     }
 
     await prisma.driveSharedDrive.delete({ where: { id: row.id } });
     if (row.googleDriveId) {
       await prisma.driveFolder.updateMany({
-        where: { workspaceId: WORKSPACE_ID, googleDriveId: row.googleDriveId },
+        where: { workspaceId, googleDriveId: row.googleDriveId },
         data: {
           googleDriveId: null,
           googleFolderId: null,
@@ -1149,7 +1156,7 @@ export async function disconnectSharedDriveMappingAction(
     }
 
     await recordDriveActivityLog({
-      workspaceId: WORKSPACE_ID,
+      workspaceId,
       actorId: admin.id,
       action: 'SHARED_DRIVE_UPDATED',
       targetLabel: `Disconnected Shared Drive mapping: ${row.name}`,

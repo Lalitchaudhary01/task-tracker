@@ -561,6 +561,8 @@ export async function replaceEmployeeDocumentVersion(params: {
   actor: AuthUser;
   workspaceId: string;
   documentId: string;
+  allowHrUpload?: boolean;
+  allowSelfUpload?: boolean;
   changeNote?: string;
   file: {
     name: string;
@@ -570,7 +572,16 @@ export async function replaceEmployeeDocumentVersion(params: {
   };
   expiryDate?: string | null;
 }): Promise<EmployeeDocumentDTO> {
-  const { actor, workspaceId, documentId, changeNote, file, expiryDate } = params;
+  const {
+    actor,
+    workspaceId,
+    documentId,
+    allowHrUpload = true,
+    allowSelfUpload = false,
+    changeNote,
+    file,
+    expiryDate,
+  } = params;
 
   const existing = await prisma.employeeDocument.findUnique({
     where: { id: documentId },
@@ -578,6 +589,16 @@ export async function replaceEmployeeDocumentVersion(params: {
   });
   if (!existing || existing.workspaceId !== workspaceId) {
     throw new AuthError('Employee document not found.', 404);
+  }
+  const canReplaceSelf =
+    allowSelfUpload &&
+    existing.employeeId === actor.id &&
+    existing.visibility === 'HR_AND_EMPLOYEE';
+  if (!allowHrUpload && !canReplaceSelf) {
+    throw new AuthError(
+      'Forbidden: you do not have permission to replace this document.',
+      403
+    );
   }
   if (existing.archivedAt !== null) {
     throw new AuthError('Restore the document from archive before uploading a new version.', 400);

@@ -386,12 +386,12 @@ test('Dead code removal, centralized downloaders, lazy loading, and safe boundar
     fs.existsSync(path.join(ROOT, 'features/passwords/services/vault.service.ts')),
     false
   );
-  const teamAction = fs.readFileSync(
-    path.join(ROOT, 'features/team/actions/team.actions.ts'),
+  const teamService = fs.readFileSync(
+    path.join(ROOT, 'features/team/services/team.service.ts'),
     'utf8'
   );
-  assert.equal(teamAction.includes('Welcome@123'), false);
-  assert.equal(teamAction.includes('randomBytes'), true);
+  assert.equal(teamService.includes('Welcome@123'), false);
+  assert.equal(teamService.includes('randomBytes'), true);
 
   // Centralized createObjectURL & lazy loading checks
   const dashboardLayout = fs.readFileSync(

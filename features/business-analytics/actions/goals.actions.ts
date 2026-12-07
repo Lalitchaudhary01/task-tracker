@@ -1,16 +1,17 @@
 'use server';
 
-import { prisma } from '@/lib/prisma';
 import { getActionErrorMessage } from '@/lib/rbac';
 import {
   buildAnalyticsPortalAccessContext,
   recordAnalyticsAuditEvent,
   requireAnalyticsPortalPermission,
 } from '../lib';
+import { resolveAnalyticsWorkspaceName } from '../repositories/analytics.repository';
 import {
   goalCancelSchema,
   goalCreateSchema,
   goalExportSchema,
+  goalIdQuerySchema,
   goalsListQuerySchema,
   goalUpdateSchema,
 } from '../schemas';
@@ -95,14 +96,6 @@ export interface GoalExportInput {
   ownerId?: string;
 }
 
-async function resolveWorkspaceName(workspaceId: string): Promise<string> {
-  const ws = await prisma.workspaceSettings.findUnique({
-    where: { id: workspaceId },
-    select: { workspaceName: true },
-  });
-  return ws?.workspaceName || 'ArthoVista Workspace';
-}
-
 export async function getGoalsDashboardAction(
   input?: GoalsQueryInput
 ): Promise<AnalyticsActionResult<GoalsDashboardDTO>> {
@@ -119,7 +112,7 @@ export async function getGoalsDashboardAction(
       'analytics.goals.manage',
       parsed.data.workspaceId
     );
-    const workspaceName = await resolveWorkspaceName(user.workspaceId);
+    const workspaceName = await resolveAnalyticsWorkspaceName(user.workspaceId);
     const context = buildAnalyticsPortalAccessContext(
       user,
       grantedPermissions,
@@ -167,11 +160,19 @@ export async function getGoalDetailAction(
   workspaceId?: string
 ): Promise<AnalyticsActionResult<GoalDetailDTO>> {
   try {
+    const parsed = goalIdQuerySchema.safeParse({ goalId, workspaceId });
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || 'Invalid goal identifier.',
+      };
+    }
+
     const { user, grantedPermissions } = await requireAnalyticsPortalPermission(
       'analytics.goals.manage',
-      workspaceId
+      parsed.data.workspaceId
     );
-    const workspaceName = await resolveWorkspaceName(user.workspaceId);
+    const workspaceName = await resolveAnalyticsWorkspaceName(user.workspaceId);
     const context = buildAnalyticsPortalAccessContext(
       user,
       grantedPermissions,
@@ -179,7 +180,11 @@ export async function getGoalDetailAction(
       workspaceName
     );
 
-    const detail = await queryGoalDetail({ user, context, goalId });
+    const detail = await queryGoalDetail({
+      user,
+      context,
+      goalId: parsed.data.goalId,
+    });
     return { success: true, data: detail };
   } catch (error) {
     return {
@@ -206,7 +211,7 @@ export async function createGoalAction(
       'analytics.goals.manage',
       parsed.data.workspaceId
     );
-    const workspaceName = await resolveWorkspaceName(user.workspaceId);
+    const workspaceName = await resolveAnalyticsWorkspaceName(user.workspaceId);
     const context = buildAnalyticsPortalAccessContext(
       user,
       grantedPermissions,
@@ -259,7 +264,7 @@ export async function updateGoalAction(
       'analytics.goals.manage',
       parsed.data.workspaceId
     );
-    const workspaceName = await resolveWorkspaceName(user.workspaceId);
+    const workspaceName = await resolveAnalyticsWorkspaceName(user.workspaceId);
     const context = buildAnalyticsPortalAccessContext(
       user,
       grantedPermissions,
@@ -308,7 +313,7 @@ export async function cancelGoalAction(
       'analytics.goals.manage',
       parsed.data.workspaceId
     );
-    const workspaceName = await resolveWorkspaceName(user.workspaceId);
+    const workspaceName = await resolveAnalyticsWorkspaceName(user.workspaceId);
     const context = buildAnalyticsPortalAccessContext(
       user,
       grantedPermissions,
@@ -359,7 +364,7 @@ export async function exportGoalsCsvAction(
       ['analytics.reports.export', 'analytics.goals.manage'],
       parsed.data.workspaceId
     );
-    const workspaceName = await resolveWorkspaceName(user.workspaceId);
+    const workspaceName = await resolveAnalyticsWorkspaceName(user.workspaceId);
     const context = buildAnalyticsPortalAccessContext(
       user,
       grantedPermissions,

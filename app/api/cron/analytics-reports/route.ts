@@ -1,6 +1,8 @@
 import { timingSafeEqual } from 'node:crypto';
 import { NextResponse } from 'next/server';
+/* PAUSED FOR VERCEL HOBBY DEPLOYMENT — re-enable import when restoring scheduled report cron:
 import { runDueScheduledReportsCron } from '@/features/business-analytics/services';
+*/
 
 function verifyCronSecret(request: Request): {
   ok: boolean;
@@ -37,6 +39,7 @@ async function handleCron(request: Request) {
     );
   }
 
+  /* PAUSED FOR VERCEL HOBBY DEPLOYMENT — uncomment below when re-enabling scheduled report cron:
   try {
     const result = await runDueScheduledReportsCron({
       batchLimit: 20,
@@ -52,6 +55,16 @@ async function handleCron(request: Request) {
       { status: 500 }
     );
   }
+  */
+
+  return NextResponse.json({
+    ok: true,
+    paused: true,
+    status: 'PAUSED',
+    executedAt: new Date().toISOString(),
+    message:
+      'Scheduled analytics report cron execution is temporarily paused for Vercel Hobby deployment.',
+  });
 }
 
 export async function GET(request: Request) {

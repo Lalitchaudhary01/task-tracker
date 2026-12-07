@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useDeferredValue, useMemo } from 'react';
 import { getItemSearchableText } from '../utils/format-item';
 import type { DecryptedVaultItem, VaultItemType } from '../types';
 
@@ -30,8 +30,10 @@ export function useVaultSearch({
   search,
   recentlyUsedIds,
 }: UseVaultSearchOptions): DecryptedVaultItem[] {
+  const deferredSearch = useDeferredValue(search);
+
   return useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     const recentOrder = new Map(recentlyUsedIds.map((id, idx) => [id, idx]));
 
     const filtered = items.filter((item) => {
@@ -50,5 +52,5 @@ export function useVaultSearch({
       );
     }
     return filtered;
-  }, [items, scope, typeFilter, categoryFilter, search, recentlyUsedIds]);
+  }, [items, scope, typeFilter, categoryFilter, deferredSearch, recentlyUsedIds]);
 }

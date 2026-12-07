@@ -1,13 +1,14 @@
 'use server';
 
-import { prisma } from '@/lib/prisma';
 import { getActionErrorMessage } from '@/lib/rbac';
 import {
   buildAnalyticsPortalAccessContext,
   recordAnalyticsAuditEvent,
   requireAnalyticsPortalPermission,
 } from '../lib';
+import { resolveAnalyticsWorkspaceName } from '../repositories/analytics.repository';
 import {
+  scheduledExecutionRetrySchema,
   scheduledReportCreateSchema,
   scheduledReportStatusActionSchema,
   scheduledReportsListQuerySchema,
@@ -113,14 +114,6 @@ export interface ScheduledReportUpdateActionInput {
   recipients: ScheduledReportRecipientActionInput[];
 }
 
-async function resolveWorkspaceName(workspaceId: string): Promise<string> {
-  const ws = await prisma.workspaceSettings.findUnique({
-    where: { id: workspaceId },
-    select: { workspaceName: true },
-  });
-  return ws?.workspaceName || 'ArthoVista Workspace';
-}
-
 export async function getScheduledReportsDashboardAction(
   input?: ScheduledReportsListActionInput
 ): Promise<AnalyticsActionResult<ScheduledReportsDashboardDTO>> {
@@ -137,7 +130,7 @@ export async function getScheduledReportsDashboardAction(
       'analytics.schedules.view',
       parsed.data.workspaceId
     );
-    const workspaceName = await resolveWorkspaceName(user.workspaceId);
+    const workspaceName = await resolveAnalyticsWorkspaceName(user.workspaceId);
     const context = buildAnalyticsPortalAccessContext(
       user,
       grantedPermissions,
@@ -191,7 +184,7 @@ export async function getScheduledReportDetailAction(input: {
       'analytics.schedules.view',
       parsed.data.workspaceId
     );
-    const workspaceName = await resolveWorkspaceName(user.workspaceId);
+    const workspaceName = await resolveAnalyticsWorkspaceName(user.workspaceId);
     const context = buildAnalyticsPortalAccessContext(
       user,
       grantedPermissions,
@@ -228,7 +221,7 @@ export async function createScheduledReportAction(
       'analytics.schedules.manage',
       parsed.data.workspaceId
     );
-    const workspaceName = await resolveWorkspaceName(user.workspaceId);
+    const workspaceName = await resolveAnalyticsWorkspaceName(user.workspaceId);
     const context = buildAnalyticsPortalAccessContext(
       user,
       grantedPermissions,
@@ -284,7 +277,7 @@ export async function updateScheduledReportAction(
       'analytics.schedules.manage',
       parsed.data.workspaceId
     );
-    const workspaceName = await resolveWorkspaceName(user.workspaceId);
+    const workspaceName = await resolveAnalyticsWorkspaceName(user.workspaceId);
     const context = buildAnalyticsPortalAccessContext(
       user,
       grantedPermissions,
@@ -338,7 +331,7 @@ export async function pauseScheduledReportAction(input: {
       'analytics.schedules.manage',
       parsed.data.workspaceId
     );
-    const workspaceName = await resolveWorkspaceName(user.workspaceId);
+    const workspaceName = await resolveAnalyticsWorkspaceName(user.workspaceId);
     const context = buildAnalyticsPortalAccessContext(
       user,
       grantedPermissions,
@@ -386,7 +379,7 @@ export async function resumeScheduledReportAction(input: {
       'analytics.schedules.manage',
       parsed.data.workspaceId
     );
-    const workspaceName = await resolveWorkspaceName(user.workspaceId);
+    const workspaceName = await resolveAnalyticsWorkspaceName(user.workspaceId);
     const context = buildAnalyticsPortalAccessContext(
       user,
       grantedPermissions,
@@ -435,7 +428,7 @@ export async function cancelScheduledReportAction(input: {
       'analytics.schedules.manage',
       parsed.data.workspaceId
     );
-    const workspaceName = await resolveWorkspaceName(user.workspaceId);
+    const workspaceName = await resolveAnalyticsWorkspaceName(user.workspaceId);
     const context = buildAnalyticsPortalAccessContext(
       user,
       grantedPermissions,
@@ -485,7 +478,7 @@ export async function runScheduledReportNowAction(input: {
       'analytics.schedules.execute',
       parsed.data.workspaceId
     );
-    const workspaceName = await resolveWorkspaceName(user.workspaceId);
+    const workspaceName = await resolveAnalyticsWorkspaceName(user.workspaceId);
     const context = buildAnalyticsPortalAccessContext(
       user,
       grantedPermissions,
@@ -527,19 +520,19 @@ export async function retryScheduledExecutionAction(input: {
   workspaceId?: string;
 }): Promise<AnalyticsActionResult<ScheduledReportMutationResult>> {
   try {
-    const executionId = input.executionId?.trim();
-    if (!executionId) {
+    const parsed = scheduledExecutionRetrySchema.safeParse(input);
+    if (!parsed.success) {
       return {
         success: false,
-        error: 'executionId is required.',
+        error: parsed.error.issues[0]?.message || 'executionId is required.',
       };
     }
 
     const { user, grantedPermissions } = await requireAnalyticsPortalPermission(
       'analytics.schedules.execute',
-      input.workspaceId
+      parsed.data.workspaceId
     );
-    const workspaceName = await resolveWorkspaceName(user.workspaceId);
+    const workspaceName = await resolveAnalyticsWorkspaceName(user.workspaceId);
     const context = buildAnalyticsPortalAccessContext(
       user,
       grantedPermissions,
@@ -549,7 +542,7 @@ export async function retryScheduledExecutionAction(input: {
     const result = await retryScheduledExecution({
       user,
       context,
-      executionId,
+      executionId: parsed.data.executionId,
     });
 
     await recordAnalyticsAuditEvent({
@@ -560,7 +553,7 @@ export async function retryScheduledExecutionAction(input: {
       targetLabel: result.schedule.name,
       requiredPermission: 'analytics.schedules.execute',
       details: {
-        executionId,
+        executionId: parsed.data.executionId,
         retryExecutionStatus: result.execution?.status ?? 'UNKNOWN',
         retryCount: result.execution?.retryCount ?? 0,
       },

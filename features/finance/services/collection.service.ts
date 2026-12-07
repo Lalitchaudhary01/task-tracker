@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/prisma';
 import { recordAuditLog } from '@/lib/audit';
 import { AuthError, type AuthUser } from '@/lib/rbac';
+import { findActiveFinanceWorkspaceUsers } from '../repositories';
 import type {
   AssignCollectionEmployeeInput,
   ListCollectionsQueryInput,
@@ -327,16 +328,7 @@ export async function loadCollectionsDashboard(
         status: true,
       },
     }),
-    prisma.user.findMany({
-      where: { status: 'ACTIVE' },
-      orderBy: { name: 'asc' },
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        department: { select: { name: true } },
-      },
-    }),
+    findActiveFinanceWorkspaceUsers(context.workspaceId),
   ]);
 
   let totalOutstandingPaise = 0;
@@ -870,9 +862,11 @@ export async function loadReminderSettingsPageData(
     emailStatus: inspectEmailConfig(),
     razorpayStatus: inspectRazorpayConfig(),
     clientPreferences,
+    // PAUSED FOR VERCEL HOBBY DEPLOYMENT — original hint:
+    // ? 'CRON_SECRET is set on server. Production endpoint POST /api/cron/finance-reminders (Vercel Cron: hourly "0 * * * *" in vercel.json) accepts signed Bearer execution.'
     cronConfiguredHint: cronConfigured
-      ? 'CRON_SECRET is set on server. Production endpoint POST /api/cron/finance-reminders (Vercel Cron: hourly "0 * * * *" in vercel.json) accepts signed Bearer execution.'
-      : 'CRON_SECRET is missing in environment variables. Automated scheduler endpoint /api/cron/finance-reminders is locked until CRON_SECRET is configured.',
+      ? 'Automatic Vercel Cron is temporarily paused for Hobby deployment. CRON_SECRET is configured, and Finance reminders can still be triggered manually from Collections.'
+      : 'Automatic Vercel Cron is temporarily paused for Hobby deployment and CRON_SECRET is not set. Manual reminder dispatches remain available in Collections.',
   };
 }
 

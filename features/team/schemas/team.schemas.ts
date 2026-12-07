@@ -97,3 +97,25 @@ export const updateTeamMemberSchema = z.object({
     .regex(/^\d{4}-\d{2}-\d{2}$/, 'Joining date must use YYYY-MM-DD format.')
     .optional(),
 });
+
+export const deleteTeamMemberOptionsSchema = z
+  .object({
+    reassignToUserId: z.string().trim().max(80).nullable().optional(),
+    acknowledgeOutstanding: z.boolean().optional(),
+  })
+  .optional();
+
+export const usersDirectoryQuerySchema = z
+  .object({
+    search: z.string().trim().max(120).optional(),
+    departmentId: z.string().trim().max(80).optional(),
+    teamId: z.string().trim().max(80).optional(),
+    roleId: z.string().trim().max(80).optional(),
+    status: z.enum(['ALL', 'ACTIVE', 'INACTIVE', 'DELETED']).optional(),
+    employmentType: z
+      .enum(['ALL', 'FULL_TIME', 'PART_TIME', 'CONTRACT', 'INTERN'])
+      .optional(),
+    page: z.number().int().min(1).max(1000).optional(),
+    pageSize: z.number().int().min(1).max(100).optional(),
+  })
+  .optional();

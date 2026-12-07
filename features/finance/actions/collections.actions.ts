@@ -1,7 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import { getActionErrorMessage, requireAuth } from '@/lib/rbac';
+import { getActionErrorMessage } from '@/lib/rbac';
 import type { ActionResult } from '@/types';
 import { requireFinanceContext } from '../lib/authorization';
 import {
@@ -56,8 +56,7 @@ export async function assignCollectionEmployeeAction(
       };
     }
 
-    const actor = await requireAuth();
-    const { context } = await requireFinanceContext(
+    const { user: actor, context } = await requireFinanceContext(
       'finance.collections.assign',
       parsed.data.workspaceId
     );
@@ -86,8 +85,7 @@ export async function toggleInstallmentDisputeAction(
       };
     }
 
-    const actor = await requireAuth();
-    const { context } = await requireFinanceContext(
+    const { user: actor, context } = await requireFinanceContext(
       'finance.collections.manage',
       parsed.data.workspaceId
     );

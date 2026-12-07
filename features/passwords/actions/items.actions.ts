@@ -11,10 +11,11 @@ import {
   vaultItemEnvelopeSchema,
 } from '../schemas';
 import { recordVaultAuditEvent } from '../lib/audit';
-import { getZkVaultSessionExpiry, setZkVaultSessionCookie } from '../lib/session';
+import {
+  refreshZkVaultSession,
+  resolveVaultWorkspaceId,
+} from '../repositories/vault.repository';
 import type { VaultItemDTO, VaultItemType } from '../types';
-
-const WORKSPACE_ID = 'default';
 
 function serializeVaultItem(row: {
   id: string;
@@ -52,7 +53,11 @@ function serializeVaultItem(row: {
   };
 }
 
-async function requireVaultMembership(userId: string, vaultId: string) {
+async function requireVaultMembership(
+  userId: string,
+  vaultId: string,
+  workspaceId: string
+) {
   const membership = await prisma.vaultMember.findUnique({
     where: { vaultId_userId: { vaultId, userId } },
     include: {
@@ -62,26 +67,12 @@ async function requireVaultMembership(userId: string, vaultId: string) {
 
   if (
     !membership ||
-    membership.vault.workspaceId !== WORKSPACE_ID ||
+    membership.vault.workspaceId !== workspaceId ||
     membership.vault.isArchived
   ) {
     return null;
   }
   return membership;
-}
-
-async function refreshSessionOrFail(userId: string): Promise<number | null> {
-  const existing = await getZkVaultSessionExpiry(userId, WORKSPACE_ID);
-  if (!existing) return null;
-  const account = await prisma.vaultAccount.findUnique({
-    where: { userId },
-    select: { inactivityMinutes: true },
-  });
-  return setZkVaultSessionCookie(
-    userId,
-    WORKSPACE_ID,
-    account?.inactivityMinutes ?? 15
-  );
 }
 
 export async function listVaultItemsAction(
@@ -91,7 +82,8 @@ export async function listVaultItemsAction(
 > {
   try {
     const user = await requireAuth();
-    const expiresAt = await refreshSessionOrFail(user.id);
+    const workspaceId = resolveVaultWorkspaceId(user.workspaceId);
+    const expiresAt = await refreshZkVaultSession(user.id, workspaceId);
     if (!expiresAt) {
       return { ok: false, error: 'Vault is locked. Please unlock first.' };
     }
@@ -109,7 +101,7 @@ export async function listVaultItemsAction(
         where: {
           userId: user.id,
           vault: {
-            workspaceId: WORKSPACE_ID,
+            workspaceId,
             isArchived: false,
           },
         },
@@ -120,7 +112,7 @@ export async function listVaultItemsAction(
         return { ok: true, data: { items: [], nextCursor: null, expiresAt } };
       }
     } else {
-      const membership = await requireVaultMembership(user.id, vaultId);
+      const membership = await requireVaultMembership(user.id, vaultId, workspaceId);
       if (!membership) {
         return { ok: false, error: 'Forbidden: no access to this vault.' };
       }
@@ -162,7 +154,8 @@ export async function createVaultItemAction(
 ): Promise<ActionResult<{ item: VaultItemDTO; expiresAt: number }>> {
   try {
     const user = await requireAuth();
-    const expiresAt = await refreshSessionOrFail(user.id);
+    const workspaceId = resolveVaultWorkspaceId(user.workspaceId);
+    const expiresAt = await refreshZkVaultSession(user.id, workspaceId);
     if (!expiresAt) {
       return { ok: false, error: 'Vault is locked. Please unlock first.' };
     }
@@ -176,7 +169,7 @@ export async function createVaultItemAction(
     }
 
     const input = parsed.data;
-    const membership = await requireVaultMembership(user.id, input.vaultId);
+    const membership = await requireVaultMembership(user.id, input.vaultId, workspaceId);
     if (!membership) {
       return { ok: false, error: 'Forbidden: no access to this vault.' };
     }
@@ -207,7 +200,7 @@ export async function createVaultItemAction(
     });
 
     await recordVaultAuditEvent({
-      workspaceId: WORKSPACE_ID,
+      workspaceId,
       vaultId: input.vaultId,
       actorId: user.id,
       eventType: 'ITEM_CREATED',
@@ -232,7 +225,8 @@ export async function updateVaultItemAction(
 ): Promise<ActionResult<{ item: VaultItemDTO; expiresAt: number }>> {
   try {
     const user = await requireAuth();
-    const expiresAt = await refreshSessionOrFail(user.id);
+    const workspaceId = resolveVaultWorkspaceId(user.workspaceId);
+    const expiresAt = await refreshZkVaultSession(user.id, workspaceId);
     if (!expiresAt) {
       return { ok: false, error: 'Vault is locked. Please unlock first.' };
     }
@@ -246,7 +240,7 @@ export async function updateVaultItemAction(
     }
 
     const input = parsed.data;
-    const membership = await requireVaultMembership(user.id, input.vaultId);
+    const membership = await requireVaultMembership(user.id, input.vaultId, workspaceId);
     if (!membership) {
       return { ok: false, error: 'Forbidden: no access to this vault.' };
     }
@@ -307,7 +301,7 @@ export async function updateVaultItemAction(
     });
 
     await recordVaultAuditEvent({
-      workspaceId: WORKSPACE_ID,
+      workspaceId,
       vaultId: input.vaultId,
       actorId: user.id,
       eventType: 'ITEM_UPDATED',
@@ -332,7 +326,8 @@ export async function deleteVaultItemAction(
 ): Promise<ActionResult<{ expiresAt: number }>> {
   try {
     const user = await requireAuth();
-    const expiresAt = await refreshSessionOrFail(user.id);
+    const workspaceId = resolveVaultWorkspaceId(user.workspaceId);
+    const expiresAt = await refreshZkVaultSession(user.id, workspaceId);
     if (!expiresAt) {
       return { ok: false, error: 'Vault is locked. Please unlock first.' };
     }
@@ -343,7 +338,7 @@ export async function deleteVaultItemAction(
     }
 
     const { itemId, vaultId } = parsed.data;
-    const membership = await requireVaultMembership(user.id, vaultId);
+    const membership = await requireVaultMembership(user.id, vaultId, workspaceId);
     if (!membership) {
       return { ok: false, error: 'Forbidden: no access to this vault.' };
     }
@@ -364,7 +359,7 @@ export async function deleteVaultItemAction(
     });
 
     await recordVaultAuditEvent({
-      workspaceId: WORKSPACE_ID,
+      workspaceId,
       vaultId,
       actorId: user.id,
       eventType: 'ITEM_DELETED',
@@ -386,7 +381,8 @@ export async function toggleVaultItemFavoriteAction(
 ): Promise<ActionResult<{ itemId: string; favorite: boolean; expiresAt: number }>> {
   try {
     const user = await requireAuth();
-    const expiresAt = await refreshSessionOrFail(user.id);
+    const workspaceId = resolveVaultWorkspaceId(user.workspaceId);
+    const expiresAt = await refreshZkVaultSession(user.id, workspaceId);
     if (!expiresAt) {
       return { ok: false, error: 'Vault is locked. Please unlock first.' };
     }
@@ -397,7 +393,7 @@ export async function toggleVaultItemFavoriteAction(
     }
 
     const { itemId, vaultId, favorite } = parsed.data;
-    const membership = await requireVaultMembership(user.id, vaultId);
+    const membership = await requireVaultMembership(user.id, vaultId, workspaceId);
     if (!membership) {
       return { ok: false, error: 'Forbidden: no access to this vault.' };
     }

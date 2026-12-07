@@ -3,6 +3,7 @@
 import { getActionErrorMessage } from '@/lib/rbac';
 import type { ActionResult } from '@/types';
 import { requireDrivePortalPermission } from '../lib/authorization';
+import { resolveDriveWorkspaceId } from '../repositories/drive.repository';
 import { driveOverviewQuerySchema } from '../schemas';
 import { loadDriveOverviewData } from '../services/overview.service';
 import type { DriveOverviewDataDTO } from '../types';
@@ -11,13 +12,18 @@ export async function getDriveOverviewAction(
   rawInput?: unknown
 ): Promise<ActionResult<DriveOverviewDataDTO>> {
   try {
-    await requireDrivePortalPermission('drive.portal.view');
+    const admin = await requireDrivePortalPermission('drive.portal.view');
     const parsed = driveOverviewQuerySchema.safeParse(rawInput ?? {});
     if (!parsed.success) {
       return { ok: false, error: 'Invalid overview query parameters.' };
     }
 
-    const data = await loadDriveOverviewData(parsed.data.workspaceId);
+    const adminWorkspaceId = resolveDriveWorkspaceId(admin.workspaceId);
+    if (parsed.data.workspaceId && parsed.data.workspaceId !== adminWorkspaceId) {
+      return { ok: false, error: 'Forbidden: cross-workspace overview access denied.' };
+    }
+
+    const data = await loadDriveOverviewData(adminWorkspaceId);
     return { ok: true, data };
   } catch (err) {
     return {

@@ -12,6 +12,7 @@ import { useWorkspace } from '@/features/providers';
 import { PageHeader } from '@/components/common/PageHeader';
 import { EmptyState } from '@/components/common/EmptyState';
 import { Modal } from '@/components/common/Modal';
+import { ProgressBar } from '@/components/common/ProgressBar';
 import {
   getMyTrainingPortalAction,
   submitSelfTrainingAssessmentAction,
@@ -249,12 +250,11 @@ export function MyTrainingClient() {
                     {assign.progressPct}%
                   </span>
                 </div>
-                <div className="h-2 w-full rounded-full bg-slate-100">
-                  <div
-                    className="h-full rounded-full bg-[#635BDB] transition-all"
-                    style={{ width: `${assign.progressPct}%` }}
-                  />
-                </div>
+                <ProgressBar
+                  value={assign.progressPct}
+                  size="md"
+                  label={`${assign.courseTitle} completion progress`}
+                />
               </div>
 
               {assign.reviewerFeedback && (

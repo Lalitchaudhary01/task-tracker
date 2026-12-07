@@ -20,6 +20,12 @@ import {
   getWorkspaceSecurityPolicy,
   validatePermissionAgainstSecurityPolicy,
 } from '../services/security-center.service';
+import {
+  findActiveDriveWorkspaceUsers,
+  findActiveDriveWorkspaceUsersByIds,
+  findDriveWorkspaceDepartments,
+  resolveDriveWorkspaceId,
+} from '../repositories/drive.repository';
 import type {
   DriveAccessAssignmentDTO,
   DriveAccessManagementDataDTO,
@@ -54,7 +60,8 @@ export async function listAccessManagementDataAction(
   rawInput?: unknown
 ): Promise<ActionResult<DriveAccessManagementDataDTO>> {
   try {
-    await requireDrivePortalPermission('drive.access.manage');
+    const admin = await requireDrivePortalPermission('drive.access.manage');
+    const workspaceId = resolveDriveWorkspaceId(admin.workspaceId);
     const parsed = listAccessAssignmentsSchema.safeParse(rawInput ?? {});
     if (!parsed.success) {
       return { ok: false, error: 'Invalid Access Management filter parameters.' };
@@ -83,7 +90,7 @@ export async function listAccessManagementDataAction(
       historyRows,
     ] = await Promise.all([
       prisma.driveFolderPermission.findMany({
-        where: { workspaceId: WORKSPACE_ID },
+        where: { workspaceId },
         include: {
           user: {
             select: {
@@ -104,21 +111,14 @@ export async function listAccessManagementDataAction(
         },
         orderBy: { updatedAt: 'desc' },
       }),
-      prisma.user.findMany({
-        where: { status: 'ACTIVE' },
-        include: {
-          department: { select: { id: true, name: true } },
-          role: { select: { name: true } },
-        },
-        orderBy: { name: 'asc' },
-      }),
+      findActiveDriveWorkspaceUsers(workspaceId),
       prisma.driveClient.findMany({
-        where: { workspaceId: WORKSPACE_ID },
+        where: { workspaceId },
         select: { id: true, name: true, code: true, status: true, rootFolderId: true },
         orderBy: { name: 'asc' },
       }),
       prisma.driveFolder.findMany({
-        where: { workspaceId: WORKSPACE_ID, isArchived: false },
+        where: { workspaceId, isArchived: false },
         include: {
           owner: { select: { name: true } },
           _count: {
@@ -130,16 +130,13 @@ export async function listAccessManagementDataAction(
         },
         orderBy: [{ path: 'asc' }],
       }),
-      prisma.department.findMany({
-        select: { id: true, name: true },
-        orderBy: { name: 'asc' },
-      }),
+      findDriveWorkspaceDepartments(workspaceId),
       prisma.driveAccessRequest.count({
-        where: { workspaceId: WORKSPACE_ID, status: 'PENDING' },
+        where: { workspaceId, status: 'PENDING' },
       }),
       prisma.driveActivityLog.findMany({
         where: {
-          workspaceId: WORKSPACE_ID,
+          workspaceId,
           action: { in: PERMISSION_HISTORY_ACTIONS },
         },
         include: {
@@ -509,6 +506,7 @@ export async function bulkAssignPermissionsAction(
 ): Promise<ActionResult<{ totalAssignedPairs: number }>> {
   try {
     const admin = await requireDrivePortalPermission('drive.access.manage');
+    const workspaceId = resolveDriveWorkspaceId(admin.workspaceId);
     const parsed = bulkAssignPermissionsSchema.safeParse(rawInput);
     if (!parsed.success) {
       return {
@@ -525,12 +523,9 @@ export async function bulkAssignPermissionsAction(
     }
 
     const [users, folders] = await Promise.all([
-      prisma.user.findMany({
-        where: { id: { in: userIds }, status: 'ACTIVE' },
-        select: { id: true, name: true },
-      }),
+      findActiveDriveWorkspaceUsersByIds(workspaceId, userIds),
       prisma.driveFolder.findMany({
-        where: { id: { in: folderIds }, workspaceId: WORKSPACE_ID, isArchived: false },
+        where: { id: { in: folderIds }, workspaceId, isArchived: false },
         select: { id: true, clientId: true, path: true },
       }),
     ]);

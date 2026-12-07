@@ -1,6 +1,12 @@
 import { prisma } from '@/lib/prisma';
 import { recordAuditLog } from '@/lib/audit';
 import { AuthError, invalidateAuthCache, type AuthUser } from '@/lib/rbac';
+import {
+  batchPromoteProjectOwnershipInTx,
+  findHrActiveUsersByIds,
+  findHrDepartmentInWorkspace,
+  findHrTeamInWorkspace,
+} from '../repositories';
 import type { EmploymentType, OnboardingStatus, UserStatus } from '@/types';
 import type {
   HrEmployeeDTO,
@@ -157,17 +163,11 @@ async function executeSafeAssignmentHandover(
       data: { ownerId: targetUserId },
     });
 
-    for (const p of ownedProjects) {
-      await tx.projectMember.upsert({
-        where: { projectId_userId: { projectId: p.id, userId: targetUserId } },
-        update: { projectRole: 'OWNER' },
-        create: {
-          projectId: p.id,
-          userId: targetUserId,
-          projectRole: 'OWNER',
-        },
-      });
-    }
+    await batchPromoteProjectOwnershipInTx(
+      tx,
+      ownedProjects.map((p) => p.id),
+      targetUserId
+    );
   }
 
   // Only reassign open/in-flight tasks so completed historical records remain attributed.
@@ -219,22 +219,56 @@ export async function updateEmployeeHrProfile(
   }
 
   const nextDepartmentId = input.departmentId ?? existing.departmentId;
+  const normalizedCode =
+    input.employeeCode === undefined
+      ? undefined
+      : input.employeeCode?.trim()
+        ? input.employeeCode.trim().toUpperCase()
+        : null;
+
+  if (input.managerId === existing.id) {
+    throw new AuthError('An employee cannot be their own reporting manager.', 400);
+  }
+  if (input.teamLeadId === existing.id) {
+    throw new AuthError('An employee cannot be their own team lead.', 400);
+  }
+
+  const supervisorIds = Array.from(
+    new Set(
+      [input.managerId, input.teamLeadId].filter(
+        (id): id is string => Boolean(id)
+      )
+    )
+  );
+
+  const [dept, team, activeSupervisors, dup] = await Promise.all([
+    input.departmentId && input.departmentId !== existing.departmentId
+      ? findHrDepartmentInWorkspace(input.departmentId, workspaceId)
+      : Promise.resolve(null),
+    input.teamId
+      ? findHrTeamInWorkspace(input.teamId, workspaceId)
+      : Promise.resolve(null),
+    findHrActiveUsersByIds(supervisorIds, workspaceId),
+    normalizedCode
+      ? prisma.user.findFirst({
+          where: {
+            workspaceId,
+            employeeCode: normalizedCode,
+            id: { not: existing.id },
+          },
+          select: { id: true },
+        })
+      : Promise.resolve(null),
+  ]);
+
   if (input.departmentId && input.departmentId !== existing.departmentId) {
-    const dept = await prisma.department.findUnique({
-      where: { id: input.departmentId },
-      select: { id: true, workspaceId: true, isActive: true },
-    });
-    if (!dept || dept.workspaceId !== workspaceId || !dept.isActive) {
+    if (!dept || !dept.isActive) {
       throw new AuthError('Target department must exist and be active.', 400);
     }
   }
 
   if (input.teamId) {
-    const team = await prisma.team.findUnique({
-      where: { id: input.teamId },
-      select: { id: true, workspaceId: true, departmentId: true, isActive: true },
-    });
-    if (!team || team.workspaceId !== workspaceId || !team.isActive) {
+    if (!team || !team.isActive) {
       throw new AuthError('Selected team must exist and be active.', 400);
     }
     if (team.departmentId !== nextDepartmentId) {
@@ -245,64 +279,18 @@ export async function updateEmployeeHrProfile(
     }
   }
 
-  if (input.managerId) {
-    if (input.managerId === existing.id) {
-      throw new AuthError('An employee cannot be their own reporting manager.', 400);
-    }
-    const mgr = await prisma.user.findUnique({
-      where: { id: input.managerId },
-      select: { id: true, workspaceId: true, status: true, deletedAt: true },
-    });
-    if (
-      !mgr ||
-      mgr.workspaceId !== workspaceId ||
-      mgr.status !== 'ACTIVE' ||
-      mgr.deletedAt !== null
-    ) {
-      throw new AuthError('Selected manager must be an active employee.', 400);
-    }
+  const activeSupSet = new Set(activeSupervisors.map((u) => u.id));
+  if (input.managerId && !activeSupSet.has(input.managerId)) {
+    throw new AuthError('Selected manager must be an active employee.', 400);
   }
-
-  if (input.teamLeadId) {
-    if (input.teamLeadId === existing.id) {
-      throw new AuthError('An employee cannot be their own team lead.', 400);
-    }
-    const lead = await prisma.user.findUnique({
-      where: { id: input.teamLeadId },
-      select: { id: true, workspaceId: true, status: true, deletedAt: true },
-    });
-    if (
-      !lead ||
-      lead.workspaceId !== workspaceId ||
-      lead.status !== 'ACTIVE' ||
-      lead.deletedAt !== null
-    ) {
-      throw new AuthError('Selected team lead must be an active employee.', 400);
-    }
+  if (input.teamLeadId && !activeSupSet.has(input.teamLeadId)) {
+    throw new AuthError('Selected team lead must be an active employee.', 400);
   }
-
-  const normalizedCode =
-    input.employeeCode === undefined
-      ? undefined
-      : input.employeeCode?.trim()
-        ? input.employeeCode.trim().toUpperCase()
-        : null;
-
-  if (normalizedCode) {
-    const dup = await prisma.user.findFirst({
-      where: {
-        workspaceId,
-        employeeCode: normalizedCode,
-        id: { not: existing.id },
-      },
-      select: { id: true },
-    });
-    if (dup) {
-      throw new AuthError(
-        `Employee code "${normalizedCode}" is already assigned to another employee.`,
-        400
-      );
-    }
+  if (dup) {
+    throw new AuthError(
+      `Employee code "${normalizedCode}" is already assigned to another employee.`,
+      400
+    );
   }
 
   const updated = await prisma.user.update({

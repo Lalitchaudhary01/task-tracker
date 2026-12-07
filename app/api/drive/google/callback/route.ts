@@ -13,8 +13,7 @@ import {
   encryptGoogleToken,
   verifyOAuthStateToken,
 } from '@/features/drive-management/lib/google-drive/tokens';
-
-const WORKSPACE_ID = 'default';
+import { resolveDriveWorkspaceId } from '@/features/drive-management/repositories/drive.repository';
 
 function redirectWithStatus(request: NextRequest, params: Record<string, string>) {
   const url = new URL('/admin/drive-management/shared-drives', request.url);
@@ -27,6 +26,7 @@ function redirectWithStatus(request: NextRequest, params: Record<string, string>
 export async function GET(request: NextRequest) {
   try {
     const admin = await requireAdmin();
+    const workspaceId = resolveDriveWorkspaceId(admin.workspaceId);
     const { searchParams } = request.nextUrl;
     const oauthError = searchParams.get('error');
     const code = searchParams.get('code') ?? '';
@@ -57,7 +57,7 @@ export async function GET(request: NextRequest) {
     }
 
     const existing = await prisma.driveGoogleIntegration.findUnique({
-      where: { workspaceId: WORKSPACE_ID },
+      where: { workspaceId },
     });
 
     if (
@@ -80,9 +80,9 @@ export async function GET(request: NextRequest) {
     });
 
     const aboutUser = await fetchGoogleAboutUser(tokenRes.access_token);
-    const encAccess = encryptGoogleToken(tokenRes.access_token, WORKSPACE_ID);
+    const encAccess = encryptGoogleToken(tokenRes.access_token, workspaceId);
     const encRefresh = tokenRes.refresh_token
-      ? encryptGoogleToken(tokenRes.refresh_token, WORKSPACE_ID)
+      ? encryptGoogleToken(tokenRes.refresh_token, workspaceId)
       : existing.encryptedRefreshToken
         ? {
             ciphertext: existing.encryptedRefreshToken,
@@ -102,7 +102,7 @@ export async function GET(request: NextRequest) {
     const now = new Date();
 
     await prisma.driveGoogleIntegration.update({
-      where: { workspaceId: WORKSPACE_ID },
+      where: { workspaceId },
       data: {
         authMethod: 'OAUTH',
         status: 'CONNECTED',
@@ -125,7 +125,7 @@ export async function GET(request: NextRequest) {
     });
 
     await recordDriveActivityLog({
-      workspaceId: WORKSPACE_ID,
+      workspaceId,
       actorId: admin.id,
       action: 'SHARED_DRIVE_UPDATED',
       targetLabel: `Connected Google Workspace OAuth (${aboutUser.emailAddress || 'verified account'})`,

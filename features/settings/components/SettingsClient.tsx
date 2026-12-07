@@ -32,10 +32,17 @@ export function SettingsClient() {
   const { permissions, settings, updateSettings } = useWorkspace();
 
   const [activeTab, setActiveTab] = useState<SettingsTab>('workspace');
-  const [wsName, setWsName] = useState(settings.workspaceName);
-  const [wsSlug, setWsSlug] = useState(settings.workspaceSlug);
-  const [wsTimezone, setWsTimezone] = useState(settings.timezone);
-  const [wsWorkingDays, setWsWorkingDays] = useState(settings.workingDays);
+  const [draft, setDraft] = useState<{
+    workspaceName?: string;
+    workspaceSlug?: string;
+    timezone?: string;
+    workingDays?: string;
+  }>({});
+
+  const wsName = draft.workspaceName ?? settings.workspaceName;
+  const wsSlug = draft.workspaceSlug ?? settings.workspaceSlug;
+  const wsTimezone = draft.timezone ?? settings.timezone;
+  const wsWorkingDays = draft.workingDays ?? settings.workingDays;
 
   if (!permissions.canViewSettings && !permissions.canEditSettings) {
     return (
@@ -48,12 +55,14 @@ export function SettingsClient() {
 
   const handleSaveWorkspace = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!permissions.canEditSettings) return;
     await updateSettings({
       workspaceName: wsName.trim() || settings.workspaceName,
       workspaceSlug: wsSlug.trim() || settings.workspaceSlug,
       timezone: wsTimezone,
       workingDays: wsWorkingDays,
     });
+    setDraft({});
   };
 
   return (
@@ -64,10 +73,16 @@ export function SettingsClient() {
         badge={
           <span className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-[#5249C9]">
             <Sliders className="h-3 w-3" />
-            ADMIN
+            {permissions.canEditSettings ? 'ADMIN' : 'READ ONLY'}
           </span>
         }
       />
+
+      {!permissions.canEditSettings && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">
+          You have view-only access to workspace settings. Contact an administrator with settings permissions to make changes.
+        </div>
+      )}
 
       <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
         <div
@@ -125,7 +140,7 @@ export function SettingsClient() {
                       type="text"
                       disabled={!permissions.canEditSettings}
                       value={wsName}
-                      onChange={(e) => setWsName(e.target.value)}
+                      onChange={(e) => setDraft((prev) => ({ ...prev, workspaceName: e.target.value }))}
                       className="h-9 w-full rounded-[10px] border border-slate-200 px-3 text-sm text-slate-900 focus:border-[#635BDB] focus:outline-none"
                     />
                   </div>
@@ -137,7 +152,7 @@ export function SettingsClient() {
                       type="text"
                       disabled={!permissions.canEditSettings}
                       value={wsSlug}
-                      onChange={(e) => setWsSlug(e.target.value)}
+                      onChange={(e) => setDraft((prev) => ({ ...prev, workspaceSlug: e.target.value }))}
                       className="h-9 w-full rounded-[10px] border border-slate-200 px-3 font-mono text-sm text-slate-900 focus:border-[#635BDB] focus:outline-none"
                     />
                   </div>
@@ -148,7 +163,7 @@ export function SettingsClient() {
                     <select
                       disabled={!permissions.canEditSettings}
                       value={wsTimezone}
-                      onChange={(e) => setWsTimezone(e.target.value)}
+                      onChange={(e) => setDraft((prev) => ({ ...prev, timezone: e.target.value }))}
                       className="h-9 w-full rounded-[10px] border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-[#635BDB] focus:outline-none"
                     >
                       <option value="Asia/Kolkata (IST, UTC+05:30)">
@@ -168,7 +183,7 @@ export function SettingsClient() {
                       type="text"
                       disabled={!permissions.canEditSettings}
                       value={wsWorkingDays}
-                      onChange={(e) => setWsWorkingDays(e.target.value)}
+                      onChange={(e) => setDraft((prev) => ({ ...prev, workingDays: e.target.value }))}
                       className="h-9 w-full rounded-[10px] border border-slate-200 px-3 text-sm text-slate-900 focus:border-[#635BDB] focus:outline-none"
                     />
                   </div>

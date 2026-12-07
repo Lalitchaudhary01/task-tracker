@@ -9,7 +9,10 @@ import {
   trashItemActionSchema,
 } from '../schemas';
 import { recordVaultAuditEvent } from '../lib/audit';
-import { getZkVaultSessionExpiry, setZkVaultSessionCookie } from '../lib/session';
+import {
+  refreshZkVaultSession,
+  resolveVaultWorkspaceId,
+} from '../repositories/vault.repository';
 import type {
   DeletedVaultItemDTO,
   VaultItemDTO,
@@ -17,28 +20,13 @@ import type {
   VaultItemVersionDTO,
 } from '../types';
 
-const WORKSPACE_ID = 'default';
-
-async function refreshSessionOrFail(userId: string): Promise<number | null> {
-  const existing = await getZkVaultSessionExpiry(userId, WORKSPACE_ID);
-  if (!existing) return null;
-  const account = await prisma.vaultAccount.findUnique({
-    where: { userId },
-    select: { inactivityMinutes: true },
-  });
-  return setZkVaultSessionCookie(
-    userId,
-    WORKSPACE_ID,
-    account?.inactivityMinutes ?? 15
-  );
-}
-
 export async function listItemVersionsAction(
   rawInput: unknown
 ): Promise<ActionResult<{ versions: VaultItemVersionDTO[]; expiresAt: number }>> {
   try {
     const user = await requireAuth();
-    const expiresAt = await refreshSessionOrFail(user.id);
+    const workspaceId = resolveVaultWorkspaceId(user.workspaceId);
+    const expiresAt = await refreshZkVaultSession(user.id, workspaceId);
     if (!expiresAt) {
       return { ok: false, error: 'Vault is locked. Please unlock first.' };
     }
@@ -53,7 +41,7 @@ export async function listItemVersionsAction(
       where: { vaultId_userId: { vaultId, userId: user.id } },
       include: { vault: { select: { workspaceId: true } } },
     });
-    if (!membership || membership.vault.workspaceId !== WORKSPACE_ID) {
+    if (!membership || membership.vault.workspaceId !== workspaceId) {
       return { ok: false, error: 'Forbidden: no access to this vault.' };
     }
 
@@ -98,7 +86,8 @@ export async function restoreItemVersionAction(
 ): Promise<ActionResult<{ item: VaultItemDTO; expiresAt: number }>> {
   try {
     const user = await requireAuth();
-    const expiresAt = await refreshSessionOrFail(user.id);
+    const workspaceId = resolveVaultWorkspaceId(user.workspaceId);
+    const expiresAt = await refreshZkVaultSession(user.id, workspaceId);
     if (!expiresAt) {
       return { ok: false, error: 'Vault is locked. Please unlock first.' };
     }
@@ -115,7 +104,7 @@ export async function restoreItemVersionAction(
     });
     if (
       !membership ||
-      membership.vault.workspaceId !== WORKSPACE_ID ||
+      membership.vault.workspaceId !== workspaceId ||
       membership.vault.isArchived ||
       membership.role === 'VIEWER'
     ) {
@@ -179,7 +168,7 @@ export async function restoreItemVersionAction(
     });
 
     await recordVaultAuditEvent({
-      workspaceId: WORKSPACE_ID,
+      workspaceId,
       vaultId,
       actorId: user.id,
       eventType: 'ITEM_VERSION_RESTORED',
@@ -223,7 +212,8 @@ export async function listDeletedVaultItemsAction(): Promise<
 > {
   try {
     const user = await requireAuth();
-    const expiresAt = await refreshSessionOrFail(user.id);
+    const workspaceId = resolveVaultWorkspaceId(user.workspaceId);
+    const expiresAt = await refreshZkVaultSession(user.id, workspaceId);
     if (!expiresAt) {
       return { ok: false, error: 'Vault is locked. Please unlock first.' };
     }
@@ -231,7 +221,7 @@ export async function listDeletedVaultItemsAction(): Promise<
     const memberships = await prisma.vaultMember.findMany({
       where: {
         userId: user.id,
-        vault: { workspaceId: WORKSPACE_ID, isArchived: false },
+        vault: { workspaceId, isArchived: false },
       },
       select: { vaultId: true },
     });
@@ -288,7 +278,8 @@ export async function restoreDeletedItemAction(
 ): Promise<ActionResult<{ item: VaultItemDTO; expiresAt: number }>> {
   try {
     const user = await requireAuth();
-    const expiresAt = await refreshSessionOrFail(user.id);
+    const workspaceId = resolveVaultWorkspaceId(user.workspaceId);
+    const expiresAt = await refreshZkVaultSession(user.id, workspaceId);
     if (!expiresAt) {
       return { ok: false, error: 'Vault is locked. Please unlock first.' };
     }
@@ -305,7 +296,7 @@ export async function restoreDeletedItemAction(
     });
     if (
       !membership ||
-      membership.vault.workspaceId !== WORKSPACE_ID ||
+      membership.vault.workspaceId !== workspaceId ||
       membership.vault.isArchived ||
       membership.role === 'VIEWER'
     ) {
@@ -325,7 +316,7 @@ export async function restoreDeletedItemAction(
     });
 
     await recordVaultAuditEvent({
-      workspaceId: WORKSPACE_ID,
+      workspaceId,
       vaultId,
       actorId: user.id,
       eventType: 'ITEM_RESTORED',
@@ -368,7 +359,8 @@ export async function permanentlyDeleteItemAction(
 ): Promise<ActionResult<{ itemId: string; expiresAt: number }>> {
   try {
     const user = await requireAuth();
-    const expiresAt = await refreshSessionOrFail(user.id);
+    const workspaceId = resolveVaultWorkspaceId(user.workspaceId);
+    const expiresAt = await refreshZkVaultSession(user.id, workspaceId);
     if (!expiresAt) {
       return { ok: false, error: 'Vault is locked. Please unlock first.' };
     }
@@ -385,7 +377,7 @@ export async function permanentlyDeleteItemAction(
     });
     if (
       !membership ||
-      membership.vault.workspaceId !== WORKSPACE_ID ||
+      membership.vault.workspaceId !== workspaceId ||
       !membership.canDeleteItems ||
       membership.role === 'VIEWER'
     ) {
@@ -403,7 +395,7 @@ export async function permanentlyDeleteItemAction(
     await prisma.vaultItem.delete({ where: { id: existing.id } });
 
     await recordVaultAuditEvent({
-      workspaceId: WORKSPACE_ID,
+      workspaceId,
       vaultId,
       actorId: user.id,
       eventType: 'ITEM_PERMANENTLY_DELETED',

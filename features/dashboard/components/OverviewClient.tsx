@@ -50,10 +50,21 @@ export function OverviewClient() {
 
   const stats = useMemo(() => {
     const totalTasks = tasks.length;
-    const inProgress = tasks.filter((t) => t.status === 'In Progress').length;
-    const completed = tasks.filter((t) => t.status === 'Completed').length;
-    const overdue = tasks.filter((t) => isTaskOverdue(t)).length;
-    const activeProjects = projects.filter((p) => p.status === 'Active').length;
+    let inProgress = 0;
+    let completed = 0;
+    let overdue = 0;
+    for (const t of tasks) {
+      if (t.status === 'In Progress') inProgress += 1;
+      if (t.status === 'Completed') {
+        completed += 1;
+      } else if (isTaskOverdue(t)) {
+        overdue += 1;
+      }
+    }
+    let activeProjects = 0;
+    for (const p of projects) {
+      if (p.status === 'Active') activeProjects += 1;
+    }
     return { totalTasks, inProgress, completed, overdue, activeProjects };
   }, [tasks, projects]);
 

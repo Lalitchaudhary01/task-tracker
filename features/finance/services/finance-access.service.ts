@@ -2,6 +2,7 @@ import { prisma } from '@/lib/prisma';
 import { recordAuditLog } from '@/lib/audit';
 import { AuthError, type AuthUser } from '@/lib/rbac';
 import { DEFAULT_FINANCE_WORKSPACE_ID } from '../constants/navigation';
+import { findEligibleFinanceAccessUsers } from '../repositories';
 import type {
   GrantFinanceAccessInput,
   RevokeFinanceAccessInput,
@@ -83,20 +84,7 @@ export async function loadFinanceAccessManagementData(
       select: { workspaceName: true },
     }),
     listAuthorizedFinanceMembers(workspaceId, false),
-    prisma.user.findMany({
-      orderBy: { name: 'asc' },
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        initials: true,
-        avatarColor: true,
-        roleTitle: true,
-        status: true,
-        role: { select: { name: true } },
-        department: { select: { name: true } },
-      },
-    }),
+    findEligibleFinanceAccessUsers(workspaceId),
     prisma.auditLog.findMany({
       where: { targetType: 'FINANCE_ACCESS' },
       orderBy: { createdAt: 'desc' },

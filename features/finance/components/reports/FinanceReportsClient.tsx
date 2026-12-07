@@ -10,6 +10,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { PageHeader } from '@/components/common/PageHeader';
+import { ProgressBar } from '@/components/common/ProgressBar';
 import { cn, triggerBrowserFileDownload } from '@/lib/utils';
 import { loadFinanceReportsAction } from '../../actions/finance-reports.actions';
 import { exportFinanceReportAction } from '../../actions/finance-export.actions';
@@ -409,12 +410,12 @@ export function FinanceReportsClient({
                         </strong>
                       </span>
                     </div>
-                    <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
-                      <div
-                        className="h-full rounded-full bg-[#635BDB]"
-                        style={{ width: `${widthPct}%` }}
-                      />
-                    </div>
+                    <ProgressBar
+                      value={widthPct}
+                      size="md"
+                      label={row.label}
+                      barClassName="transition-none"
+                    />
                   </div>
                 );
               })}

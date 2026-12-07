@@ -19,6 +19,7 @@ import {
   createTaskWithRelations,
   deleteTaskById,
   findAssignableUserInWorkspace,
+  findOrCreatePersonalProjectForUser,
   findProjectForTaskAccess,
   findTaskAttachmentIds,
   findTaskDtoById,
@@ -241,15 +242,23 @@ export async function updateTaskService(
         };
       }
 
-      const projectChanged = Boolean(
-        updates.projectId && updates.projectId !== existing.projectId
+      const timestamp = nowIsoLocal();
+      const todayYmd = timestamp.slice(0, 10);
+      const wantsPersonalProject = updates.projectId === '__personal__';
+      const explicitProjectChanged = Boolean(
+        updates.projectId &&
+          !wantsPersonalProject &&
+          updates.projectId !== existing.projectId
       );
       const nextAssigneeId = updates.assigneeId ?? existing.assigneeId;
 
       // Parallelize independent follow-up lookups
-      const [nextProj, nextAssigneeRecord, existingAttachmentIds] =
+      const [personalProjectResult, nextProj, nextAssigneeRecord, existingAttachmentIds] =
         await Promise.all([
-          projectChanged
+          wantsPersonalProject
+            ? findOrCreatePersonalProjectForUser(user, todayYmd)
+            : Promise.resolve(null),
+          explicitProjectChanged
             ? findProjectForTaskAccess(updates.projectId!, user.workspaceId)
             : Promise.resolve(null),
           assigneeChanged
@@ -261,7 +270,17 @@ export async function updateTaskService(
         ]);
 
       let targetProject = existing.project;
-      if (projectChanged) {
+      let resolvedProjectId: string | undefined = updates.projectId;
+      let projectChanged = explicitProjectChanged;
+
+      if (personalProjectResult) {
+        if (personalProjectResult.created) {
+          invalidateAuthCache(user.id);
+        }
+        targetProject = personalProjectResult.project;
+        resolvedProjectId = personalProjectResult.project.id;
+        projectChanged = personalProjectResult.project.id !== existing.projectId;
+      } else if (explicitProjectChanged) {
         if (!nextProj) {
           return { ok: false, error: 'Selected project not found.' };
         }
@@ -294,8 +313,6 @@ export async function updateTaskService(
           };
         }
       }
-
-      const timestamp = nowIsoLocal();
       const notes: string[] = [];
       if (updates.status && updates.status !== existing.status) {
         notes.push(`Status changed from ${existing.status} to ${updates.status}`);
@@ -374,7 +391,7 @@ export async function updateTaskService(
           ...(updates.description !== undefined && {
             description: updates.description.trim(),
           }),
-          ...(updates.projectId !== undefined && { projectId: updates.projectId }),
+          ...(resolvedProjectId !== undefined && { projectId: resolvedProjectId }),
           ...(updates.assigneeId !== undefined && {
             assigneeId: updates.assigneeId,
           }),

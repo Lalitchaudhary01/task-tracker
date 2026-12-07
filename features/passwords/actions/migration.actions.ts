@@ -11,9 +11,8 @@ import {
 } from '../schemas';
 import { recordVaultAuditEvent } from '../lib/audit';
 import { getZkVaultSessionExpiry, setZkVaultSessionCookie } from '../lib/session';
+import { resolveVaultWorkspaceId } from '../repositories/vault.repository';
 import type { LegacyDecryptedRecord, VaultItemDTO, VaultItemType } from '../types';
-
-const WORKSPACE_ID = 'default';
 
 /**
  * Legacy migration step 1:
@@ -26,7 +25,8 @@ export async function fetchLegacyEntriesForMigrationAction(
 ): Promise<ActionResult<{ records: LegacyDecryptedRecord[]; expiresAt: number }>> {
   try {
     const user = await requireAuth();
-    const sessionExp = await getZkVaultSessionExpiry(user.id, WORKSPACE_ID);
+    const workspaceId = resolveVaultWorkspaceId(user.workspaceId);
+    const sessionExp = await getZkVaultSessionExpiry(user.id, workspaceId);
     if (!sessionExp) {
       return { ok: false, error: 'Unlock your new Zero-Knowledge Vault before migrating legacy data.' };
     }
@@ -72,7 +72,7 @@ export async function fetchLegacyEntriesForMigrationAction(
     });
 
     await recordVaultAuditEvent({
-      workspaceId: WORKSPACE_ID,
+      workspaceId,
       actorId: user.id,
       eventType: 'MIGRATION_STARTED',
       metadata: { count: legacyRows.length },
@@ -100,7 +100,7 @@ export async function fetchLegacyEntriesForMigrationAction(
     });
     const expiresAt = await setZkVaultSessionCookie(
       user.id,
-      WORKSPACE_ID,
+      workspaceId,
       account?.inactivityMinutes ?? 15
     );
 
@@ -122,11 +122,14 @@ export async function commitLegacyMigrationAction(
   rawInput: unknown
 ): Promise<ActionResult<{ migratedItems: VaultItemDTO[]; migratedCount: number; expiresAt: number }>> {
   let currentUserId: string | null = null;
+  let currentWorkspaceId = 'default';
   try {
     const user = await requireAuth();
     currentUserId = user.id;
+    const workspaceId = resolveVaultWorkspaceId(user.workspaceId);
+    currentWorkspaceId = workspaceId;
 
-    const sessionExp = await getZkVaultSessionExpiry(user.id, WORKSPACE_ID);
+    const sessionExp = await getZkVaultSessionExpiry(user.id, workspaceId);
     if (!sessionExp) {
       return { ok: false, error: 'Vault session expired. Unlock your vault and retry migration.' };
     }
@@ -147,7 +150,7 @@ export async function commitLegacyMigrationAction(
 
     if (
       !membership ||
-      membership.vault.workspaceId !== WORKSPACE_ID ||
+      membership.vault.workspaceId !== workspaceId ||
       !membership.vault.isPersonal ||
       membership.role === 'VIEWER'
     ) {
@@ -240,7 +243,7 @@ export async function commitLegacyMigrationAction(
     });
 
     await recordVaultAuditEvent({
-      workspaceId: WORKSPACE_ID,
+      workspaceId,
       vaultId,
       actorId: user.id,
       eventType: 'MIGRATION_COMPLETED',
@@ -253,7 +256,7 @@ export async function commitLegacyMigrationAction(
     });
     const expiresAt = await setZkVaultSessionCookie(
       user.id,
-      WORKSPACE_ID,
+      workspaceId,
       account?.inactivityMinutes ?? 15
     );
 
@@ -291,7 +294,7 @@ export async function commitLegacyMigrationAction(
         })
         .catch(() => {});
       await recordVaultAuditEvent({
-        workspaceId: WORKSPACE_ID,
+        workspaceId: currentWorkspaceId,
         actorId: currentUserId,
         eventType: 'MIGRATION_FAILED',
         metadata: { reason: message },

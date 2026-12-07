@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   BarChart3,
@@ -15,6 +15,10 @@ import { PageHeader } from '@/components/common/PageHeader';
 import { AccessDenied } from '@/components/common/AccessDenied';
 import { StatusBadge } from '@/components/common/StatusBadge';
 import { RoleBadge } from '@/components/common/RoleBadge';
+import { ProgressBar } from '@/components/common/ProgressBar';
+import { DataTable, type ColumnDef } from '@/components/common/DataTable';
+import { PaginationBar } from '@/components/common/PaginationBar';
+import { EmptyState } from '@/components/common/EmptyState';
 import { ProjectStatus } from '@/types';
 
 interface AnalyticsPayload {
@@ -57,9 +61,61 @@ export function AnalyticsClient() {
   const { permissions } = useWorkspace();
   const [data, setData] = useState<AnalyticsPayload | null>(null);
   const [forbidden, setForbidden] = useState(false);
+  const [page, setPage] = useState(1);
 
   const canView = permissions.canViewAnalytics || permissions.canViewTeamAnalytics;
   const [loading, setLoading] = useState(canView);
+
+  const healthColumns = useMemo<ColumnDef<AnalyticsPayload['projectHealth'][number]>[]>(
+    () => [
+      {
+        key: 'project',
+        header: 'Project',
+        render: (p) => (
+          <span className="font-medium text-slate-900">
+            <span className="mr-2 font-mono text-[11px] text-slate-400">{p.code}</span>
+            {p.name}
+          </span>
+        ),
+      },
+      {
+        key: 'department',
+        header: 'Department',
+        render: (p) => <span className="text-slate-600">{p.department}</span>,
+      },
+      {
+        key: 'status',
+        header: 'Status',
+        render: (p) => <StatusBadge status={p.status as ProjectStatus} />,
+      },
+      {
+        key: 'tasks',
+        header: 'Tasks',
+        render: (p) => (
+          <span className="tabular-nums text-slate-700">
+            {p.completedTasks}/{p.totalTasks}
+          </span>
+        ),
+      },
+      {
+        key: 'overdue',
+        header: 'Overdue',
+        render: (p) => (
+          <span className="tabular-nums text-rose-600">{p.overdueTasks}</span>
+        ),
+      },
+      {
+        key: 'completion',
+        header: 'Completion',
+        render: (p) => (
+          <span className="font-semibold text-slate-900 tabular-nums">
+            {p.completionRate}%
+          </span>
+        ),
+      },
+    ],
+    []
+  );
 
   useEffect(() => {
     if (!canView) {
@@ -184,12 +240,12 @@ export function AnalyticsClient() {
                           {item.count} ({pct}%)
                         </span>
                       </div>
-                      <div className="h-2 overflow-hidden rounded-full bg-slate-100">
-                        <div
-                          className="h-full rounded-full bg-[#635BDB]"
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
+                      <ProgressBar
+                        value={pct}
+                        label={`${item.status} tasks share`}
+                        size="md"
+                        barClassName="bg-[#635BDB]"
+                      />
                     </div>
                   );
                 })}
@@ -237,51 +293,35 @@ export function AnalyticsClient() {
           </div>
 
           {/* Project Health Table */}
-          <section className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-            <div className="border-b border-slate-100 px-5 py-3.5">
-              <h2 className="text-sm font-semibold text-slate-900">
-                Project Delivery Health
-              </h2>
+          <section className="space-y-3">
+            <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+              <div className="border-b border-slate-100 px-5 py-3.5">
+                <h2 className="text-sm font-semibold text-slate-900">
+                  Project Delivery Health ({data.projectHealth.length})
+                </h2>
+              </div>
+              <DataTable
+                data={data.projectHealth.slice((page - 1) * 10, page * 10)}
+                columns={healthColumns}
+                keyExtractor={(p) => p.id}
+                caption="Project delivery health metrics"
+                emptyState={
+                  <EmptyState
+                    title="No authorized projects"
+                    description="Authorized project delivery metrics will appear here."
+                  />
+                }
+              />
             </div>
-            <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-left">
-                <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                  <tr>
-                    <th scope="col" className="px-4 py-2.5">Project</th>
-                    <th scope="col" className="px-4 py-2.5">Department</th>
-                    <th scope="col" className="px-4 py-2.5">Status</th>
-                    <th scope="col" className="px-4 py-2.5">Tasks</th>
-                    <th scope="col" className="px-4 py-2.5">Overdue</th>
-                    <th scope="col" className="px-4 py-2.5">Completion</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-xs">
-                  {data.projectHealth.map((p) => (
-                    <tr key={p.id} className="hover:bg-slate-50/60">
-                      <td className="px-4 py-3 font-medium text-slate-900">
-                        <span className="mr-2 font-mono text-[11px] text-slate-400">
-                          {p.code}
-                        </span>
-                        {p.name}
-                      </td>
-                      <td className="px-4 py-3 text-slate-600">{p.department}</td>
-                      <td className="px-4 py-3">
-                        <StatusBadge status={p.status as ProjectStatus} />
-                      </td>
-                      <td className="px-4 py-3 tabular-nums text-slate-700">
-                        {p.completedTasks}/{p.totalTasks}
-                      </td>
-                      <td className="px-4 py-3 tabular-nums text-rose-600">
-                        {p.overdueTasks}
-                      </td>
-                      <td className="px-4 py-3 font-semibold text-slate-900 tabular-nums">
-                        {p.completionRate}%
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            {data.projectHealth.length > 10 && (
+              <PaginationBar
+                page={Math.min(page, Math.max(1, Math.ceil(data.projectHealth.length / 10)))}
+                pageSize={10}
+                total={data.projectHealth.length}
+                itemLabel="projects"
+                onPageChange={setPage}
+              />
+            )}
           </section>
         </>
       )}

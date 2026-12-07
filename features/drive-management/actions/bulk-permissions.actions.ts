@@ -17,6 +17,10 @@ import {
   getWorkspaceSecurityPolicy,
   validatePermissionAgainstSecurityPolicy,
 } from '../services/security-center.service';
+import {
+  findDriveBulkUsersByIds,
+  resolveDriveWorkspaceId,
+} from '../repositories/drive.repository';
 import type {
   BulkOperationExecutionResultDTO,
   BulkOperationPairResultDTO,
@@ -26,27 +30,28 @@ import type {
 
 const WORKSPACE_ID = 'default';
 
-async function loadBulkTargets(userIds: string[], folderIds: string[]) {
+async function loadBulkTargets(
+  userIds: string[],
+  folderIds: string[],
+  workspaceId: string
+) {
   const uniqueUserIds = Array.from(new Set(userIds));
   const uniqueFolderIds = Array.from(new Set(folderIds));
   const now = new Date();
 
   const [users, folders, existingGrants] = await Promise.all([
-    prisma.user.findMany({
-      where: { id: { in: uniqueUserIds } },
-      select: { id: true, name: true, status: true, role: { select: { isAdmin: true } } },
-    }),
+    findDriveBulkUsersByIds(workspaceId, uniqueUserIds),
     prisma.driveFolder.findMany({
       where: {
         id: { in: uniqueFolderIds },
-        workspaceId: WORKSPACE_ID,
+        workspaceId,
         isArchived: false,
       },
       select: { id: true, clientId: true, path: true, isSensitive: true },
     }),
     prisma.driveFolderPermission.findMany({
       where: {
-        workspaceId: WORKSPACE_ID,
+        workspaceId,
         userId: { in: uniqueUserIds },
         folderId: { in: uniqueFolderIds },
       },
@@ -87,7 +92,7 @@ export async function previewBulkPermissionsAction(
   rawInput: unknown
 ): Promise<ActionResult<BulkPermissionPreviewDTO>> {
   try {
-    await requireDrivePortalPermission('drive.access.manage');
+    const admin = await requireDrivePortalPermission('drive.access.manage');
     const parsed = bulkPermissionManageSchema.safeParse(rawInput);
     if (!parsed.success) {
       return {
@@ -96,8 +101,13 @@ export async function previewBulkPermissionsAction(
       };
     }
 
+    const workspaceId = resolveDriveWorkspaceId(admin.workspaceId);
     const { mode, userIds, folderIds, capabilities, expiresAt } = parsed.data;
-    const { nonAdminUsers, folders, activeGrantMap } = await loadBulkTargets(userIds, folderIds);
+    const { nonAdminUsers, folders, activeGrantMap } = await loadBulkTargets(
+      userIds,
+      folderIds,
+      workspaceId
+    );
 
     if (nonAdminUsers.length === 0 || folders.length === 0) {
       return { ok: false, error: 'Select at least one non-admin employee and active folder.' };
@@ -138,15 +148,17 @@ export async function bulkUpdatePermissionsAction(
       return { ok: false, error: 'Invalid expiration timestamp.' };
     }
 
+    const workspaceId = resolveDriveWorkspaceId(admin.workspaceId);
     const { now, nonAdminUsers, folders, activeGrantMap } = await loadBulkTargets(
       userIds,
-      folderIds
+      folderIds,
+      workspaceId
     );
     if (nonAdminUsers.length === 0 || folders.length === 0) {
       return { ok: false, error: 'Select at least one non-admin employee and active folder.' };
     }
 
-    const securityPolicy = await getWorkspaceSecurityPolicy(WORKSPACE_ID);
+    const securityPolicy = await getWorkspaceSecurityPolicy(workspaceId);
     if (mode !== 'REVOKE' && mode !== 'REMOVE') {
       const checkCaps = capabilities ?? {
         canView: true,

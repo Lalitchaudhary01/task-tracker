@@ -16,6 +16,7 @@ import {
   serializeUser,
 } from '@/lib/serializers';
 import { TASK_ATTACHMENT_METADATA_SELECT } from '@/features/tasks/lib/attachments';
+import { buildAuditLogWorkspaceWhere } from '@/features/audit/repositories/audit.repository';
 import type {
   ActivityLogItem,
   AuditLogEntry,
@@ -333,9 +334,42 @@ export async function loadWorkspaceBundleForUser(
         }),
         loadWorkspaceSettingsForRequest(user.workspaceId),
         user.isAdmin
-          ? prisma.auditLog.findMany({ orderBy: { createdAt: 'desc' }, take: 40 })
+          ? prisma.auditLog.findMany({
+              where: buildAuditLogWorkspaceWhere(user.workspaceId),
+              select: {
+                id: true,
+                actorId: true,
+                actorName: true,
+                actorEmail: true,
+                actorRole: true,
+                action: true,
+                targetType: true,
+                targetId: true,
+                targetLabel: true,
+                metadata: true,
+                createdAt: true,
+              },
+              orderBy: { createdAt: 'desc' },
+              take: 40,
+            })
           : prisma.auditLog.findMany({
-              where: { actorId: user.id },
+              where: {
+                actorId: user.id,
+                ...buildAuditLogWorkspaceWhere(user.workspaceId),
+              },
+              select: {
+                id: true,
+                actorId: true,
+                actorName: true,
+                actorEmail: true,
+                actorRole: true,
+                action: true,
+                targetType: true,
+                targetId: true,
+                targetLabel: true,
+                metadata: true,
+                createdAt: true,
+              },
               orderBy: { createdAt: 'desc' },
               take: 15,
             }),
@@ -343,7 +377,21 @@ export async function loadWorkspaceBundleForUser(
           where: {
             targetType: { not: 'AUTH' },
             action: { notIn: ['AUTH_LOGIN', 'AUTH_LOGOUT'] },
+            ...buildAuditLogWorkspaceWhere(user.workspaceId),
             ...(user.isAdmin ? {} : { actorId: user.id }),
+          },
+          select: {
+            id: true,
+            actorId: true,
+            actorName: true,
+            actorEmail: true,
+            actorRole: true,
+            action: true,
+            targetType: true,
+            targetId: true,
+            targetLabel: true,
+            metadata: true,
+            createdAt: true,
           },
           orderBy: { createdAt: 'desc' },
           take: user.isAdmin ? 25 : 15,

@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/prisma';
 import { recordAuditLog } from '@/lib/audit';
 import { AuthError, type AuthUser } from '@/lib/rbac';
+import { findActiveFinanceWorkspaceUsers } from '../repositories';
 import type {
   AddCollectionFollowUpNoteInput,
   ListCollectionActivityQueryInput,
@@ -96,16 +97,7 @@ export async function listCollectionActivities(
         status: true,
       },
     }),
-    prisma.user.findMany({
-      where: { status: 'ACTIVE' },
-      orderBy: { name: 'asc' },
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        department: { select: { name: true } },
-      },
-    }),
+    findActiveFinanceWorkspaceUsers(context.workspaceId),
   ]);
 
   let items: FinanceCollectionActivityDTO[] = activityRows.map((row) => ({

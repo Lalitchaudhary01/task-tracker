@@ -8,6 +8,7 @@ import {
   requireAnalyticsPortalPermission,
 } from '../lib';
 import {
+  analyticsWorkspaceQuerySchema,
   customReportDeleteSchema,
   customReportPreviewSchema,
   customReportSaveSchema,
@@ -116,9 +117,16 @@ export async function getMisReportCatalogAction(
   workspaceId?: string
 ): Promise<AnalyticsActionResult<MisReportCatalogItemDTO[]>> {
   try {
+    const parsed = analyticsWorkspaceQuerySchema.safeParse({ workspaceId });
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || 'Invalid workspace query.',
+      };
+    }
     const { user, grantedPermissions } = await requireAnalyticsPortalPermission(
       'analytics.reports.view',
-      workspaceId
+      parsed.data.workspaceId
     );
     const { workspaceName } = await resolveContextAndRange(user.workspaceId);
     const context = buildAnalyticsPortalAccessContext(
@@ -277,9 +285,16 @@ export async function getCustomReportBuilderContextAction(
   workspaceId?: string
 ): Promise<AnalyticsActionResult<CustomReportBuilderContextDTO>> {
   try {
+    const parsed = analyticsWorkspaceQuerySchema.safeParse({ workspaceId });
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.issues[0]?.message || 'Invalid workspace query.',
+      };
+    }
     const { user, grantedPermissions } = await requireAnalyticsPortalPermission(
       'analytics.reports.manage',
-      workspaceId
+      parsed.data.workspaceId
     );
     const { workspaceName } = await resolveContextAndRange(user.workspaceId);
     const context = buildAnalyticsPortalAccessContext(

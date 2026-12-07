@@ -18,9 +18,11 @@ import {
   adminRequestsFilterSchema,
   approveAccessRequestSchema,
   cancelAccessRequestSchema,
+  driveEntityIdSchema,
   rejectAccessRequestSchema,
   submitAccessRequestSchema,
 } from '../schemas';
+import { resolveDriveWorkspaceId } from '../repositories/drive.repository';
 import {
   loadAdminRequestsData,
   loadEmployeeRequestsData,
@@ -500,10 +502,15 @@ export async function retryRequestGoogleSyncAction(requestId: string): Promise<
 > {
   try {
     const admin = await requireDrivePortalPermission('drive.requests.review');
+    const parsedId = driveEntityIdSchema.safeParse(requestId);
+    if (!parsedId.success) {
+      return { ok: false, error: 'Invalid access request identifier.' };
+    }
+    const workspaceId = resolveDriveWorkspaceId(admin.workspaceId);
     const req = await prisma.driveAccessRequest.findUnique({
-      where: { id: requestId },
+      where: { id: parsedId.data },
     });
-    if (!req || req.workspaceId !== WORKSPACE_ID || req.status !== 'APPROVED') {
+    if (!req || req.workspaceId !== workspaceId || req.status !== 'APPROVED') {
       return { ok: false, error: 'Approved request not found.' };
     }
 
@@ -517,7 +524,7 @@ export async function retryRequestGoogleSyncAction(requestId: string): Promise<
     const res = await syncSinglePermissionWithGoogle({
       permissionId: perm.id,
       actorId: admin.id,
-      workspaceId: WORKSPACE_ID,
+      workspaceId,
     });
 
     const status: 'NOT_APPLICABLE' | 'SYNCED' | 'FAILED' = res.skipped

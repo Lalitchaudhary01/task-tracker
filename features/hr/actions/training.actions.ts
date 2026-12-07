@@ -13,6 +13,7 @@ import {
   hrEntityIdSchema,
   reviewTrainingCompletionSchema,
   submitTrainingAssessmentSchema,
+  toggleTrainingCourseArchiveSchema,
   trainingAssignmentsQuerySchema,
   trainingCoursesQuerySchema,
   updateTrainingCourseSchema,
@@ -198,15 +199,18 @@ export async function toggleTrainingCourseArchiveAction(input: {
 }): Promise<ActionResult<TrainingCourseDTO>> {
   try {
     const { user, context } = await requireHrContext('hr.training.manage');
-    const idCheck = hrEntityIdSchema.safeParse(input.courseId);
-    if (!idCheck.success) {
-      return { ok: false, error: 'Invalid course ID.' };
+    const parsed = toggleTrainingCourseArchiveSchema.safeParse(input);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        error: parsed.error.issues[0]?.message ?? 'Invalid archive payload.',
+      };
     }
     const data = await toggleTrainingCourseArchive(
       user,
       context.workspaceId,
-      idCheck.data,
-      input.isArchived
+      parsed.data.courseId,
+      parsed.data.isArchived
     );
     return { ok: true, data };
   } catch (err) {

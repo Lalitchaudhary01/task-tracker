@@ -1,12 +1,12 @@
 'use server';
 
-import { prisma } from '@/lib/prisma';
 import { getActionErrorMessage } from '@/lib/rbac';
 import {
   buildAnalyticsPortalAccessContext,
   recordAnalyticsAuditEvent,
   requireAnalyticsPortalPermission,
 } from '../lib';
+import { resolveAnalyticsWorkspaceName } from '../repositories/analytics.repository';
 import {
   analyticsDateRangeSchema,
   analyticsWorkspaceQuerySchema,
@@ -33,14 +33,6 @@ export type AnalyticsActionResult<T> =
   | { success: true; data: T }
   | { success: false; error: string };
 
-async function resolveWorkspaceName(workspaceId: string): Promise<string> {
-  const ws = await prisma.workspaceSettings.findUnique({
-    where: { id: workspaceId },
-    select: { workspaceName: true },
-  });
-  return ws?.workspaceName || 'ArthoVista Workspace';
-}
-
 export async function getAnalyticsPortalContextAction(input?: {
   workspaceId?: string;
 }): Promise<AnalyticsActionResult<AnalyticsPortalAccessContextDTO>> {
@@ -55,9 +47,9 @@ export async function getAnalyticsPortalContextAction(input?: {
 
     const { user, grantedPermissions } = await requireAnalyticsPortalPermission(
       'analytics.portal.view',
-      input?.workspaceId
+      parsed.data.workspaceId
     );
-    const workspaceName = await resolveWorkspaceName(user.workspaceId);
+    const workspaceName = await resolveAnalyticsWorkspaceName(user.workspaceId);
     const context = buildAnalyticsPortalAccessContext(
       user,
       grantedPermissions,
@@ -98,9 +90,9 @@ export async function getAnalyticsOverviewFoundationAction(input?: {
 
     const { user, grantedPermissions } = await requireAnalyticsPortalPermission(
       'analytics.overview.view',
-      input?.workspaceId
+      parsed.data.workspaceId
     );
-    const workspaceName = await resolveWorkspaceName(user.workspaceId);
+    const workspaceName = await resolveAnalyticsWorkspaceName(user.workspaceId);
     const context = buildAnalyticsPortalAccessContext(
       user,
       grantedPermissions,
@@ -152,7 +144,7 @@ export async function getAnalyticsDataSourceInventoryAction(input?: {
 
     const { user, grantedPermissions } = await requireAnalyticsPortalPermission(
       'analytics.portal.view',
-      input?.workspaceId
+      parsed.data.workspaceId
     );
 
     const filtered = filterDataSources(ANALYTICS_DATA_SOURCE_CATALOG, {
@@ -205,9 +197,9 @@ export async function getAnalyticsSettingsFoundationAction(input?: {
 
     const { user, grantedPermissions } = await requireAnalyticsPortalPermission(
       'analytics.settings.manage',
-      input?.workspaceId
+      parsed.data.workspaceId
     );
-    const workspaceName = await resolveWorkspaceName(user.workspaceId);
+    const workspaceName = await resolveAnalyticsWorkspaceName(user.workspaceId);
     const context = buildAnalyticsPortalAccessContext(
       user,
       grantedPermissions,
@@ -252,6 +244,16 @@ export async function resolveAnalyticsDateRangeAction(input?: {
   comparePreviousPeriod?: boolean;
 }): Promise<AnalyticsActionResult<AnalyticsDateRange>> {
   try {
+    const parsedWs = analyticsWorkspaceQuerySchema.safeParse({
+      workspaceId: input?.workspaceId,
+    });
+    if (!parsedWs.success) {
+      return {
+        success: false,
+        error: parsedWs.error.issues[0]?.message || 'Invalid workspace query.',
+      };
+    }
+
     const parsed = analyticsDateRangeSchema.safeParse(input ?? {});
     if (!parsed.success) {
       return {
@@ -262,7 +264,7 @@ export async function resolveAnalyticsDateRangeAction(input?: {
 
     const { user } = await requireAnalyticsPortalPermission(
       'analytics.portal.view',
-      input?.workspaceId
+      parsedWs.data.workspaceId
     );
     const defaults = await resolveAnalyticsWorkspaceDefaults(user.workspaceId);
 
@@ -270,7 +272,7 @@ export async function resolveAnalyticsDateRangeAction(input?: {
       preset: parsed.data.preset,
       startDate: parsed.data.startDate,
       endDate: parsed.data.endDate,
-      timezone: input?.timezone ?? defaults.timezone,
+      timezone: parsed.data.timezone ?? defaults.timezone,
       comparePreviousPeriod: parsed.data.comparePreviousPeriod,
       fiscalYearStartMonth: defaults.fiscalYearStartMonth,
     });

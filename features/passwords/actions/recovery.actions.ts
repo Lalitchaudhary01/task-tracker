@@ -14,34 +14,25 @@ import {
 } from '../schemas';
 import { recordVaultAuditEvent } from '../lib/audit';
 import {
+  clearVaultTotpChallengeCookie,
+  clearZkVaultSessionCookie,
   computeLockoutDurationMs,
-  getZkVaultSessionExpiry,
-  setZkVaultSessionCookie,
 } from '../lib/session';
+import { revokeOpenTotpChallenges } from '../lib/unlock-helper';
+import {
+  refreshZkVaultSession,
+  resolveVaultWorkspaceId,
+  revokeUserVaultDevicesInTx,
+} from '../repositories/vault.repository';
 import type { VaultRecoveryKeyDTO } from '../types';
-
-const WORKSPACE_ID = 'default';
-
-async function refreshSessionOrFail(userId: string): Promise<number | null> {
-  const existing = await getZkVaultSessionExpiry(userId, WORKSPACE_ID);
-  if (!existing) return null;
-  const account = await prisma.vaultAccount.findUnique({
-    where: { userId },
-    select: { inactivityMinutes: true },
-  });
-  return setZkVaultSessionCookie(
-    userId,
-    WORKSPACE_ID,
-    account?.inactivityMinutes ?? 15
-  );
-}
 
 export async function verifyVaultReauthAction(
   rawInput: unknown
 ): Promise<ActionResult<{ verified: boolean; expiresAt: number }>> {
   try {
     const user = await requireAuth();
-    const expiresAt = await refreshSessionOrFail(user.id);
+    const workspaceId = resolveVaultWorkspaceId(user.workspaceId);
+    const expiresAt = await refreshZkVaultSession(user.id, workspaceId);
     if (!expiresAt) {
       return { ok: false, error: 'Vault is locked. Please unlock first.' };
     }
@@ -73,7 +64,8 @@ export async function logBackupActivityAction(
 ): Promise<ActionResult> {
   try {
     const user = await requireAuth();
-    const expiresAt = await refreshSessionOrFail(user.id);
+    const workspaceId = resolveVaultWorkspaceId(user.workspaceId);
+    const expiresAt = await refreshZkVaultSession(user.id, workspaceId);
     if (!expiresAt) {
       return { ok: false, error: 'Vault is locked.' };
     }
@@ -84,7 +76,7 @@ export async function logBackupActivityAction(
     }
 
     await recordVaultAuditEvent({
-      workspaceId: WORKSPACE_ID,
+      workspaceId,
       actorId: user.id,
       eventType:
         parsed.data.kind === 'IMPORT_ENCRYPTED'
@@ -110,13 +102,14 @@ export async function listRecoveryKeysAction(): Promise<
 > {
   try {
     const user = await requireAuth();
-    const expiresAt = await refreshSessionOrFail(user.id);
+    const workspaceId = resolveVaultWorkspaceId(user.workspaceId);
+    const expiresAt = await refreshZkVaultSession(user.id, workspaceId);
     if (!expiresAt) {
       return { ok: false, error: 'Vault is locked. Please unlock first.' };
     }
 
     const rows = await prisma.vaultRecoveryKey.findMany({
-      where: { userId: user.id, workspaceId: WORKSPACE_ID },
+      where: { userId: user.id, workspaceId },
       orderBy: { createdAt: 'desc' },
       take: 20,
     });
@@ -144,7 +137,8 @@ export async function createRecoveryKeyAction(
 ): Promise<ActionResult<{ key: VaultRecoveryKeyDTO; expiresAt: number }>> {
   try {
     const user = await requireAuth();
-    const expiresAt = await refreshSessionOrFail(user.id);
+    const workspaceId = resolveVaultWorkspaceId(user.workspaceId);
+    const expiresAt = await refreshZkVaultSession(user.id, workspaceId);
     if (!expiresAt) {
       return { ok: false, error: 'Vault is locked. Please unlock first.' };
     }
@@ -169,7 +163,7 @@ export async function createRecoveryKeyAction(
     const created = await prisma.vaultRecoveryKey.create({
       data: {
         userId: user.id,
-        workspaceId: WORKSPACE_ID,
+        workspaceId,
         label: input.label,
         recoverySalt: input.recoverySalt,
         recoveryProofHash: hashPassword(input.recoveryProof),
@@ -180,7 +174,7 @@ export async function createRecoveryKeyAction(
     });
 
     await recordVaultAuditEvent({
-      workspaceId: WORKSPACE_ID,
+      workspaceId,
       actorId: user.id,
       eventType: 'RECOVERY_KEY_CREATED',
       targetId: created.id,
@@ -212,7 +206,8 @@ export async function revokeRecoveryKeyAction(
 ): Promise<ActionResult<{ recoveryKeyId: string }>> {
   try {
     const user = await requireAuth();
-    const expiresAt = await refreshSessionOrFail(user.id);
+    const workspaceId = resolveVaultWorkspaceId(user.workspaceId);
+    const expiresAt = await refreshZkVaultSession(user.id, workspaceId);
     if (!expiresAt) {
       return { ok: false, error: 'Vault is locked. Please unlock first.' };
     }
@@ -223,7 +218,7 @@ export async function revokeRecoveryKeyAction(
     }
 
     const existing = await prisma.vaultRecoveryKey.findFirst({
-      where: { id: parsed.data.recoveryKeyId, userId: user.id },
+      where: { id: parsed.data.recoveryKeyId, userId: user.id, workspaceId },
     });
     if (!existing) {
       return { ok: false, error: 'Recovery key not found.' };
@@ -235,7 +230,7 @@ export async function revokeRecoveryKeyAction(
     });
 
     await recordVaultAuditEvent({
-      workspaceId: WORKSPACE_ID,
+      workspaceId,
       actorId: user.id,
       eventType: 'RECOVERY_KEY_REVOKED',
       targetId: existing.id,
@@ -255,10 +250,11 @@ export async function listRecoveryChallengesAction(): Promise<
 > {
   try {
     const user = await requireAuth();
+    const workspaceId = resolveVaultWorkspaceId(user.workspaceId);
     const rows = await prisma.vaultRecoveryKey.findMany({
       where: {
         userId: user.id,
-        workspaceId: WORKSPACE_ID,
+        workspaceId,
         revokedAt: null,
         usedAt: null,
       },
@@ -284,13 +280,14 @@ export async function fetchRecoveryBundleAction(rawInput: unknown): Promise<
 > {
   try {
     const user = await requireAuth();
+    const workspaceId = resolveVaultWorkspaceId(user.workspaceId);
     const parsed = fetchRecoveryBundleSchema.safeParse(rawInput);
     if (!parsed.success) {
       return { ok: false, error: 'Invalid recovery request.' };
     }
 
     const account = await prisma.vaultAccount.findUnique({ where: { userId: user.id } });
-    if (!account) {
+    if (!account || account.workspaceId !== workspaceId) {
       return { ok: false, error: 'Vault account not found.' };
     }
 
@@ -302,7 +299,7 @@ export async function fetchRecoveryBundleAction(rawInput: unknown): Promise<
     const candidates = await prisma.vaultRecoveryKey.findMany({
       where: {
         userId: user.id,
-        workspaceId: WORKSPACE_ID,
+        workspaceId,
         revokedAt: null,
         usedAt: null,
         ...(parsed.data.recoveryKeyId ? { id: parsed.data.recoveryKeyId } : {}),
@@ -327,7 +324,7 @@ export async function fetchRecoveryBundleAction(rawInput: unknown): Promise<
     }
 
     await recordVaultAuditEvent({
-      workspaceId: WORKSPACE_ID,
+      workspaceId,
       actorId: user.id,
       eventType: 'RECOVERY_INITIATED',
       targetId: match.id,
@@ -355,6 +352,7 @@ export async function completeVaultRecoveryAction(
 ): Promise<ActionResult<{ recovered: boolean }>> {
   try {
     const user = await requireAuth();
+    const workspaceId = resolveVaultWorkspaceId(user.workspaceId);
     const parsed = completeRecoverySchema.safeParse(rawInput);
     if (!parsed.success) {
       return {
@@ -368,7 +366,7 @@ export async function completeVaultRecoveryAction(
       where: {
         id: input.recoveryKeyId,
         userId: user.id,
-        workspaceId: WORKSPACE_ID,
+        workspaceId,
         revokedAt: null,
         usedAt: null,
       },
@@ -412,10 +410,18 @@ export async function completeVaultRecoveryAction(
         where: { id: recoveryRow.id },
         data: { usedAt: new Date() },
       });
+
+      await revokeUserVaultDevicesInTx(tx, user.id);
     });
 
+    await Promise.all([
+      clearZkVaultSessionCookie(),
+      clearVaultTotpChallengeCookie(),
+      revokeOpenTotpChallenges(user.id, workspaceId),
+    ]);
+
     await recordVaultAuditEvent({
-      workspaceId: WORKSPACE_ID,
+      workspaceId,
       actorId: user.id,
       eventType: 'RECOVERY_COMPLETED',
       targetId: recoveryRow.id,

@@ -1,9 +1,8 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
 import {
-  AlertTriangle,
   Edit3,
   Eye,
   Plus,
@@ -20,7 +19,6 @@ import { PaginationBar } from '@/components/common/PaginationBar';
 import { UserAvatar } from '@/components/common/UserAvatar';
 import { RoleBadge } from '@/components/common/RoleBadge';
 import { EmptyState } from '@/components/common/EmptyState';
-import { Modal } from '@/components/common/Modal';
 import { AccessDenied } from '@/components/common/AccessDenied';
 import { OverlayLoadingFallback } from '@/components/common/LazyFallback';
 import {
@@ -41,6 +39,10 @@ const UserFormModal = dynamic(
 );
 const UserDetailsDrawer = dynamic(
   () => import('./UserDetailsDrawer').then((m) => m.UserDetailsDrawer),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
+const UserLifecycleModals = dynamic(
+  () => import('./UserLifecycleModals').then((m) => m.UserLifecycleModals),
   { ssr: false, loading: () => <OverlayLoadingFallback /> }
 );
 
@@ -98,6 +100,7 @@ export function UsersClient() {
   } = useWorkspace();
 
   const [search, setSearch] = useState('');
+  const deferredSearch = useDeferredValue(search);
   const [roleFilter, setRoleFilter] = useState('all');
   const [deptFilter, setDeptFilter] = useState('all');
   const [teamFilter, setTeamFilter] = useState('all');
@@ -141,7 +144,7 @@ export function UsersClient() {
     if (!canAccessPage) return;
     setLoading(true);
     const res = await listUsersDirectoryAction({
-      search,
+      search: deferredSearch,
       departmentId: deptFilter === 'all' ? 'ALL' : deptFilter,
       teamId: teamFilter === 'all' ? 'ALL' : teamFilter,
       roleId: roleFilter === 'all' ? 'ALL' : roleFilter,
@@ -160,7 +163,7 @@ export function UsersClient() {
     }
   }, [
     canAccessPage,
-    search,
+    deferredSearch,
     deptFilter,
     teamFilter,
     roleFilter,
@@ -174,7 +177,7 @@ export function UsersClient() {
     if (!canAccessPage) return;
     let active = true;
     void listUsersDirectoryAction({
-      search,
+      search: deferredSearch,
       departmentId: deptFilter === 'all' ? 'ALL' : deptFilter,
       teamId: teamFilter === 'all' ? 'ALL' : teamFilter,
       roleId: roleFilter === 'all' ? 'ALL' : roleFilter,
@@ -198,7 +201,7 @@ export function UsersClient() {
     };
   }, [
     canAccessPage,
-    search,
+    deferredSearch,
     deptFilter,
     teamFilter,
     roleFilter,
@@ -319,7 +322,9 @@ export function UsersClient() {
                 value={row.roleId}
                 disabled={row.id === currentMember?.id && targetIsAdmin}
                 onChange={async (e) => {
-                  const res = await updateUser(row.id, { roleId: e.target.value });
+                  const res = await updateUser(row.id, {
+                    roleId: e.target.value,
+                  });
                   if (res) await loadDirectory();
                 }}
                 className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs font-medium text-slate-700 disabled:bg-slate-50 disabled:text-slate-500 focus:border-[#635BDB] focus:outline-none"
@@ -375,7 +380,11 @@ export function UsersClient() {
                     : 'bg-slate-400'
               )}
             />
-            {isDeleted ? 'Soft-Deleted' : row.status === 'ACTIVE' ? 'Active' : 'Inactive'}
+            {isDeleted
+              ? 'Soft-Deleted'
+              : row.status === 'ACTIVE'
+                ? 'Active'
+                : 'Inactive'}
           </span>
         );
       },
@@ -429,7 +438,9 @@ export function UsersClient() {
                       setDepLoading(true);
                       setUserToDeactivate(row);
                     } else {
-                      const updated = await updateUser(row.id, { status: 'ACTIVE' });
+                      const updated = await updateUser(row.id, {
+                        status: 'ACTIVE',
+                      });
                       if (updated) await loadDirectory();
                     }
                   }}
@@ -567,7 +578,9 @@ export function UsersClient() {
           options={[
             { label: 'All Teams', value: 'all' },
             ...teams
-              .filter((t) => deptFilter === 'all' || t.departmentId === deptFilter)
+              .filter(
+                (t) => deptFilter === 'all' || t.departmentId === deptFilter
+              )
               .map((t) => ({ label: t.name, value: t.id })),
           ]}
         />
@@ -662,139 +675,25 @@ export function UsersClient() {
         />
       )}
 
-      {/* Deactivate Confirmation & Dependency Warning */}
-      <Modal
-        open={Boolean(userToDeactivate)}
-        onClose={() => setUserToDeactivate(null)}
-        title={`Deactivate ${userToDeactivate?.name ?? 'User'}?`}
-        subtitle="Deactivation immediately blocks sign-in and revokes all active authentication sessions while preserving task and project history."
-        maxWidth="520px"
-        footer={
-          <>
-            <button
-              type="button"
-              onClick={() => setUserToDeactivate(null)}
-              className="h-9 rounded-[10px] border border-slate-200 bg-white px-4 text-xs font-medium text-slate-700 hover:bg-slate-50"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              disabled={lifecycleBusy}
-              onClick={() => void handleConfirmDeactivate()}
-              className="h-9 rounded-[10px] bg-amber-600 px-4 text-xs font-medium text-white hover:bg-amber-700 disabled:opacity-50"
-            >
-              {lifecycleBusy ? 'Deactivating...' : 'Confirm Deactivation'}
-            </button>
-          </>
-        }
-      >
-        <div className="space-y-3 text-xs text-slate-600">
-          {depLoading ? (
-            <p className="text-slate-500">Checking outstanding assignments and module access...</p>
-          ) : depSummary ? (
-            <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 space-y-1.5 text-amber-900">
-              <div className="flex items-center gap-1.5 font-semibold">
-                <AlertTriangle className="h-4 w-4 text-amber-600" />
-                Outstanding Assignments &amp; Access
-              </div>
-              <ul className="list-disc pl-5 space-y-0.5 text-[11px]">
-                <li>Owned projects: {depSummary.ownedProjectCount}</li>
-                <li>Open assigned tasks: {depSummary.openAssignedTaskCount}</li>
-                <li>Led teams / headed departments: {depSummary.ledTeamCount} / {depSummary.headedDepartmentCount}</li>
-                <li>Active Finance access: {depSummary.activeFinanceAccess ? 'Yes' : 'No'}</li>
-                <li>Active Drive permissions / Vault memberships: {depSummary.activeDrivePermissionCount} / {depSummary.activeVaultMembershipCount}</li>
-              </ul>
-              <p className="pt-1 text-[11px] text-amber-800">
-                Existing projects, tasks, Finance, Drive, and audit records stay intact. Use the HR Workspace for formal reassignment if needed.
-              </p>
-            </div>
-          ) : null}
-        </div>
-      </Modal>
-
-      {/* Safe Soft-Delete & Optional Reassignment Modal */}
-      <Modal
-        open={Boolean(userToDelete)}
-        onClose={() => setUserToDelete(null)}
-        title={`Soft-Delete ${userToDelete?.name ?? 'User'}?`}
-        subtitle="Soft deletion preserves all historical tasks, projects, Finance, Drive, and AuditLog records while revoking login and active sessions."
-        maxWidth="540px"
-        footer={
-          <>
-            <button
-              type="button"
-              onClick={() => setUserToDelete(null)}
-              className="h-9 rounded-[10px] border border-slate-200 bg-white px-4 text-xs font-medium text-slate-700 hover:bg-slate-50"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              disabled={
-                lifecycleBusy ||
-                (hasOutstandingWork && !reassignTargetId && !acknowledgeOutstanding)
-              }
-              onClick={() => void handleConfirmSoftDelete()}
-              className="h-9 rounded-[10px] bg-rose-600 px-4 text-xs font-medium text-white hover:bg-rose-700 disabled:opacity-50"
-            >
-              {lifecycleBusy ? 'Processing...' : 'Confirm Soft Delete'}
-            </button>
-          </>
-        }
-      >
-        <div className="space-y-4 text-xs text-slate-600">
-          {depLoading ? (
-            <p className="text-slate-500">Checking dependencies...</p>
-          ) : depSummary ? (
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-1.5">
-              <div className="font-semibold text-slate-800">
-                Account Dependency Impact
-              </div>
-              <div className="grid grid-cols-2 gap-1.5 text-[11px]">
-                <div>Owned projects: <strong>{depSummary.ownedProjectCount}</strong></div>
-                <div>Open tasks: <strong>{depSummary.openAssignedTaskCount}</strong></div>
-                <div>Completed tasks (preserved): <strong>{depSummary.completedTaskCount}</strong></div>
-                <div>Drive / Vault / Finance grants: <strong>{depSummary.activeDrivePermissionCount + depSummary.activeVaultMembershipCount + (depSummary.activeFinanceAccess ? 1 : 0)}</strong></div>
-              </div>
-            </div>
-          ) : null}
-
-          {hasOutstandingWork && (
-            <div className="space-y-3 rounded-xl border border-rose-200 bg-rose-50/60 p-3.5">
-              <div className="font-semibold text-rose-900">
-                Reassign Owned Projects &amp; Open Tasks (Recommended)
-              </div>
-              <select
-                value={reassignTargetId}
-                onChange={(e) => setReassignTargetId(e.target.value)}
-                className="h-9 w-full rounded-[10px] border border-slate-200 bg-white px-2.5 text-xs text-slate-900"
-              >
-                <option value="">Do not reassign right now</option>
-                {activeSuccessorCandidates.map((candidate) => (
-                  <option key={candidate.id} value={candidate.id}>
-                    {candidate.name} ({candidate.department} · {candidate.roleTitle})
-                  </option>
-                ))}
-              </select>
-
-              {!reassignTargetId && (
-                <label className="flex items-start gap-2 text-[11px] text-rose-800 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={acknowledgeOutstanding}
-                    onChange={(e) => setAcknowledgeOutstanding(e.target.checked)}
-                    className="mt-0.5 h-3.5 w-3.5 rounded border-rose-300 text-rose-600"
-                  />
-                  <span>
-                    I confirm soft-deleting without reassignment while leaving existing projects and tasks preserved as historical records.
-                  </span>
-                </label>
-              )}
-            </div>
-          )}
-        </div>
-      </Modal>
+      {(userToDeactivate || userToDelete) && (
+        <UserLifecycleModals
+          userToDeactivate={userToDeactivate}
+          userToDelete={userToDelete}
+          depLoading={depLoading}
+          depSummary={depSummary}
+          lifecycleBusy={lifecycleBusy}
+          hasOutstandingWork={hasOutstandingWork}
+          reassignTargetId={reassignTargetId}
+          onChangeReassignTargetId={setReassignTargetId}
+          acknowledgeOutstanding={acknowledgeOutstanding}
+          onChangeAcknowledgeOutstanding={setAcknowledgeOutstanding}
+          activeSuccessorCandidates={activeSuccessorCandidates}
+          onCloseDeactivate={() => setUserToDeactivate(null)}
+          onConfirmDeactivate={() => void handleConfirmDeactivate()}
+          onCloseDelete={() => setUserToDelete(null)}
+          onConfirmSoftDelete={() => void handleConfirmSoftDelete()}
+        />
+      )}
     </div>
   );
 }

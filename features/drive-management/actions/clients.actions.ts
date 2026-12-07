@@ -15,6 +15,11 @@ import {
   listClientsSchema,
   updateClientSchema,
 } from '../schemas';
+import {
+  findActiveDriveWorkspaceUsers,
+  findDriveClientsWorkspaceSummaryCounts,
+  resolveDriveWorkspaceId,
+} from '../repositories/drive.repository';
 import type {
   DriveClientDTO,
   DriveClientListResultDTO,
@@ -68,14 +73,15 @@ export async function listDriveClientsAction(
   rawInput?: unknown
 ): Promise<ActionResult<DriveClientListResultDTO>> {
   try {
-    await requireDrivePortalPermission('drive.clients.manage');
+    const admin = await requireDrivePortalPermission('drive.clients.manage');
+    const workspaceId = resolveDriveWorkspaceId(admin.workspaceId);
     const parsed = listClientsSchema.safeParse(rawInput ?? {});
     if (!parsed.success) {
       return { ok: false, error: 'Invalid client filter parameters.' };
     }
 
     const { search, status, assignedEmployeeId, sortBy, sortDir, page, pageSize } = parsed.data;
-    const where: Record<string, unknown> = { workspaceId: WORKSPACE_ID };
+    const where: Record<string, unknown> = { workspaceId };
 
     if (status !== 'ALL') {
       where.status = status;
@@ -102,16 +108,7 @@ export async function listDriveClientsAction(
         ? { createdAt: sortDir }
         : { updatedAt: sortDir };
 
-    const [
-      rows,
-      total,
-      totalClientsCount,
-      activeClientsCount,
-      archivedClientsCount,
-      totalFolders,
-      totalDocuments,
-      userRows,
-    ] = await Promise.all([
+    const [rows, total, counts, userRows] = await Promise.all([
       prisma.driveClient.findMany({
         where,
         include: {
@@ -128,17 +125,16 @@ export async function listDriveClientsAction(
         take: pageSize,
       }),
       prisma.driveClient.count({ where }),
-      prisma.driveClient.count({ where: { workspaceId: WORKSPACE_ID } }),
-      prisma.driveClient.count({ where: { workspaceId: WORKSPACE_ID, status: 'ACTIVE' } }),
-      prisma.driveClient.count({ where: { workspaceId: WORKSPACE_ID, status: 'ARCHIVED' } }),
-      prisma.driveFolder.count({ where: { workspaceId: WORKSPACE_ID, isArchived: false } }),
-      prisma.driveDocument.count({ where: { workspaceId: WORKSPACE_ID, isArchived: false } }),
-      prisma.user.findMany({
-        where: { status: 'ACTIVE' },
-        include: { department: { select: { name: true } } },
-        orderBy: { name: 'asc' },
-      }),
+      findDriveClientsWorkspaceSummaryCounts(workspaceId),
+      findActiveDriveWorkspaceUsers(workspaceId),
     ]);
+    const {
+      totalClients: totalClientsCount,
+      activeClients: activeClientsCount,
+      archivedClients: archivedClientsCount,
+      totalFolders,
+      totalDocuments,
+    } = counts;
 
     const employees: DriveEmployeeOptionDTO[] = userRows.map((u) => ({
       id: u.id,

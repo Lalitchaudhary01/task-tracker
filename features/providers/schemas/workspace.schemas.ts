@@ -22,8 +22,9 @@ export const updateWorkspaceSettingsSchema = z.object({
 
 export const updateMyProfileSchema = z.object({
   name: z.string().trim().min(1, 'Name cannot be empty.').max(120).optional(),
+  roleTitle: z.string().trim().min(1, 'Job title cannot be empty.').max(120).optional(),
   availability: z
-    .enum(['Available', 'In Focus', 'In Meeting', 'On Leave'])
+    .enum(['Available', 'In Focus', 'Focus Mode', 'In Meeting', 'On Leave'])
     .optional(),
   location: z.string().trim().max(120).optional(),
   bio: z.string().trim().max(500).optional(),

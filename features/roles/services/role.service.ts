@@ -1,0 +1,232 @@
+import {
+  ADMIN_ONLY_PERMISSION_KEYS,
+  DEFAULT_ADMIN_PERMISSION_KEYS,
+} from '@/lib/permissions-catalog';
+import { invalidateAuthCache, type AuthUser } from '@/lib/rbac';
+import { recordAuditLog } from '@/lib/audit';
+import type { ActionResult, PermissionKey, RoleDefinition } from '@/types';
+import {
+  createRoleSchema,
+  roleIdSchema,
+  updateRolePermissionsSchema,
+} from '../schemas/roles.schemas';
+import {
+  createRoleWithPermissions,
+  deleteRoleById,
+  findPermissionRowsByKeys,
+  findRoleByName,
+  findRoleWithPermissionsById,
+  replaceRolePermissionsInTx,
+  serializeRoleDefinition,
+} from '../repositories/role.repository';
+
+export async function createRoleService(
+  actor: AuthUser,
+  input: {
+    name: string;
+    description?: string;
+    permissions?: PermissionKey[];
+    cloneFromRoleId?: string;
+  }
+): Promise<ActionResult<RoleDefinition>> {
+  const parsed = createRoleSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error:
+        parsed.error.issues[0]?.message ??
+        'Role name must be at least 2 characters.',
+    };
+  }
+
+  const cleanName = parsed.data.name.toUpperCase().replace(/\s+/g, '_');
+  if (cleanName.length < 2) {
+    return { ok: false, error: 'Role name must be at least 2 characters.' };
+  }
+  if (['ADMIN', 'SUPER_ADMIN', 'SUPER ADMIN'].includes(cleanName)) {
+    return { ok: false, error: 'Cannot duplicate reserved ADMIN role.' };
+  }
+
+  const [exists, sourceRole] = await Promise.all([
+    findRoleByName(cleanName),
+    parsed.data.cloneFromRoleId
+      ? findRoleWithPermissionsById(parsed.data.cloneFromRoleId)
+      : Promise.resolve(null),
+  ]);
+
+  if (exists) {
+    return { ok: false, error: `Role "${cleanName}" already exists.` };
+  }
+
+  let requestedKeys: PermissionKey[] = (parsed.data.permissions ??
+    []) as PermissionKey[];
+
+  if (parsed.data.cloneFromRoleId) {
+    if (!sourceRole) {
+      return { ok: false, error: 'Source role to duplicate not found.' };
+    }
+    requestedKeys = sourceRole.rolePermissions
+      .map((rp) => rp.permission.key as PermissionKey)
+      .filter((k) => !ADMIN_ONLY_PERMISSION_KEYS.has(k));
+  } else {
+    const forbidden = requestedKeys.filter((k) =>
+      ADMIN_ONLY_PERMISSION_KEYS.has(k)
+    );
+    if (forbidden.length > 0) {
+      return {
+        ok: false,
+        error: `Custom roles cannot receive ADMIN-only permissions (${forbidden.join(', ')}).`,
+      };
+    }
+  }
+
+  const permissionRows = await findPermissionRowsByKeys(requestedKeys, false);
+  const created = await createRoleWithPermissions(
+    {
+      name: cleanName,
+      description: parsed.data.description?.trim() ?? '',
+    },
+    permissionRows.map((p) => p.id)
+  );
+
+  await recordAuditLog({
+    actor,
+    action: 'ROLE_CREATED',
+    targetType: 'ROLE',
+    targetId: created.id,
+    targetLabel: created.name,
+    metadata: {
+      permissions: created.rolePermissions.map((rp) => rp.permission.key),
+    },
+  });
+
+  invalidateAuthCache();
+  return { ok: true, data: serializeRoleDefinition(created) };
+}
+
+export async function updateRolePermissionsService(
+  actor: AuthUser,
+  input: {
+    roleId: string;
+    permissions: PermissionKey[];
+    description?: string;
+  }
+): Promise<ActionResult<RoleDefinition>> {
+  const parsed = updateRolePermissionsSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error:
+        parsed.error.issues[0]?.message ?? 'Invalid role permissions payload.',
+    };
+  }
+
+  const safeRoleId = parsed.data.roleId;
+  const safePerms = parsed.data.permissions as PermissionKey[];
+  const safeDesc = parsed.data.description?.trim();
+
+  const role = await findRoleWithPermissionsById(safeRoleId);
+  if (!role) {
+    return { ok: false, error: 'Role not found.' };
+  }
+
+  if (role.isAdmin || role.name === 'ADMIN') {
+    const requestedHrKeys = new Set(
+      safePerms.filter((k) => k.startsWith('hr.'))
+    );
+    const effectiveKeys = [
+      ...DEFAULT_ADMIN_PERMISSION_KEYS,
+      ...Array.from(requestedHrKeys),
+    ];
+    const permissionRows = await findPermissionRowsByKeys(effectiveKeys, true);
+    const updated = await replaceRolePermissionsInTx(
+      safeRoleId,
+      permissionRows.map((p) => p.id),
+      safeDesc
+    );
+
+    await recordAuditLog({
+      actor,
+      action: 'ROLE_PERMISSIONS_UPDATED',
+      targetType: 'ROLE',
+      targetId: updated.id,
+      targetLabel: updated.name,
+      metadata: {
+        hrPermissions: Array.from(requestedHrKeys),
+      },
+    });
+
+    invalidateAuthCache();
+    return { ok: true, data: serializeRoleDefinition(updated) };
+  }
+
+  const forbidden = safePerms.filter((k) =>
+    ADMIN_ONLY_PERMISSION_KEYS.has(k)
+  );
+  if (forbidden.length > 0) {
+    return {
+      ok: false,
+      error: `Non-ADMIN roles cannot obtain ADMIN-only permissions (${forbidden.join(', ')}).`,
+    };
+  }
+
+  const permissionRows = await findPermissionRowsByKeys(safePerms, false);
+  const updated = await replaceRolePermissionsInTx(
+    safeRoleId,
+    permissionRows.map((p) => p.id),
+    safeDesc
+  );
+
+  await recordAuditLog({
+    actor,
+    action: 'ROLE_PERMISSIONS_UPDATED',
+    targetType: 'ROLE',
+    targetId: updated.id,
+    targetLabel: updated.name,
+    metadata: { permissions: safePerms },
+  });
+
+  invalidateAuthCache();
+  return { ok: true, data: serializeRoleDefinition(updated) };
+}
+
+export async function deleteRoleService(
+  actor: AuthUser,
+  roleId: string
+): Promise<ActionResult> {
+  const parsedId = roleIdSchema.safeParse(roleId);
+  if (!parsedId.success) {
+    return {
+      ok: false,
+      error: parsedId.error.issues[0]?.message ?? 'Invalid role ID.',
+    };
+  }
+
+  const safeRoleId = parsedId.data;
+  const role = await findRoleWithPermissionsById(safeRoleId);
+  if (!role) {
+    return { ok: false, error: 'Role not found.' };
+  }
+  if (role.isSystem) {
+    return { ok: false, error: 'System roles cannot be deleted.' };
+  }
+  if (role._count.users > 0) {
+    return {
+      ok: false,
+      error: 'Reassign users from this role before deleting it.',
+    };
+  }
+
+  await deleteRoleById(safeRoleId);
+
+  await recordAuditLog({
+    actor,
+    action: 'ROLE_DELETED',
+    targetType: 'ROLE',
+    targetId: role.id,
+    targetLabel: role.name,
+  });
+
+  invalidateAuthCache();
+  return { ok: true, data: undefined };
+}

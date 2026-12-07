@@ -4,7 +4,8 @@ import { getActionErrorMessage } from '@/lib/rbac';
 import type { ActionResult } from '@/types';
 import { requireDrivePortalPermission } from '../lib/authorization';
 import { recordDriveActivityLog } from '../lib/audit';
-import { activityLogsFilterSchema } from '../schemas';
+import { resolveDriveWorkspaceId } from '../repositories/drive.repository';
+import { activityLogsFilterSchema, driveEntityIdSchema } from '../schemas';
 import {
   buildActivityLogsCsv,
   loadAdminActivityLogsData,
@@ -18,12 +19,16 @@ export async function listActivityLogsAction(
   rawFilters?: unknown
 ): Promise<ActionResult<DriveActivityLogsPageDataDTO>> {
   try {
-    await requireDrivePortalPermission('drive.security.view');
+    const admin = await requireDrivePortalPermission('drive.security.view');
     const parsed = activityLogsFilterSchema.safeParse(rawFilters ?? {});
     if (!parsed.success) {
       return { ok: false, error: 'Invalid activity log filter parameters.' };
     }
-    const { pageData } = await loadAdminActivityLogsData(parsed.data);
+    const workspaceId = resolveDriveWorkspaceId(admin.workspaceId);
+    const { pageData } = await loadAdminActivityLogsData({
+      ...parsed.data,
+      workspaceId,
+    });
     return { ok: true, data: pageData };
   } catch (err) {
     return { ok: false, error: getActionErrorMessage(err) };
@@ -34,13 +39,18 @@ export async function getActivityLogDetailsAction(
   logId: string
 ): Promise<ActionResult<DriveActivityLogRowDTO>> {
   try {
-    await requireDrivePortalPermission('drive.security.view');
+    const admin = await requireDrivePortalPermission('drive.security.view');
+    const parsedId = driveEntityIdSchema.safeParse(logId);
+    if (!parsedId.success) {
+      return { ok: false, error: 'Invalid activity log identifier.' };
+    }
+    const workspaceId = resolveDriveWorkspaceId(admin.workspaceId);
     const { allMatched } = await loadAdminActivityLogsData({
-      workspaceId: 'default',
+      workspaceId,
       page: 1,
       pageSize: 200,
     });
-    const found = allMatched.find((row) => row.id === logId);
+    const found = allMatched.find((row) => row.id === parsedId.data);
     if (!found) {
       return { ok: false, error: 'Activity log event not found.' };
     }
@@ -60,12 +70,16 @@ export async function exportActivityLogsAction(rawFilters?: unknown): Promise<
       return { ok: false, error: 'Invalid activity export parameters.' };
     }
 
-    const { allMatched } = await loadAdminActivityLogsData(parsed.data);
+    const workspaceId = resolveDriveWorkspaceId(admin.workspaceId);
+    const { allMatched } = await loadAdminActivityLogsData({
+      ...parsed.data,
+      workspaceId,
+    });
     const csvContent = buildActivityLogsCsv(allMatched);
     const dateSlug = new Date().toISOString().slice(0, 10);
 
     await recordDriveActivityLog({
-      workspaceId: 'default',
+      workspaceId,
       actorId: admin.id,
       action: 'ACTIVITY_LOGS_EXPORTED',
       targetLabel: `Exported Drive Activity Logs CSV (${allMatched.length} events)`,

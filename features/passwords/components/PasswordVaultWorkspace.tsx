@@ -315,28 +315,42 @@ export function PasswordVaultWorkspace() {
       if (replace) {
         rawItemDtosRef.current.clear();
       }
+      const eligibleDtos = dtos.filter((dto) => vaultKeysRef.current.has(dto.vaultId));
+      const results = await Promise.all(
+        eligibleDtos.map(async (dto) => {
+          const key = vaultKeysRef.current.get(dto.vaultId)!;
+          try {
+            const payload = await decryptVaultItemEnvelope(dto, key);
+            return { ok: true as const, dto, payload };
+          } catch {
+            return { ok: false as const, id: dto.id };
+          }
+        })
+      );
+
       const decrypted: DecryptedVaultItem[] = [];
-      for (const dto of dtos) {
-        const key = vaultKeysRef.current.get(dto.vaultId);
-        if (!key) continue;
-        try {
-          const payload = await decryptVaultItemEnvelope(dto, key);
-          rawItemDtosRef.current.set(dto.id, dto);
+      let failedCount = 0;
+      for (const res of results) {
+        if (res.ok) {
+          rawItemDtosRef.current.set(res.dto.id, res.dto);
           decrypted.push({
-            id: dto.id,
-            vaultId: dto.vaultId,
-            favorite: dto.favorite,
-            createdAt: dto.createdAt,
-            updatedAt: dto.updatedAt,
-            payload,
+            id: res.dto.id,
+            vaultId: res.dto.vaultId,
+            favorite: res.dto.favorite,
+            createdAt: res.dto.createdAt,
+            updatedAt: res.dto.updatedAt,
+            payload: res.payload,
           });
-        } catch {
-          pushToast({
-            title: 'Integrity warning',
-            description: `Could not verify encrypted item ${dto.id}.`,
-            variant: 'warning',
-          });
+        } else {
+          failedCount += 1;
         }
+      }
+      if (failedCount > 0) {
+        pushToast({
+          title: 'Integrity warning',
+          description: `Could not verify ${failedCount} encrypted item${failedCount === 1 ? '' : 's'}.`,
+          variant: 'warning',
+        });
       }
       setItems((prev) => (replace ? decrypted : [...prev, ...decrypted]));
     },
@@ -1477,7 +1491,12 @@ export function PasswordVaultWorkspace() {
                         <button
                           type="button"
                           disabled={loadingItems}
-                          onClick={() => void loadItemsForScope('all', nextCursor)}
+                          onClick={() =>
+                            void loadItemsForScope(
+                              scope.kind === 'vault' ? scope.vaultId : 'all',
+                              nextCursor
+                            )
+                          }
                           className="h-9 rounded-[10px] border border-slate-200 bg-white px-4 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
                         >
                           {loadingItems ? 'Loading...' : 'Load More Items'}

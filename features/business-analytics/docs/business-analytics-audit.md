@@ -1,0 +1,8 @@
+# Business Analytics Module — Architecture, Security & Performance Audit
+
+- **Scale:** 9 action files (3,044 LOC), 38 service files, 30+ components, 2 schemas (`features/business-analytics/`), 17 route files (`app/analytics/**`, `/api/cron/analytics-reports`).
+- **External Consumers:** `features/finance` (`email`, `whatsapp`, `authorization`, `contract-document`, `payment-calculation`), `features/auth` (`logoutAction`).
+- **Key Findings:**
+  1. **Security / Validation:** `analytics.actions.ts` reads raw `input?.workspaceId` / `input?.timezone` after `.safeParse()`; `getGoalDetailAction`, `getMisReportCatalogAction`, `getCustomReportBuilderContextAction`, and `retryScheduledExecutionAction` lack Zod schemas; `sales-analytics.service.ts` loads 5 Finance tables even when `!hasFinancePortalAccess`; `scheduled-report-delivery.service.ts` calls `fetch` without `AbortSignal.timeout`.
+  2. **Architecture & N+1 Performance:** Zero `repositories/` layer; 8 action files + `authorization.ts` duplicate `prisma.workspaceSettings.findUnique`; `executive-dashboard` and `revenue-collections-dataset` duplicate 5-table Finance queries; sequential recipient authorization & cron retries in `scheduled-reports.service.ts`; sequential `goals.service.ts` validations & live actuals loop; missing `select` on scheduled-reports/goals queries.
+  3. **Frontend:** Zero `next/dynamic` on drawers, wizards, and charts (`EmployeeDetailDrawer`, `GoalCreateDialog`, `GoalDetailDrawer`, `CreateScheduleWizardModal`, `ScheduleDetailDrawer`, `RevenueTrendChart`, `PaymentAndRefundAnalysisPanel`); 12 inline progress bars instead of `<ProgressBar>`; 28 raw `<table>` elements with custom/missing pagination; zero `useDeferredValue` or `React.memo`.

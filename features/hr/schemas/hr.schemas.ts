@@ -546,3 +546,31 @@ export const reviewTrainingCompletionSchema = z.object({
   certificateDocumentId: z.string().trim().max(80).nullable().optional(),
   certificateNotes: z.string().trim().max(500).optional().default(''),
 });
+
+export const replaceDocumentVersionMetaSchema = z.object({
+  changeNote: z.string().trim().max(400).optional().default(''),
+  expiryDate: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Expiry date must use YYYY-MM-DD format.')
+    .nullable()
+    .optional(),
+});
+
+export const listOnboardingTemplatesOptionsSchema = z
+  .object({
+    includeArchived: z.boolean().optional(),
+    activeOnly: z.boolean().optional(),
+  })
+  .optional();
+
+export const toggleOnboardingTemplateStateSchema = z.object({
+  templateId: hrEntityIdSchema,
+  isActive: z.boolean().optional(),
+  isArchived: z.boolean().optional(),
+});
+
+export const toggleTrainingCourseArchiveSchema = z.object({
+  courseId: hrEntityIdSchema,
+  isArchived: z.boolean(),
+});

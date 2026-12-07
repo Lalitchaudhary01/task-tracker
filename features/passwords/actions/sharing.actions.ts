@@ -12,7 +12,12 @@ import {
   updateSharedItemPayloadSchema,
 } from '../schemas';
 import { recordVaultAuditEvent } from '../lib/audit';
-import { getZkVaultSessionExpiry, setZkVaultSessionCookie } from '../lib/session';
+import {
+  findActiveVaultItemInTx,
+  findValidInitializedWorkspaceUsers,
+  refreshZkVaultSession,
+  resolveVaultWorkspaceId,
+} from '../repositories/vault.repository';
 import type {
   ExternalSharePayloadResponse,
   SharedWithMeItemDTO,
@@ -20,22 +25,6 @@ import type {
   VaultItemType,
   VaultShareDTO,
 } from '../types';
-
-const WORKSPACE_ID = 'default';
-
-async function refreshSessionOrFail(userId: string): Promise<number | null> {
-  const existing = await getZkVaultSessionExpiry(userId, WORKSPACE_ID);
-  if (!existing) return null;
-  const account = await prisma.vaultAccount.findUnique({
-    where: { userId },
-    select: { inactivityMinutes: true },
-  });
-  return setZkVaultSessionCookie(
-    userId,
-    WORKSPACE_ID,
-    account?.inactivityMinutes ?? 15
-  );
-}
 
 function sha256HexServer(value: string): string {
   return createHash('sha256').update(value, 'utf8').digest('hex');
@@ -46,7 +35,8 @@ export async function createInternalShareAction(
 ): Promise<ActionResult<{ share: VaultShareDTO; expiresAt: number }>> {
   try {
     const user = await requireAuth();
-    const sessionExp = await refreshSessionOrFail(user.id);
+    const workspaceId = resolveVaultWorkspaceId(user.workspaceId);
+    const sessionExp = await refreshZkVaultSession(user.id, workspaceId);
     if (!sessionExp) {
       return { ok: false, error: 'Vault is locked. Please unlock first.' };
     }
@@ -66,7 +56,7 @@ export async function createInternalShareAction(
     });
     if (
       !membership ||
-      membership.vault.workspaceId !== WORKSPACE_ID ||
+      membership.vault.workspaceId !== workspaceId ||
       membership.vault.isArchived ||
       membership.role === 'VIEWER'
     ) {
@@ -82,14 +72,10 @@ export async function createInternalShareAction(
     }
 
     const recipientIds = input.recipients.map((r) => r.userId);
-    const validUsers = await prisma.user.findMany({
-      where: {
-        id: { in: recipientIds },
-        status: 'ACTIVE',
-        vaultAccount: { workspaceId: WORKSPACE_ID, publicKey: { not: '' } },
-      },
-      select: { id: true, name: true, email: true },
-    });
+    const validUsers = await findValidInitializedWorkspaceUsers(
+      workspaceId,
+      recipientIds
+    );
     if (validUsers.length !== recipientIds.length) {
       return {
         ok: false,
@@ -104,7 +90,7 @@ export async function createInternalShareAction(
 
     const created = await prisma.vaultShare.create({
       data: {
-        workspaceId: WORKSPACE_ID,
+        workspaceId,
         kind: 'INTERNAL',
         vaultId: input.vaultId,
         sourceItemId: input.itemId,
@@ -130,7 +116,7 @@ export async function createInternalShareAction(
     });
 
     await recordVaultAuditEvent({
-      workspaceId: WORKSPACE_ID,
+      workspaceId,
       vaultId: input.vaultId,
       actorId: user.id,
       eventType: 'ITEM_SHARED',
@@ -180,7 +166,8 @@ export async function createExternalShareAction(
 ): Promise<ActionResult<{ share: VaultShareDTO; expiresAt: number }>> {
   try {
     const user = await requireAuth();
-    const sessionExp = await refreshSessionOrFail(user.id);
+    const workspaceId = resolveVaultWorkspaceId(user.workspaceId);
+    const sessionExp = await refreshZkVaultSession(user.id, workspaceId);
     if (!sessionExp) {
       return { ok: false, error: 'Vault is locked. Please unlock first.' };
     }
@@ -200,7 +187,7 @@ export async function createExternalShareAction(
     });
     if (
       !membership ||
-      membership.vault.workspaceId !== WORKSPACE_ID ||
+      membership.vault.workspaceId !== workspaceId ||
       membership.vault.isArchived ||
       membership.role === 'VIEWER'
     ) {
@@ -218,7 +205,7 @@ export async function createExternalShareAction(
     const expiresAtDate = new Date(Date.now() + input.expiresInHours * 60 * 60 * 1000);
     const created = await prisma.vaultShare.create({
       data: {
-        workspaceId: WORKSPACE_ID,
+        workspaceId,
         kind: 'EXTERNAL',
         vaultId: input.vaultId,
         sourceItemId: input.itemId,
@@ -235,7 +222,7 @@ export async function createExternalShareAction(
     });
 
     await recordVaultAuditEvent({
-      workspaceId: WORKSPACE_ID,
+      workspaceId,
       vaultId: input.vaultId,
       actorId: user.id,
       eventType: 'ITEM_SHARED',
@@ -280,14 +267,15 @@ export async function listOutgoingSharesAction(): Promise<
 > {
   try {
     const user = await requireAuth();
-    const sessionExp = await refreshSessionOrFail(user.id);
+    const workspaceId = resolveVaultWorkspaceId(user.workspaceId);
+    const sessionExp = await refreshZkVaultSession(user.id, workspaceId);
     if (!sessionExp) {
       return { ok: false, error: 'Vault is locked. Please unlock first.' };
     }
 
     const shares = await prisma.vaultShare.findMany({
       where: {
-        workspaceId: WORKSPACE_ID,
+        workspaceId,
         createdById: user.id,
       },
       include: {
@@ -336,7 +324,8 @@ export async function revokeShareAction(
 ): Promise<ActionResult<{ shareId: string; expiresAt: number }>> {
   try {
     const user = await requireAuth();
-    const sessionExp = await refreshSessionOrFail(user.id);
+    const workspaceId = resolveVaultWorkspaceId(user.workspaceId);
+    const sessionExp = await refreshZkVaultSession(user.id, workspaceId);
     if (!sessionExp) {
       return { ok: false, error: 'Vault is locked. Please unlock first.' };
     }
@@ -349,7 +338,7 @@ export async function revokeShareAction(
     const share = await prisma.vaultShare.findUnique({
       where: { id: parsed.data.shareId },
     });
-    if (!share || share.workspaceId !== WORKSPACE_ID) {
+    if (!share || share.workspaceId !== workspaceId) {
       return { ok: false, error: 'Share record not found.' };
     }
 
@@ -366,7 +355,7 @@ export async function revokeShareAction(
     });
 
     await recordVaultAuditEvent({
-      workspaceId: WORKSPACE_ID,
+      workspaceId,
       vaultId: share.vaultId,
       actorId: user.id,
       eventType: 'SHARE_REVOKED',
@@ -387,7 +376,8 @@ export async function listSharedWithMeAction(): Promise<
 > {
   try {
     const user = await requireAuth();
-    const sessionExp = await refreshSessionOrFail(user.id);
+    const workspaceId = resolveVaultWorkspaceId(user.workspaceId);
+    const sessionExp = await refreshZkVaultSession(user.id, workspaceId);
     if (!sessionExp) {
       return { ok: false, error: 'Vault is locked. Please unlock first.' };
     }
@@ -397,7 +387,7 @@ export async function listSharedWithMeAction(): Promise<
       where: {
         userId: user.id,
         share: {
-          workspaceId: WORKSPACE_ID,
+          workspaceId,
           kind: 'INTERNAL',
           revokedAt: null,
           OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
@@ -461,7 +451,8 @@ export async function updateSharedItemPayloadAction(
 ): Promise<ActionResult<{ updatedAt: string; expiresAt: number }>> {
   try {
     const user = await requireAuth();
-    const sessionExp = await refreshSessionOrFail(user.id);
+    const workspaceId = resolveVaultWorkspaceId(user.workspaceId);
+    const sessionExp = await refreshZkVaultSession(user.id, workspaceId);
     if (!sessionExp) {
       return { ok: false, error: 'Vault is locked. Please unlock first.' };
     }
@@ -480,7 +471,7 @@ export async function updateSharedItemPayloadAction(
 
     if (
       !recipient ||
-      recipient.share.workspaceId !== WORKSPACE_ID ||
+      recipient.share.workspaceId !== workspaceId ||
       recipient.share.kind !== 'INTERNAL' ||
       recipient.share.revokedAt !== null ||
       (recipient.share.expiresAt && recipient.share.expiresAt <= now) ||
@@ -492,33 +483,36 @@ export async function updateSharedItemPayloadAction(
     }
 
     const updated = await prisma.$transaction(async (tx) => {
-      const existingItem = await tx.vaultItem.findUnique({
-        where: { id: input.itemId },
-      });
-      if (existingItem) {
-        const latestVersion = await tx.vaultItemVersion.findFirst({
-          where: { itemId: existingItem.id },
-          orderBy: { versionNumber: 'desc' },
-          select: { versionNumber: true },
-        });
-        await tx.vaultItemVersion.create({
-          data: {
-            itemId: existingItem.id,
-            vaultId: existingItem.vaultId,
-            createdById: user.id,
-            versionNumber: (latestVersion?.versionNumber ?? 0) + 1,
-            itemType: existingItem.itemType,
-            encryptedPayload: existingItem.encryptedPayload,
-            payloadIv: existingItem.payloadIv,
-            payloadTag: existingItem.payloadTag,
-            wrappedItemKey: existingItem.wrappedItemKey,
-            keyIv: existingItem.keyIv,
-            keyTag: existingItem.keyTag,
-            aad: existingItem.aad,
-            keyVersion: existingItem.keyVersion,
-          },
-        });
+      const existingItem = await findActiveVaultItemInTx(
+        tx,
+        input.itemId,
+        input.vaultId
+      );
+      if (!existingItem) {
+        return null;
       }
+      const latestVersion = await tx.vaultItemVersion.findFirst({
+        where: { itemId: existingItem.id },
+        orderBy: { versionNumber: 'desc' },
+        select: { versionNumber: true },
+      });
+      await tx.vaultItemVersion.create({
+        data: {
+          itemId: existingItem.id,
+          vaultId: existingItem.vaultId,
+          createdById: user.id,
+          versionNumber: (latestVersion?.versionNumber ?? 0) + 1,
+          itemType: existingItem.itemType,
+          encryptedPayload: existingItem.encryptedPayload,
+          payloadIv: existingItem.payloadIv,
+          payloadTag: existingItem.payloadTag,
+          wrappedItemKey: existingItem.wrappedItemKey,
+          keyIv: existingItem.keyIv,
+          keyTag: existingItem.keyTag,
+          aad: existingItem.aad,
+          keyVersion: existingItem.keyVersion,
+        },
+      });
       return tx.vaultItem.update({
         where: { id: input.itemId },
         data: {
@@ -530,8 +524,12 @@ export async function updateSharedItemPayloadAction(
       });
     });
 
+    if (!updated) {
+      return { ok: false, error: 'Shared vault item is deleted or unavailable.' };
+    }
+
     await recordVaultAuditEvent({
-      workspaceId: WORKSPACE_ID,
+      workspaceId,
       vaultId: input.vaultId,
       actorId: user.id,
       eventType: 'ITEM_UPDATED',

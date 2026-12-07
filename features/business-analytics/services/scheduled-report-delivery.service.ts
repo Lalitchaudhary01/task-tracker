@@ -112,9 +112,12 @@ export function inspectScheduledReportIntegrations(): ScheduledReportsIntegratio
       'WhatsApp integration only supports pre-approved Finance installment templates; Business Analytics scheduled digests remain blocked for WhatsApp until dedicated analytics templates are approved.',
     cronEndpointPath: '/api/cron/analytics-reports',
     cronSecretConfigured,
+    // PAUSED FOR VERCEL HOBBY DEPLOYMENT — original hints:
+    // ? 'CRON_SECRET is configured for authenticated background dispatch at /api/cron/analytics-reports.'
+    // : 'CRON_SECRET is not set in environment; external cron calls will return HTTP 503 until configured.',
     cronMessage: cronSecretConfigured
-      ? 'CRON_SECRET is configured for authenticated background dispatch at /api/cron/analytics-reports.'
-      : 'CRON_SECRET is not set in environment; external cron calls will return HTTP 503 until configured.',
+      ? 'Background cron dispatch (/api/cron/analytics-reports) is temporarily paused for Vercel Hobby deployment. Manual "Run Now" and Retry remain active.'
+      : 'Background cron dispatch is temporarily paused for Vercel Hobby deployment (CRON_SECRET not set). Manual "Run Now" remains active anytime.',
   };
 }
 
@@ -302,6 +305,7 @@ export const defaultScheduleEmailTransport: EmailDispatchTransport = {
               },
             ],
           }),
+          signal: AbortSignal.timeout(15000),
         });
         if (!res.ok) {
           const rawErr = await res.text().catch(() => '');
@@ -336,6 +340,7 @@ export const defaultScheduleEmailTransport: EmailDispatchTransport = {
             base64: params.attachmentBuffer.toString('base64'),
           },
         }),
+        signal: AbortSignal.timeout(15000),
       });
       if (!res.ok) {
         const rawErr = await res.text().catch(() => '');

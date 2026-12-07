@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import {
@@ -50,6 +50,7 @@ export function DriveClientsClient() {
   const [integration, setIntegration] = useState<DriveIntegrationStatusDTO | undefined>();
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const deferredSearch = useDeferredValue(search);
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'ARCHIVED'>('ALL');
   const [employeeFilter, setEmployeeFilter] = useState('ALL');
   const [sortBy, setSortBy] = useState<'updatedAt' | 'createdAt' | 'name' | 'code'>('updatedAt');
@@ -65,7 +66,7 @@ export function DriveClientsClient() {
     setLoading(true);
     const [clientsRes, overviewRes] = await Promise.all([
       listDriveClientsAction({
-        search,
+        search: deferredSearch,
         status: statusFilter,
         assignedEmployeeId: employeeFilter,
         sortBy,
@@ -85,7 +86,7 @@ export function DriveClientsClient() {
     if (overviewRes.ok) {
       setIntegration(overviewRes.data.integration);
     }
-  }, [search, statusFilter, employeeFilter, sortBy, sortDir, page, pushToast]);
+  }, [deferredSearch, statusFilter, employeeFilter, sortBy, sortDir, page, pushToast]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {

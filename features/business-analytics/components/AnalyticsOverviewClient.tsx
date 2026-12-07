@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useMemo, useState, useTransition } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import {
   Calendar,
@@ -22,7 +23,16 @@ import { DataSourceReadinessPanel } from './executive/DataSourceReadinessPanel';
 import { ExecutiveDashboardSkeleton } from './executive/ExecutiveDashboardSkeleton';
 import { ExecutiveKpiCard } from './executive/ExecutiveKpiCard';
 import { OperationalAlertsPanel } from './executive/OperationalAlertsPanel';
-import { RevenueTrendChart } from './executive/RevenueTrendChart';
+
+const RevenueTrendChart = dynamic(
+  () => import('./executive/RevenueTrendChart').then((m) => m.RevenueTrendChart),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="h-64 animate-pulse rounded-xl border border-slate-200 bg-slate-50/70" />
+    ),
+  }
+);
 
 interface AnalyticsOverviewClientProps {
   context: AnalyticsPortalAccessContextDTO;

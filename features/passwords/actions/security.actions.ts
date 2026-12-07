@@ -8,32 +8,19 @@ import { revokeDeviceSchema } from '../schemas';
 import { recordVaultAuditEvent } from '../lib/audit';
 import {
   clearZkVaultSessionCookie,
-  getZkVaultSessionExpiry,
-  setZkVaultSessionCookie,
   ZK_DEVICE_COOKIE_NAME,
 } from '../lib/session';
+import {
+  refreshZkVaultSession,
+  resolveVaultWorkspaceId,
+} from '../repositories/vault.repository';
 import type { VaultDeviceDTO } from '../types';
-
-const WORKSPACE_ID = 'default';
-
-async function refreshSessionOrFail(userId: string): Promise<number | null> {
-  const existing = await getZkVaultSessionExpiry(userId, WORKSPACE_ID);
-  if (!existing) return null;
-  const account = await prisma.vaultAccount.findUnique({
-    where: { userId },
-    select: { inactivityMinutes: true },
-  });
-  return setZkVaultSessionCookie(
-    userId,
-    WORKSPACE_ID,
-    account?.inactivityMinutes ?? 15
-  );
-}
 
 export async function listVaultDevicesAction(): Promise<ActionResult<VaultDeviceDTO[]>> {
   try {
     const user = await requireAuth();
-    const expiresAt = await refreshSessionOrFail(user.id);
+    const workspaceId = resolveVaultWorkspaceId(user.workspaceId);
+    const expiresAt = await refreshZkVaultSession(user.id, workspaceId);
     if (!expiresAt) {
       return { ok: false, error: 'Vault is locked. Please unlock first.' };
     }
@@ -42,7 +29,7 @@ export async function listVaultDevicesAction(): Promise<ActionResult<VaultDevice
     const currentDeviceToken = cookieStore.get(ZK_DEVICE_COOKIE_NAME)?.value ?? '';
 
     const devices = await prisma.vaultDevice.findMany({
-      where: { userId: user.id, workspaceId: WORKSPACE_ID },
+      where: { userId: user.id, workspaceId },
       orderBy: { lastActiveAt: 'desc' },
       take: 25,
     });
@@ -72,7 +59,8 @@ export async function revokeVaultDeviceAction(
 ): Promise<ActionResult<{ deviceId: string; revokedSelf: boolean }>> {
   try {
     const user = await requireAuth();
-    const expiresAt = await refreshSessionOrFail(user.id);
+    const workspaceId = resolveVaultWorkspaceId(user.workspaceId);
+    const expiresAt = await refreshZkVaultSession(user.id, workspaceId);
     if (!expiresAt) {
       return { ok: false, error: 'Vault is locked. Please unlock first.' };
     }
@@ -102,7 +90,7 @@ export async function revokeVaultDeviceAction(
     }
 
     await recordVaultAuditEvent({
-      workspaceId: WORKSPACE_ID,
+      workspaceId,
       actorId: user.id,
       eventType: 'DEVICE_REVOKED',
       targetId: device.id,

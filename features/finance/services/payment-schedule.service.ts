@@ -2,6 +2,10 @@ import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { recordAuditLog } from '@/lib/audit';
 import { AuthError, type AuthUser } from '@/lib/rbac';
+import {
+  batchCreatePaymentInstallmentsInTx,
+  findActiveFinanceWorkspaceUsers,
+} from '../repositories';
 import type {
   CancelPaymentScheduleInput,
   CreatePaymentScheduleInput,
@@ -238,16 +242,7 @@ export async function listPaymentSchedulesForWorkspace(
       orderBy: { name: 'asc' },
       select: { id: true, code: true, name: true, status: true },
     }),
-    prisma.user.findMany({
-      where: { status: 'ACTIVE' },
-      orderBy: { name: 'asc' },
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        department: { select: { name: true } },
-      },
-    }),
+    findActiveFinanceWorkspaceUsers(context.workspaceId),
   ]);
 
   let items = scheduleRows.map((row) =>
@@ -558,18 +553,18 @@ export async function createPaymentSchedule(
       },
     });
 
-    for (const item of validatedPlan) {
-      const seqLabel = String(item.sequenceNumber).padStart(2, '0');
-      const instRef = `${scheduleReference}-${seqLabel}`;
-      const derivedStatus =
-        item.dueDate < todayDate
-          ? 'OVERDUE'
-          : item.dueDate === todayDate
-            ? 'DUE'
-            : 'UPCOMING';
-
-      await tx.paymentInstallment.create({
-        data: {
+    await batchCreatePaymentInstallmentsInTx(
+      tx,
+      validatedPlan.map((item) => {
+        const seqLabel = String(item.sequenceNumber).padStart(2, '0');
+        const instRef = `${scheduleReference}-${seqLabel}`;
+        const derivedStatus =
+          item.dueDate < todayDate
+            ? 'OVERDUE'
+            : item.dueDate === todayDate
+              ? 'DUE'
+              : 'UPCOMING';
+        return {
           workspaceId: context.workspaceId,
           installmentReference: instRef,
           paymentScheduleId: schedule.id,
@@ -577,14 +572,16 @@ export async function createPaymentSchedule(
           sequenceNumber: item.sequenceNumber,
           name: item.name,
           description: item.description,
-          percentage: new Prisma.Decimal(bpsToPercentString(item.percentageBps)),
+          percentage: new Prisma.Decimal(
+            bpsToPercentString(item.percentageBps)
+          ),
           amount: new Prisma.Decimal(paiseToDecimalString(item.amountPaise)),
           dueDate: item.dueDate,
           status: derivedStatus,
           milestoneReference: item.milestoneReference,
-        },
-      });
-    }
+        };
+      })
+    );
 
     return schedule;
   });
@@ -803,10 +800,11 @@ export async function updatePaymentSchedule(
         where: { paymentScheduleId: existing.id },
       });
 
-      for (const item of plan) {
-        const seqLabel = String(item.sequenceNumber).padStart(2, '0');
-        await tx.paymentInstallment.create({
-          data: {
+      await batchCreatePaymentInstallmentsInTx(
+        tx,
+        plan.map((item) => {
+          const seqLabel = String(item.sequenceNumber).padStart(2, '0');
+          return {
             workspaceId: context.workspaceId,
             installmentReference: `${existing.scheduleReference}-${seqLabel}`,
             paymentScheduleId: existing.id,
@@ -814,7 +812,9 @@ export async function updatePaymentSchedule(
             sequenceNumber: item.sequenceNumber,
             name: item.name,
             description: item.description,
-            percentage: new Prisma.Decimal(bpsToPercentString(item.percentageBps)),
+            percentage: new Prisma.Decimal(
+              bpsToPercentString(item.percentageBps)
+            ),
             amount: new Prisma.Decimal(paiseToDecimalString(item.amountPaise)),
             dueDate: item.dueDate,
             status:
@@ -824,9 +824,9 @@ export async function updatePaymentSchedule(
                   ? 'DUE'
                   : 'UPCOMING',
             milestoneReference: item.milestoneReference,
-          },
-        });
-      }
+          };
+        })
+      );
     }
 
     await tx.paymentSchedule.update({

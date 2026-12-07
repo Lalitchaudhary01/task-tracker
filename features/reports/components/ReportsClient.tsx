@@ -1,12 +1,33 @@
 'use client';
 
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Download, Eye, FileSpreadsheet, Lock } from 'lucide-react';
 import { useWorkspace } from '@/features/providers';
 import { PageHeader } from '@/components/common/PageHeader';
 import { AccessDenied } from '@/components/common/AccessDenied';
 import { StatusBadge } from '@/components/common/StatusBadge';
-import { exportTasksToCsv, formatShortDate, isTaskOverdue } from '@/lib/utils';
+import { DataTable, type ColumnDef } from '@/components/common/DataTable';
+import { PaginationBar } from '@/components/common/PaginationBar';
+import { EmptyState } from '@/components/common/EmptyState';
+import { buildProjectTaskStatsMap, getStatsFromMap } from '@/features/projects/utils/project.utils';
+import { exportTasksReportAction } from '../actions/reports.actions';
+import {
+  formatShortDate,
+  isTaskOverdue,
+  triggerBrowserCsvDownload,
+} from '@/lib/utils';
+import type { Project, TeamMember } from '@/types';
+
+const PAGE_SIZE = 10;
+
+interface ProjectReportRow {
+  project: Project;
+  owner: TeamMember | undefined;
+  total: number;
+  completed: number;
+  overdue: number;
+  pct: number;
+}
 
 export function ReportsClient() {
   const {
@@ -14,29 +35,98 @@ export function ReportsClient() {
     tasks,
     permissions,
     getMemberById,
-    getProjectById,
     pushToast,
   } = useWorkspace();
 
+  const [page, setPage] = useState(1);
+  const [isExporting, setIsExporting] = useState(false);
+
   const canView = permissions.canViewAnalytics || permissions.canViewTeamAnalytics;
 
-  const projectReports = useMemo(() => {
+  const projectReports = useMemo<ProjectReportRow[]>(() => {
+    const statsByProject = buildProjectTaskStatsMap(tasks);
+    const overdueByProject = new Map<string, number>();
+    for (const t of tasks) {
+      if (isTaskOverdue(t)) {
+        overdueByProject.set(t.projectId, (overdueByProject.get(t.projectId) ?? 0) + 1);
+      }
+    }
+
     return projects.map((p) => {
-      const pTasks = tasks.filter((t) => t.projectId === p.id);
-      const completed = pTasks.filter((t) => t.status === 'Completed').length;
-      const overdue = pTasks.filter((t) => isTaskOverdue(t)).length;
-      const pct =
-        pTasks.length > 0 ? Math.round((completed / pTasks.length) * 100) : 0;
+      const s = getStatsFromMap(statsByProject, p.id);
       return {
         project: p,
         owner: getMemberById(p.ownerId),
-        total: pTasks.length,
-        completed,
-        overdue,
-        pct,
+        total: s.total,
+        completed: s.completed,
+        overdue: overdueByProject.get(p.id) ?? 0,
+        pct: s.pct,
       };
     });
   }, [projects, tasks, getMemberById]);
+
+  const columns = useMemo<ColumnDef<ProjectReportRow>[]>(
+    () => [
+      {
+        key: 'project',
+        header: 'Project',
+        render: ({ project }) => (
+          <span className="font-medium text-slate-900">
+            <span className="mr-2 font-mono text-[11px] text-slate-400">
+              {project.code}
+            </span>
+            {project.name}
+          </span>
+        ),
+      },
+      {
+        key: 'department',
+        header: 'Department',
+        render: ({ project }) => <span className="text-slate-600">{project.department}</span>,
+      },
+      {
+        key: 'owner',
+        header: 'Owner',
+        render: ({ owner }) => <span className="text-slate-700">{owner?.name ?? '—'}</span>,
+      },
+      {
+        key: 'status',
+        header: 'Status',
+        render: ({ project }) => <StatusBadge status={project.status} />,
+      },
+      {
+        key: 'deadline',
+        header: 'Deadline',
+        render: ({ project }) => (
+          <span className="text-slate-600 tabular-nums">
+            {formatShortDate(project.deadline)}
+          </span>
+        ),
+      },
+      {
+        key: 'completed',
+        header: 'Completed',
+        render: ({ completed, total }) => (
+          <span className="text-slate-700 tabular-nums">
+            {completed}/{total}
+          </span>
+        ),
+      },
+      {
+        key: 'overdue',
+        header: 'Overdue',
+        render: ({ overdue }) => <span className="tabular-nums text-rose-600">{overdue}</span>,
+      },
+      {
+        key: 'progress',
+        header: 'Progress',
+        render: ({ pct }) => (
+          <span className="font-semibold text-slate-900 tabular-nums">{pct}%</span>
+        ),
+      },
+    ],
+    []
+  );
 
   if (!canView) {
     return (
@@ -47,22 +137,28 @@ export function ReportsClient() {
     );
   }
 
-  const handleDownloadCsv = () => {
-    exportTasksToCsv(
-      tasks.map((t) => ({
-        code: t.code,
-        title: t.title,
-        project: getProjectById(t.projectId)?.name ?? 'General',
-        assignedBy: getMemberById(t.assignedById)?.name ?? 'System',
-        assignee: getMemberById(t.assigneeId)?.name ?? 'Unassigned',
-        priority: t.priority,
-        status: t.status,
-        dueDate: t.dueDate,
-      })),
-      'arthovista-authorized-report.csv'
-    );
-    pushToast({ title: 'Report CSV exported', variant: 'success' });
+  const handleDownloadCsv = async () => {
+    if (isExporting) return;
+    setIsExporting(true);
+    try {
+      const res = await exportTasksReportAction();
+      if (!res.ok) {
+        pushToast({ title: 'Report export failed', description: res.error, variant: 'danger' });
+        return;
+      }
+      triggerBrowserCsvDownload(res.data.csvContent, res.data.filename);
+      pushToast({ title: 'Report CSV exported', variant: 'success' });
+    } finally {
+      setIsExporting(false);
+    }
   };
+
+  const totalPages = Math.max(1, Math.ceil(projectReports.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pagedReports = projectReports.slice(
+    (safePage - 1) * PAGE_SIZE,
+    safePage * PAGE_SIZE
+  );
 
   return (
     <div className="mx-auto max-w-[1400px] space-y-5">
@@ -84,11 +180,12 @@ export function ReportsClient() {
         actions={
           <button
             type="button"
-            onClick={handleDownloadCsv}
-            className="inline-flex h-9 items-center gap-1.5 rounded-[10px] border border-slate-200 bg-white px-3.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            disabled={isExporting}
+            onClick={() => void handleDownloadCsv()}
+            className="inline-flex h-9 items-center gap-1.5 rounded-[10px] border border-slate-200 bg-white px-3.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
           >
             <Download className="h-3.5 w-3.5 text-slate-500" />
-            Export CSV Report
+            {isExporting ? 'Exporting...' : 'Export CSV Report'}
           </button>
         }
       />
@@ -102,61 +199,38 @@ export function ReportsClient() {
         </div>
       )}
 
-      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-        <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-3.5">
-          <FileSpreadsheet className="h-4 w-4 text-[#635BDB]" />
-          <h2 className="text-sm font-semibold text-slate-900">
-            Authorized Project Summary ({projectReports.length})
-          </h2>
-        </div>
+      <div className="space-y-3">
+        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+          <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-3.5">
+            <FileSpreadsheet className="h-4 w-4 text-[#635BDB]" />
+            <h2 className="text-sm font-semibold text-slate-900">
+              Authorized Project Summary ({projectReports.length})
+            </h2>
+          </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left">
-            <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-              <tr>
-                <th scope="col" className="px-4 py-2.5">Project</th>
-                <th scope="col" className="px-4 py-2.5">Department</th>
-                <th scope="col" className="px-4 py-2.5">Owner</th>
-                <th scope="col" className="px-4 py-2.5">Status</th>
-                <th scope="col" className="px-4 py-2.5">Deadline</th>
-                <th scope="col" className="px-4 py-2.5">Completed</th>
-                <th scope="col" className="px-4 py-2.5">Overdue</th>
-                <th scope="col" className="px-4 py-2.5">Progress</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 text-xs">
-              {projectReports.map(({ project, owner, total, completed, overdue, pct }) => (
-                <tr key={project.id} className="hover:bg-slate-50/50">
-                  <td className="px-4 py-3 font-medium text-slate-900">
-                    <span className="mr-2 font-mono text-[11px] text-slate-400">
-                      {project.code}
-                    </span>
-                    {project.name}
-                  </td>
-                  <td className="px-4 py-3 text-slate-600">{project.department}</td>
-                  <td className="px-4 py-3 text-slate-700">{owner?.name ?? '—'}</td>
-                  <td className="px-4 py-3">
-                    <StatusBadge status={project.status} />
-                  </td>
-                  <td className="px-4 py-3 text-slate-600 tabular-nums">
-                    {formatShortDate(project.deadline)}
-                  </td>
-                  <td className="px-4 py-3 text-slate-700 tabular-nums">
-                    {completed}/{total}
-                  </td>
-                  <td className="px-4 py-3 tabular-nums text-rose-600">
-                    {overdue}
-                  </td>
-                  <td className="px-4 py-3 font-semibold text-slate-900 tabular-nums">
-                    {pct}%
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <DataTable
+            data={pagedReports}
+            columns={columns}
+            keyExtractor={(row) => row.project.id}
+            caption="Authorized project completion and overdue report"
+            emptyState={
+              <EmptyState
+                title="No authorized projects"
+                description="Project summary rows will appear here once assigned."
+              />
+            }
+          />
         </div>
+        {projectReports.length > PAGE_SIZE && (
+          <PaginationBar
+            page={safePage}
+            pageSize={PAGE_SIZE}
+            total={projectReports.length}
+            itemLabel="projects"
+            onPageChange={setPage}
+          />
+        )}
       </div>
     </div>
   );
 }
-

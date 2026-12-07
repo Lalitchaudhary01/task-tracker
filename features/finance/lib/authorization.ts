@@ -213,10 +213,12 @@ export function getFinanceCapabilities(role: FinanceEffectiveRole): FinanceCapab
 }
 
 export function resolveFinanceAuthorizationForUser(
-  user: Pick<AuthUser, 'id' | 'isAdmin' | 'roleName' | 'status'>,
+  user: Pick<AuthUser, 'id' | 'isAdmin' | 'roleName' | 'status'> & {
+    deletedAt?: Date | null;
+  },
   accessRecord: FinanceAccessRecordInput | null
 ): FinanceAuthorizationDecision {
-  if (user.status !== 'ACTIVE') {
+  if (user.status !== 'ACTIVE' || (user.deletedAt ?? null) !== null) {
     return {
       authorized: false,
       reason: 'ACCOUNT_INACTIVE',
@@ -344,18 +346,27 @@ export function buildFinanceAccessContext(
 
 export async function requireFinanceContext(
   requiredCapability?: FinanceCapability,
-  workspaceId = DEFAULT_FINANCE_WORKSPACE_ID
+  workspaceId?: string
 ): Promise<{
   user: AuthUser;
   context: FinanceAccessContextDTO;
 }> {
   const user = await requireAuth();
+  const resolvedWorkspaceId =
+    user.workspaceId || DEFAULT_FINANCE_WORKSPACE_ID;
+
+  if (workspaceId && workspaceId !== resolvedWorkspaceId) {
+    throw new AuthError(
+      'Forbidden: cross-workspace Finance access denied.',
+      403
+    );
+  }
 
   const [accessRecord, workspaceSettings] = await Promise.all([
     prisma.financeModuleAccess.findUnique({
       where: {
         workspaceId_userId: {
-          workspaceId,
+          workspaceId: resolvedWorkspaceId,
           userId: user.id,
         },
       },
@@ -365,7 +376,7 @@ export async function requireFinanceContext(
       },
     }),
     prisma.workspaceSettings.findUnique({
-      where: { id: workspaceId },
+      where: { id: resolvedWorkspaceId },
       select: { workspaceName: true },
     }),
   ]);
@@ -387,7 +398,7 @@ export async function requireFinanceContext(
     context: buildFinanceAccessContext(
       user,
       decision,
-      workspaceId,
+      resolvedWorkspaceId,
       workspaceSettings?.workspaceName || 'ArthoVista Workspace'
     ),
   };

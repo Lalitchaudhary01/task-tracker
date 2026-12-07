@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useMemo, useState, useTransition } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import {
   AlertCircle,
@@ -26,8 +27,20 @@ import type {
 } from '../../types';
 import { formatInrCurrencyPaise } from '../../utils';
 import { ExecutiveDashboardSkeleton } from '../executive/ExecutiveDashboardSkeleton';
-import { PaymentAndRefundAnalysisPanel } from '../revenue/PaymentAndRefundAnalysisPanel';
 import { Phase3KpiCard } from '../revenue/Phase3KpiCard';
+
+const PaymentAndRefundAnalysisPanel = dynamic(
+  () =>
+    import('../revenue/PaymentAndRefundAnalysisPanel').then(
+      (m) => m.PaymentAndRefundAnalysisPanel
+    ),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="h-56 animate-pulse rounded-xl border border-slate-200 bg-slate-50/70" />
+    ),
+  }
+);
 
 interface CollectionsAnalyticsClientProps {
   context: AnalyticsPortalAccessContextDTO;

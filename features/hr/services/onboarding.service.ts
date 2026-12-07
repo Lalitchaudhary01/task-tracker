@@ -11,6 +11,11 @@ import {
 } from '../constants/navigation';
 import { assertSelfOnboardingItemEditable } from '../lib/authorization';
 import {
+  findHrActiveUsersByIds,
+  findHrDepartmentInWorkspace,
+  findHrRoleById,
+} from '../repositories';
+import {
   listEmployeeDocuments,
   parseRequiredDocumentCategories,
 } from './employee-document.service';
@@ -349,23 +354,35 @@ export async function createOnboardingTemplate(
     }>;
   }
 ): Promise<OnboardingTemplateDTO> {
-  if (input.departmentId) {
-    const dept = await prisma.department.findUnique({
-      where: { id: input.departmentId },
-      select: { id: true, workspaceId: true },
-    });
-    if (!dept || dept.workspaceId !== workspaceId) {
-      throw new AuthError('Selected department does not belong to this workspace.', 400);
-    }
+  const assigneeIds = Array.from(
+    new Set(
+      input.items
+        .map((i) => i.assignedUserId)
+        .filter((id): id is string => Boolean(id))
+    )
+  );
+  const [dept, role, validAssignees] = await Promise.all([
+    input.departmentId
+      ? findHrDepartmentInWorkspace(input.departmentId, workspaceId)
+      : Promise.resolve(null),
+    input.roleId ? findHrRoleById(input.roleId) : Promise.resolve(null),
+    findHrActiveUsersByIds(assigneeIds, workspaceId),
+  ]);
+
+  if (input.departmentId && !dept) {
+    throw new AuthError(
+      'Selected department does not belong to this workspace.',
+      400
+    );
   }
-  if (input.roleId) {
-    const role = await prisma.role.findUnique({
-      where: { id: input.roleId },
-      select: { id: true },
-    });
-    if (!role) {
-      throw new AuthError('Selected role not found.', 400);
-    }
+  if (input.roleId && !role) {
+    throw new AuthError('Selected role not found.', 400);
+  }
+  if (validAssignees.length !== assigneeIds.length) {
+    throw new AuthError(
+      'All template task assignees must be active workspace members.',
+      400
+    );
   }
 
   const created = await prisma.onboardingTemplate.create({
@@ -983,10 +1000,7 @@ export async function getOnboardingDashboardData(
     filtered = filtered.filter((r) => r.status === input.status);
   }
   if (input.departmentId && input.departmentId !== 'ALL') {
-    const dept = await prisma.department.findUnique({
-      where: { id: input.departmentId },
-      select: { name: true },
-    });
+    const dept = await findHrDepartmentInWorkspace(input.departmentId, workspaceId);
     if (dept) {
       filtered = filtered.filter((r) => r.departmentName === dept.name);
     }

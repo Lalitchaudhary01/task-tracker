@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { ShieldAlert } from 'lucide-react';
 import { useWorkspace } from '@/features/providers';
 import { getAuditLogsAction } from '@/features/providers/actions/workspace.actions';
@@ -10,9 +10,12 @@ import { FilterDropdown } from '@/components/common/FilterDropdown';
 import { AccessDenied } from '@/components/common/AccessDenied';
 import { RoleBadge } from '@/components/common/RoleBadge';
 import { DataTable, ColumnDef } from '@/components/common/DataTable';
+import { PaginationBar } from '@/components/common/PaginationBar';
 import { EmptyState } from '@/components/common/EmptyState';
 import { AuditLogEntry } from '@/types';
 import { formatTimestamp } from '@/lib/utils';
+
+const PAGE_SIZE = 20;
 
 export function AuditLogsClient() {
   const { permissions } = useWorkspace();
@@ -20,7 +23,9 @@ export function AuditLogsClient() {
   const [loading, setLoading] = useState(permissions.canViewAuditLogs);
   const [forbidden, setForbidden] = useState(false);
   const [search, setSearch] = useState('');
+  const deferredSearch = useDeferredValue(search);
   const [targetFilter, setTargetFilter] = useState('all');
+  const [page, setPage] = useState(1);
 
   useEffect(() => {
     if (!permissions.canViewAuditLogs) {
@@ -28,7 +33,7 @@ export function AuditLogsClient() {
     }
     let active = true;
     getAuditLogsAction({
-      search: search.trim() || undefined,
+      search: deferredSearch.trim() || undefined,
       targetType: targetFilter !== 'all' ? targetFilter : undefined,
     })
       .then((res) => {
@@ -46,7 +51,69 @@ export function AuditLogsClient() {
     return () => {
       active = false;
     };
-  }, [permissions.canViewAuditLogs, search, targetFilter]);
+  }, [permissions.canViewAuditLogs, deferredSearch, targetFilter]);
+
+  const columns = useMemo<ColumnDef<AuditLogEntry>[]>(
+    () => [
+      {
+        key: 'timestamp',
+        header: 'Timestamp',
+        render: (row) => (
+          <span className="text-xs text-slate-500 whitespace-nowrap tabular-nums">
+            {formatTimestamp(row.createdAt)}
+          </span>
+        ),
+      },
+      {
+        key: 'actor',
+        header: 'Actor',
+        render: (row) => (
+          <div className="flex items-center gap-2">
+            <div>
+              <div className="text-xs font-semibold text-slate-900">
+                {row.actorName}
+              </div>
+              <div className="text-[11px] text-slate-400">{row.actorEmail}</div>
+            </div>
+            <RoleBadge role={row.actorRole} />
+          </div>
+        ),
+      },
+      {
+        key: 'action',
+        header: 'Action',
+        render: (row) => (
+          <span className="rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 font-mono text-[11px] font-medium text-[#5249C9]">
+            {row.action}
+          </span>
+        ),
+      },
+      {
+        key: 'target',
+        header: 'Target',
+        render: (row) => (
+          <div>
+            <span className="mr-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
+              {row.targetType}
+            </span>
+            <span className="text-xs font-medium text-slate-800">
+              {row.targetLabel}
+            </span>
+          </div>
+        ),
+      },
+      {
+        key: 'metadata',
+        header: 'Metadata',
+        render: (row) => (
+          <code className="block max-w-[260px] truncate rounded bg-slate-50 px-2 py-1 font-mono text-[10px] text-slate-600">
+            {JSON.stringify(row.metadata)}
+          </code>
+        ),
+      },
+    ],
+    []
+  );
 
   if (!permissions.canViewAuditLogs || forbidden) {
     return (
@@ -57,64 +124,8 @@ export function AuditLogsClient() {
     );
   }
 
-  const columns: ColumnDef<AuditLogEntry>[] = [
-    {
-      key: 'timestamp',
-      header: 'Timestamp',
-      render: (row) => (
-        <span className="text-xs text-slate-500 whitespace-nowrap tabular-nums">
-          {formatTimestamp(row.createdAt)}
-        </span>
-      ),
-    },
-    {
-      key: 'actor',
-      header: 'Actor',
-      render: (row) => (
-        <div className="flex items-center gap-2">
-          <div>
-            <div className="text-xs font-semibold text-slate-900">
-              {row.actorName}
-            </div>
-            <div className="text-[11px] text-slate-400">{row.actorEmail}</div>
-          </div>
-          <RoleBadge role={row.actorRole} />
-        </div>
-      ),
-    },
-    {
-      key: 'action',
-      header: 'Action',
-      render: (row) => (
-        <span className="rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 font-mono text-[11px] font-medium text-[#5249C9]">
-          {row.action}
-        </span>
-      ),
-    },
-    {
-      key: 'target',
-      header: 'Target',
-      render: (row) => (
-        <div>
-          <span className="mr-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">
-            {row.targetType}
-          </span>
-          <span className="text-xs font-medium text-slate-800">
-            {row.targetLabel}
-          </span>
-        </div>
-      ),
-    },
-    {
-      key: 'metadata',
-      header: 'Metadata',
-      render: (row) => (
-        <code className="block max-w-[260px] truncate rounded bg-slate-50 px-2 py-1 font-mono text-[10px] text-slate-600">
-          {JSON.stringify(row.metadata)}
-        </code>
-      ),
-    },
-  ];
+  const safePage = Math.min(page, Math.max(1, Math.ceil(logs.length / PAGE_SIZE)));
+  const pagedLogs = logs.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
   return (
     <div className="mx-auto max-w-[1400px] space-y-5">
@@ -132,14 +143,20 @@ export function AuditLogsClient() {
       <div className="flex flex-wrap items-center gap-2.5 rounded-xl border border-slate-200 bg-white p-3.5">
         <SearchInput
           value={search}
-          onChange={setSearch}
+          onChange={(next) => {
+            setSearch(next);
+            setPage(1);
+          }}
           placeholder="Search actor, action, or target..."
           className="w-full sm:w-72"
         />
         <FilterDropdown
           label="Target"
           value={targetFilter}
-          onChange={setTargetFilter}
+          onChange={(next) => {
+            setTargetFilter(next);
+            setPage(1);
+          }}
           options={[
             { label: 'All', value: 'all' },
             { label: 'Users', value: 'USER' },
@@ -157,18 +174,29 @@ export function AuditLogsClient() {
           Loading audit logs...
         </div>
       ) : (
-        <DataTable
-          data={logs}
-          columns={columns}
-          keyExtractor={(row) => row.id}
-          caption="Global workspace security audit logs"
-          emptyState={
-            <EmptyState
-              title="No audit events match your filters"
-              description="Try clearing your search or target filter."
+        <div className="space-y-3">
+          <DataTable
+            data={pagedLogs}
+            columns={columns}
+            keyExtractor={(row) => row.id}
+            caption="Global workspace security audit logs"
+            emptyState={
+              <EmptyState
+                title="No audit events match your filters"
+                description="Try clearing your search or target filter."
+              />
+            }
+          />
+          {logs.length > PAGE_SIZE && (
+            <PaginationBar
+              page={safePage}
+              pageSize={PAGE_SIZE}
+              total={logs.length}
+              itemLabel="events"
+              onPageChange={setPage}
             />
-          }
-        />
+          )}
+        </div>
       )}
     </div>
   );

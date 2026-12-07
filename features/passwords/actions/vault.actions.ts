@@ -402,7 +402,7 @@ export async function registerUserKeyPairAction(
     });
 
     await recordVaultAuditEvent({
-      workspaceId: WORKSPACE_ID,
+      workspaceId,
       actorId: user.id,
       eventType: 'KEYPAIR_REGISTERED',
     });
@@ -421,7 +421,8 @@ export async function createVaultAction(
 ): Promise<ActionResult<{ vault: VaultSummaryDTO; expiresAt: number }>> {
   try {
     const user = await requireAuth();
-    const sessionExp = await getZkVaultSessionExpiry(user.id, WORKSPACE_ID);
+    const workspaceId = user.workspaceId || WORKSPACE_ID;
+    const sessionExp = await getZkVaultSessionExpiry(user.id, workspaceId);
     if (!sessionExp) {
       return { ok: false, error: 'Vault is locked. Please unlock first.' };
     }
@@ -438,7 +439,7 @@ export async function createVaultAction(
     const created = await prisma.$transaction(async (tx) => {
       const vault = await tx.vault.create({
         data: {
-          workspaceId: WORKSPACE_ID,
+          workspaceId,
           createdById: user.id,
           name: input.name,
           icon: input.icon,
@@ -478,12 +479,12 @@ export async function createVaultAction(
     });
     const expiresAt = await setZkVaultSessionCookie(
       user.id,
-      WORKSPACE_ID,
+      workspaceId,
       account?.inactivityMinutes ?? 15
     );
 
     await recordVaultAuditEvent({
-      workspaceId: WORKSPACE_ID,
+      workspaceId,
       vaultId: created.vault.id,
       actorId: user.id,
       eventType: 'VAULT_CREATED',
@@ -530,7 +531,8 @@ export async function updateVaultAction(
 ): Promise<ActionResult<{ vaultId: string; name: string; icon: VaultIconName; expiresAt: number }>> {
   try {
     const user = await requireAuth();
-    const sessionExp = await getZkVaultSessionExpiry(user.id, WORKSPACE_ID);
+    const workspaceId = user.workspaceId || WORKSPACE_ID;
+    const sessionExp = await getZkVaultSessionExpiry(user.id, workspaceId);
     if (!sessionExp) {
       return { ok: false, error: 'Vault is locked. Please unlock first.' };
     }
@@ -551,7 +553,7 @@ export async function updateVaultAction(
 
     if (
       !membership ||
-      membership.vault.workspaceId !== WORKSPACE_ID ||
+      membership.vault.workspaceId !== workspaceId ||
       membership.role !== 'MANAGER'
     ) {
       return { ok: false, error: 'Forbidden: vault manager permission required.' };
@@ -568,12 +570,12 @@ export async function updateVaultAction(
     });
     const expiresAt = await setZkVaultSessionCookie(
       user.id,
-      WORKSPACE_ID,
+      workspaceId,
       account?.inactivityMinutes ?? 15
     );
 
     await recordVaultAuditEvent({
-      workspaceId: WORKSPACE_ID,
+      workspaceId,
       vaultId,
       actorId: user.id,
       eventType: 'VAULT_UPDATED',
@@ -595,7 +597,8 @@ export async function archiveVaultAction(
 ): Promise<ActionResult<{ vaultId: string; archived: boolean; expiresAt: number }>> {
   try {
     const user = await requireAuth();
-    const sessionExp = await getZkVaultSessionExpiry(user.id, WORKSPACE_ID);
+    const workspaceId = user.workspaceId || WORKSPACE_ID;
+    const sessionExp = await getZkVaultSessionExpiry(user.id, workspaceId);
     if (!sessionExp) {
       return { ok: false, error: 'Vault is locked. Please unlock first.' };
     }
@@ -613,7 +616,7 @@ export async function archiveVaultAction(
 
     if (
       !membership ||
-      membership.vault.workspaceId !== WORKSPACE_ID ||
+      membership.vault.workspaceId !== workspaceId ||
       membership.role !== 'MANAGER'
     ) {
       return { ok: false, error: 'Forbidden: vault manager permission required.' };
@@ -634,12 +637,12 @@ export async function archiveVaultAction(
     });
     const expiresAt = await setZkVaultSessionCookie(
       user.id,
-      WORKSPACE_ID,
+      workspaceId,
       account?.inactivityMinutes ?? 15
     );
 
     await recordVaultAuditEvent({
-      workspaceId: WORKSPACE_ID,
+      workspaceId,
       vaultId,
       actorId: user.id,
       eventType: archived ? 'VAULT_ARCHIVED' : 'VAULT_UNARCHIVED',
@@ -660,7 +663,8 @@ export async function deleteVaultAction(
 ): Promise<ActionResult<{ vaultId: string; expiresAt: number }>> {
   try {
     const user = await requireAuth();
-    const sessionExp = await getZkVaultSessionExpiry(user.id, WORKSPACE_ID);
+    const workspaceId = user.workspaceId || WORKSPACE_ID;
+    const sessionExp = await getZkVaultSessionExpiry(user.id, workspaceId);
     if (!sessionExp) {
       return { ok: false, error: 'Vault is locked. Please unlock first.' };
     }
@@ -678,7 +682,7 @@ export async function deleteVaultAction(
 
     if (
       !membership ||
-      membership.vault.workspaceId !== WORKSPACE_ID ||
+      membership.vault.workspaceId !== workspaceId ||
       membership.role !== 'MANAGER'
     ) {
       return { ok: false, error: 'Forbidden: vault manager permission required.' };
@@ -696,12 +700,12 @@ export async function deleteVaultAction(
     });
     const expiresAt = await setZkVaultSessionCookie(
       user.id,
-      WORKSPACE_ID,
+      workspaceId,
       account?.inactivityMinutes ?? 15
     );
 
     await recordVaultAuditEvent({
-      workspaceId: WORKSPACE_ID,
+      workspaceId,
       actorId: user.id,
       eventType: 'VAULT_DELETED',
       targetId: vaultId,
@@ -744,7 +748,8 @@ export async function updateVaultInactivityAction(
 ): Promise<ActionResult<{ inactivityMinutes: number; expiresAt: number }>> {
   try {
     const user = await requireAuth();
-    const sessionExp = await getZkVaultSessionExpiry(user.id, WORKSPACE_ID);
+    const workspaceId = user.workspaceId || WORKSPACE_ID;
+    const sessionExp = await getZkVaultSessionExpiry(user.id, workspaceId);
     if (!sessionExp) {
       return { ok: false, error: 'Vault is locked. Please unlock first.' };
     }
@@ -761,12 +766,12 @@ export async function updateVaultInactivityAction(
 
     const expiresAt = await setZkVaultSessionCookie(
       user.id,
-      WORKSPACE_ID,
+      workspaceId,
       parsed.data.inactivityMinutes
     );
 
     await recordVaultAuditEvent({
-      workspaceId: WORKSPACE_ID,
+      workspaceId,
       actorId: user.id,
       eventType: 'SETTINGS_UPDATED',
       metadata: { inactivityMinutes: parsed.data.inactivityMinutes },
@@ -789,6 +794,7 @@ export async function getVaultAuditEventsAction(
 ): Promise<ActionResult<VaultAuditEventDTO[]>> {
   try {
     const user = await requireAuth();
+    const workspaceId = user.workspaceId || WORKSPACE_ID;
     const parsed = rawInput ? auditQuerySchema.safeParse(rawInput) : { success: true as const, data: {} as { vaultId?: string; eventType?: string } };
     if (!parsed.success) {
       return { ok: false, error: 'Invalid audit filter parameters.' };
@@ -802,7 +808,7 @@ export async function getVaultAuditEventsAction(
 
     const rows = await prisma.vaultAuditEvent.findMany({
       where: {
-        workspaceId: WORKSPACE_ID,
+        workspaceId,
         ...(parsed.data.vaultId ? { vaultId: parsed.data.vaultId } : {}),
         ...(parsed.data.eventType ? { eventType: parsed.data.eventType } : {}),
         OR: [

@@ -291,3 +291,27 @@ test('Modular Tasks architecture separates actions/services/repository and enfor
     assert.ok(actionBarrel.includes(slice), `Missing barrel export for ${slice}`);
   }
 });
+
+test('Personal daily plan project creation omits timezone-less createdAt string and resolves __personal__ safely', () => {
+  const read = (rel: string) =>
+    fs.readFileSync(path.join(ROOT, rel), 'utf8');
+
+  const repoSrc = read('features/tasks/repositories/task.repository.ts');
+  const personalFnStart = repoSrc.indexOf('export async function findOrCreatePersonalProjectForUser');
+  const personalFnEnd = repoSrc.indexOf('export async function createTaskWithRelations');
+  assert.ok(personalFnStart !== -1 && personalFnEnd > personalFnStart);
+
+  const personalFnSrc = repoSrc.slice(personalFnStart, personalFnEnd);
+  assert.equal(
+    personalFnSrc.includes('createdAt:'),
+    false,
+    'Project.createdAt is DateTime @default(now()); must not pass local timestamp string'
+  );
+  assert.ok(personalFnSrc.includes("ownerId: user.id"));
+  assert.ok(personalFnSrc.includes("name: 'My Daily Plan'"));
+  assert.ok(personalFnSrc.includes('resolvePersonalProjectCode'));
+
+  const serviceSrc = read('features/tasks/services/task.service.ts');
+  assert.ok(serviceSrc.includes("updates.projectId === '__personal__'"));
+  assert.ok(serviceSrc.includes('findOrCreatePersonalProjectForUser'));
+});

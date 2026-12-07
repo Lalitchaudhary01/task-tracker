@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useMemo, useState, useTransition } from 'react';
+import React, { useDeferredValue, useMemo, useState, useTransition } from 'react';
+import dynamic from 'next/dynamic';
 import {
   AlertTriangle,
   ArrowUpDown,
@@ -12,6 +13,7 @@ import {
   Target,
 } from 'lucide-react';
 import { EmptyState } from '@/components/common/EmptyState';
+import { OverlayLoadingFallback } from '@/components/common/LazyFallback';
 import { PageHeader } from '@/components/common/PageHeader';
 import { triggerBrowserCsvDownload } from '@/lib/utils';
 import { exportGoalsCsvAction, getGoalsDashboardAction } from '../../actions';
@@ -23,8 +25,15 @@ import type {
   Phase8GoalExportDataset,
 } from '../../types';
 import { ExecutiveDashboardSkeleton } from '../executive/ExecutiveDashboardSkeleton';
-import { GoalCreateDialog } from './GoalCreateDialog';
-import { GoalDetailDrawer } from './GoalDetailDrawer';
+
+const GoalCreateDialog = dynamic(
+  () => import('./GoalCreateDialog').then((m) => m.GoalCreateDialog),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
+const GoalDetailDrawer = dynamic(
+  () => import('./GoalDetailDrawer').then((m) => m.GoalDetailDrawer),
+  { ssr: false, loading: () => <OverlayLoadingFallback /> }
+);
 
 interface GoalsDashboardClientProps {
   context: AnalyticsPortalAccessContextDTO;
@@ -56,6 +65,7 @@ export function GoalsDashboardClient({
   const [quarter, setQuarter] = useState('');
   const [monthKey, setMonthKey] = useState('');
   const [search, setSearch] = useState('');
+  const deferredSearch = useDeferredValue(search);
   const [sortBy, setSortBy] = useState<'END_DATE' | 'ACHIEVEMENT'>('END_DATE');
 
   const [createOpen, setCreateOpen] = useState(false);
@@ -124,7 +134,7 @@ export function GoalsDashboardClient({
   };
 
   const visibleGoals = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     const list = data.goals.filter(
       (g) =>
         !q ||
@@ -141,7 +151,7 @@ export function GoalsDashboardClient({
       );
     }
     return list;
-  }, [data.goals, search, sortBy]);
+  }, [data.goals, deferredSearch, sortBy]);
 
   const currentYear = Number(data.todayIso.slice(0, 4));
   const fyYears = [currentYear - 1, currentYear, currentYear + 1];
