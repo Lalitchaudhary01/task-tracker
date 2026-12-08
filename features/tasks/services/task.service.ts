@@ -1,8 +1,8 @@
 import { recordAuditLog } from '@/lib/audit';
 import { nowIsoLocal } from '@/lib/domain-helpers';
 import { measurePerf, recordPerfMetric } from '@/lib/perf';
-import { prisma } from '@/lib/prisma';
-import { runAfterResponseSafely, runWithDbRetry } from '@/lib/server-after';
+import { runAfterResponseSafely } from '@/lib/server-after';
+import { NotificationDispatcherService } from '@/features/notifications/services';
 import {
   canAccessProject,
   canAccessTask,
@@ -166,20 +166,21 @@ export async function createTaskService(
     await runAfterResponseSafely('tasks:create:postWrite', async () => {
       await Promise.all([
         assigneeId !== user.id
-          ? runWithDbRetry('tasks:create:notification', () =>
-              prisma.notification.create({
-                data: {
-                  userId: assigneeId,
-                  title: `Task assigned: ${created.code}`,
-                  message: `${user.name} assigned "${created.title}" to you.`,
-                  timestamp,
-                  read: false,
-                  link: '/dashboard/tasks',
-                  targetId: created.id,
-                  targetType: 'task',
-                },
-              })
-            )
+          ? NotificationDispatcherService.dispatch({
+              workspaceId: user.workspaceId,
+              recipientIds: [assigneeId],
+              actorId: user.id,
+              category: 'TASKS',
+              eventType: 'TASK_ASSIGNED',
+              severity: 'INFO',
+              title: `Task assigned: ${created.code}`,
+              message: `${user.name} assigned "${created.title}" to you.`,
+              timestamp,
+              link: '/dashboard/tasks',
+              targetId: created.id,
+              targetType: 'task',
+              skipRecipientUserValidation: true,
+            })
           : Promise.resolve(),
         recordAuditLog({
           actor: user,
@@ -478,24 +479,108 @@ export async function updateTaskService(
         invalidateAuthCacheForUsers([existing.assigneeId, updates.assigneeId]);
       }
 
+      const statusChanged = Boolean(
+        updates.status && updates.status !== existing.status
+      );
+      const priorityChanged = Boolean(updates.priority);
+      const deadlineChanged = updates.dueDate !== undefined;
+
       await runAfterResponseSafely('tasks:update:postWrite', async () => {
+        const notifications: Promise<unknown>[] = [];
+
+        if (reassignedOther && updates.assigneeId) {
+          notifications.push(
+            NotificationDispatcherService.dispatch({
+              workspaceId: user.workspaceId,
+              recipientIds: [updates.assigneeId],
+              actorId: user.id,
+              category: 'TASKS',
+              eventType: 'TASK_REASSIGNED',
+              severity: 'INFO',
+              title: `Task reassigned: ${updated.code}`,
+              message: `${user.name} assigned "${updated.title}" to you.`,
+              timestamp,
+              link: '/dashboard/tasks',
+              targetId: updated.id,
+              targetType: 'task',
+              skipRecipientUserValidation: true,
+            })
+          );
+        }
+
+        const stakeholderIds = [updated.assigneeId, existing.assignedById].filter(
+          (id): id is string => Boolean(id) && id !== (reassignedOther ? updates.assigneeId : '')
+        );
+
+        if (statusChanged && stakeholderIds.length > 0) {
+          const isCompleted = updated.status === 'Completed';
+          const isReopened = existing.status === 'Completed' && !isCompleted;
+          notifications.push(
+            NotificationDispatcherService.dispatch({
+              workspaceId: user.workspaceId,
+              recipientIds: stakeholderIds,
+              actorId: user.id,
+              category: 'TASKS',
+              eventType: isCompleted
+                ? 'TASK_COMPLETED'
+                : isReopened
+                  ? 'TASK_REOPENED'
+                  : 'TASK_STATUS_CHANGED',
+              severity: isCompleted ? 'SUCCESS' : isReopened ? 'WARNING' : 'INFO',
+              title: isCompleted
+                ? `Task completed: ${updated.code}`
+                : isReopened
+                  ? `Task reopened: ${updated.code}`
+                  : `Task status updated: ${updated.code}`,
+              message: `${user.name} updated "${updated.title}" from ${existing.status} to ${updated.status}.`,
+              timestamp,
+              link: '/dashboard/tasks',
+              targetId: updated.id,
+              targetType: 'task',
+            })
+          );
+        }
+
+        if (priorityChanged && stakeholderIds.length > 0) {
+          notifications.push(
+            NotificationDispatcherService.dispatch({
+              workspaceId: user.workspaceId,
+              recipientIds: stakeholderIds,
+              actorId: user.id,
+              category: 'TASKS',
+              eventType: 'TASK_PRIORITY_CHANGED',
+              severity: updated.priority === 'Critical' ? 'URGENT' : 'WARNING',
+              title: `Task priority updated: ${updated.code}`,
+              message: `${user.name} changed priority of "${updated.title}" to ${updated.priority}.`,
+              timestamp,
+              link: '/dashboard/tasks',
+              targetId: updated.id,
+              targetType: 'task',
+            })
+          );
+        }
+
+        if (deadlineChanged && stakeholderIds.length > 0) {
+          notifications.push(
+            NotificationDispatcherService.dispatch({
+              workspaceId: user.workspaceId,
+              recipientIds: stakeholderIds,
+              actorId: user.id,
+              category: 'TASKS',
+              eventType: 'TASK_DEADLINE_CHANGED',
+              severity: 'WARNING',
+              title: `Task deadline updated: ${updated.code}`,
+              message: `${user.name} updated deadline for "${updated.title}" to ${updated.dueDate || 'unset'}.`,
+              timestamp,
+              link: '/dashboard/tasks',
+              targetId: updated.id,
+              targetType: 'task',
+            })
+          );
+        }
+
         await Promise.all([
-          reassignedOther && updates.assigneeId
-            ? runWithDbRetry('tasks:update:notification', () =>
-                prisma.notification.create({
-                  data: {
-                    userId: updates.assigneeId!,
-                    title: `Task reassigned: ${updated.code}`,
-                    message: `${user.name} assigned "${updated.title}" to you.`,
-                    timestamp,
-                    read: false,
-                    link: '/dashboard/tasks',
-                    targetId: updated.id,
-                    targetType: 'task',
-                  },
-                })
-              )
-            : Promise.resolve(),
+          ...notifications,
           recordAuditLog({
             actor: user,
             action: 'TASK_UPDATED',
@@ -545,16 +630,33 @@ export async function deleteTaskService(
       }
 
       await deleteTaskById(taskId);
-      await runAfterResponseSafely('tasks:delete:postWrite', () =>
-        recordAuditLog({
-          actor: user,
-          action: 'TASK_DELETED',
-          targetType: 'TASK',
-          targetId: access.task.id,
-          targetLabel: `${access.task.code} · ${access.task.title}`,
-          metadata: { workspaceId: user.workspaceId },
-        })
-      );
+      await runAfterResponseSafely('tasks:delete:postWrite', async () => {
+        await Promise.all([
+          NotificationDispatcherService.dispatch({
+            workspaceId: user.workspaceId,
+            recipientIds: [access.task.assigneeId, access.task.assignedById].filter(
+              (id): id is string => Boolean(id)
+            ),
+            actorId: user.id,
+            category: 'TASKS',
+            eventType: 'TASK_DELETED',
+            severity: 'WARNING',
+            title: `Task deleted: ${access.task.code}`,
+            message: `${user.name} deleted "${access.task.title}".`,
+            link: '/dashboard/tasks',
+            targetId: access.task.id,
+            targetType: 'task',
+          }),
+          recordAuditLog({
+            actor: user,
+            action: 'TASK_DELETED',
+            targetType: 'TASK',
+            targetId: access.task.id,
+            targetLabel: `${access.task.code} · ${access.task.title}`,
+            metadata: { workspaceId: user.workspaceId },
+          }),
+        ]);
+      });
 
       return { ok: true, data: undefined };
     },

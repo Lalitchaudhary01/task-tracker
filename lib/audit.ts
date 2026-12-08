@@ -49,7 +49,9 @@ export interface AuditLogInput {
     | 'FINANCE_CONTRACT'
     | 'FINANCE_CONTRACT_TEMPLATE'
     | 'FINANCE_REPORT'
-    | 'BUSINESS_ANALYTICS';
+    | 'BUSINESS_ANALYTICS'
+    | 'NOTIFICATION_TEMPLATE'
+    | 'NOTIFICATION_DELIVERY';
   targetId: string;
   targetLabel: string;
   metadata?: Record<string, unknown>;

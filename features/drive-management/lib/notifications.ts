@@ -1,82 +1,79 @@
-import { prisma } from '@/lib/prisma';
+import { NotificationDispatcherService } from '@/features/notifications/services';
+import type { NotificationSeverity } from '@/features/notifications/types';
 
 function formatNotificationTimestamp(now = new Date()): string {
   return now.toISOString();
 }
 
 /**
- * Sends a notification through the shared Workspace Notification table while
- * preventing duplicate unread notifications for the same event/target.
+ * Sends a notification through the centralized NotificationDispatcherService
+ * while preventing duplicate unread notifications for the same event/target.
  */
 export async function sendDeduplicatedDriveNotifications(input: {
+  workspaceId?: string;
+  actorId?: string | null;
   userIds: string[];
   title: string;
   message: string;
   link: string;
   targetId: string;
   targetType?: string;
+  eventType?: string;
+  severity?: NotificationSeverity;
 }): Promise<number> {
   const uniqueUserIds = Array.from(new Set(input.userIds.filter(Boolean)));
   if (uniqueUserIds.length === 0) return 0;
 
-  const targetType = input.targetType ?? 'drive_access_request';
-  const existingUnread = await prisma.notification.findMany({
-    where: {
-      userId: { in: uniqueUserIds },
-      targetId: input.targetId,
-      targetType,
-      title: input.title,
-      read: false,
-    },
-    select: { userId: true },
+  const result = await NotificationDispatcherService.dispatch({
+    workspaceId: input.workspaceId ?? 'default',
+    recipientIds: uniqueUserIds,
+    actorId: input.actorId ?? null,
+    category: 'DRIVE',
+    eventType: input.eventType ?? 'DRIVE_ACCESS_REQUEST_DECISION',
+    severity: input.severity ?? 'INFO',
+    title: input.title,
+    message: input.message,
+    timestamp: formatNotificationTimestamp(),
+    link: input.link,
+    targetId: input.targetId,
+    targetType: input.targetType ?? 'drive_access_request',
+    deduplicate: 'UNREAD',
+    excludeActor: false,
   });
 
-  const alreadyNotified = new Set(existingUnread.map((n) => n.userId));
-  const recipients = uniqueUserIds.filter((uid) => !alreadyNotified.has(uid));
-  if (recipients.length === 0) return 0;
-
-  const timestamp = formatNotificationTimestamp();
-  await prisma.notification.createMany({
-    data: recipients.map((userId) => ({
-      userId,
-      title: input.title,
-      message: input.message,
-      timestamp,
-      read: false,
-      link: input.link,
-      targetId: input.targetId,
-      targetType,
-    })),
-  });
-
-  return recipients.length;
+  return result.createdCount;
 }
 
 export async function notifyWorkspaceAdminsOfAccessRequest(input: {
+  workspaceId?: string;
+  actorId?: string | null;
   requestId: string;
   requesterName: string;
   clientName: string;
   folderPath: string;
 }): Promise<number> {
-  const admins = await prisma.user.findMany({
-    where: {
-      status: 'ACTIVE',
-      role: { isAdmin: true },
-    },
-    select: { id: true },
-  });
-
-  return sendDeduplicatedDriveNotifications({
-    userIds: admins.map((a) => a.id),
+  const result = await NotificationDispatcherService.dispatchToWorkspaceAdmins({
+    workspaceId: input.workspaceId ?? 'default',
+    actorId: input.actorId ?? null,
+    category: 'DRIVE',
+    eventType: 'DRIVE_ACCESS_REQUEST_SUBMITTED',
+    severity: 'INFO',
     title: 'New Drive Access Request',
     message: `${input.requesterName} requested access to ${input.clientName} (${input.folderPath}).`,
+    timestamp: formatNotificationTimestamp(),
     link: '/admin/drive-management/requests',
     targetId: input.requestId,
     targetType: 'drive_access_request',
+    deduplicate: 'UNREAD',
+    excludeActor: false,
   });
+
+  return result.createdCount;
 }
 
 export async function notifyEmployeeOfRequestDecision(input: {
+  workspaceId?: string;
+  actorId?: string | null;
   requesterId: string;
   requestId: string;
   decision: 'APPROVED' | 'REJECTED' | 'CANCELLED';
@@ -87,6 +84,12 @@ export async function notifyEmployeeOfRequestDecision(input: {
     APPROVED: 'Drive Access Request Approved',
     REJECTED: 'Drive Access Request Declined',
     CANCELLED: 'Drive Access Request Cancelled',
+  } as const;
+
+  const severityMap = {
+    APPROVED: 'SUCCESS',
+    REJECTED: 'WARNING',
+    CANCELLED: 'INFO',
   } as const;
 
   const baseMessage =
@@ -101,11 +104,15 @@ export async function notifyEmployeeOfRequestDecision(input: {
     : baseMessage;
 
   return sendDeduplicatedDriveNotifications({
+    workspaceId: input.workspaceId ?? 'default',
+    actorId: input.actorId ?? null,
     userIds: [input.requesterId],
     title: titleMap[input.decision],
     message,
     link: '/dashboard/my-drive/requests',
     targetId: input.requestId,
     targetType: 'drive_access_request',
+    eventType: 'DRIVE_ACCESS_REQUEST_DECISION',
+    severity: severityMap[input.decision],
   });
 }

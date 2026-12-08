@@ -2,6 +2,7 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { recordAuditLog } from '@/lib/audit';
 import { recordDriveActivityLog } from '@/features/drive-management/lib/audit';
+import { NotificationDispatcherService } from '@/features/notifications/services';
 import { AuthError, invalidateAuthCache, type AuthUser } from '@/lib/rbac';
 import type { UserStatus } from '@/types';
 import { DEFAULT_OFFBOARDING_CHECKLIST_ITEMS } from '../constants/navigation';
@@ -625,6 +626,24 @@ export async function initiateOffboardingCase(
     },
   });
 
+  // Notify only designated HR owner & reporting manager with sanitized details (never expose internal remarks or exit reason)
+  await NotificationDispatcherService.dispatch({
+    workspaceId,
+    recipientIds: [resolvedHrOwnerId, resolvedManagerId].filter(
+      (id): id is string => Boolean(id) && id !== employee.id
+    ),
+    actorId: actor.id,
+    category: 'HR',
+    eventType: 'HR_OFFBOARDING_INITIATED',
+    severity: 'WARNING',
+    title: `Offboarding case initiated: ${created.caseNumber}`,
+    message: `${actor.name} opened offboarding workflow ${created.caseNumber} (LWD: ${created.lastWorkingDay}).`,
+    link: `/hr/offboarding/${created.id}`,
+    targetId: created.id,
+    targetType: 'offboarding_case',
+    idempotencyKey: `offboarding-initiated:${created.id}`,
+  });
+
   return serializeOffboardingCase(created);
 }
 
@@ -1246,7 +1265,16 @@ export async function decideOffboardingApproval(
 ): Promise<OffboardingApprovalDTO> {
   const offCase = await prisma.offboardingCase.findUnique({
     where: { id: input.caseId },
-    select: { id: true, workspaceId: true, employeeId: true, status: true, caseNumber: true },
+    select: {
+      id: true,
+      workspaceId: true,
+      employeeId: true,
+      status: true,
+      caseNumber: true,
+      hrOwnerId: true,
+      managerId: true,
+      initiatedById: true,
+    },
   });
   if (!offCase || offCase.workspaceId !== workspaceId) {
     throw new AuthError('Offboarding case not found.', 404);
@@ -1323,6 +1351,24 @@ export async function decideOffboardingApproval(
       approvalType: input.approvalType,
       decision: input.decision,
     },
+  });
+
+  await NotificationDispatcherService.dispatch({
+    workspaceId,
+    recipientIds: [
+      offCase.hrOwnerId,
+      offCase.initiatedById,
+      offCase.managerId,
+    ].filter((id): id is string => Boolean(id) && id !== offCase.employeeId),
+    actorId: actor.id,
+    category: 'HR',
+    eventType: 'HR_OFFBOARDING_APPROVAL_DECIDED',
+    severity: input.decision === 'REJECTED' ? 'WARNING' : 'INFO',
+    title: `Offboarding ${input.approvalType} gate ${input.decision.toLowerCase()}: ${offCase.caseNumber}`,
+    message: `${actor.name} marked the ${input.approvalType} offboarding gate as ${input.decision}.`,
+    link: `/hr/offboarding/${offCase.id}`,
+    targetId: offCase.id,
+    targetType: 'offboarding_case',
   });
 
   return {
@@ -1567,6 +1613,25 @@ export async function completeOffboardingCase(
       vaultDevicesRevoked: revocationSummary.vaultDevicesRevoked,
       sessionRevoked: true,
     },
+  });
+
+  await NotificationDispatcherService.dispatch({
+    workspaceId,
+    recipientIds: [
+      existing.hrOwnerId,
+      existing.managerId,
+      existing.initiatedById,
+    ].filter((id): id is string => Boolean(id) && id !== existing.employeeId),
+    actorId: actor.id,
+    category: 'HR',
+    eventType: 'HR_OFFBOARDING_COMPLETED',
+    severity: 'SUCCESS',
+    title: `Offboarding finalized: ${existing.caseNumber}`,
+    message: `${actor.name} completed offboarding case ${existing.caseNumber} and revoked module access.`,
+    link: `/hr/offboarding/${existing.id}`,
+    targetId: existing.id,
+    targetType: 'offboarding_case',
+    idempotencyKey: `offboarding-completed:${existing.id}`,
   });
 
   invalidateAuthCache(existing.employeeId);

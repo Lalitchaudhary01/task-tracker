@@ -136,6 +136,8 @@ export async function submitAccessRequestAction(
         },
       }),
       notifyWorkspaceAdminsOfAccessRequest({
+        workspaceId: resolveDriveWorkspaceId(user.workspaceId),
+        actorId: user.id,
         requestId: created.id,
         requesterName: user.name,
         clientName: client.name,
@@ -196,6 +198,8 @@ export async function cancelAccessRequestAction(
         metadata: { requestId: req.id },
       }),
       notifyEmployeeOfRequestDecision({
+        workspaceId: resolveDriveWorkspaceId(user.workspaceId),
+        actorId: user.id,
         requesterId: user.id,
         requestId: req.id,
         decision: 'CANCELLED',
@@ -408,6 +412,8 @@ export async function approveAccessRequestAction(rawInput: unknown): Promise<
         },
       }),
       notifyEmployeeOfRequestDecision({
+        workspaceId: resolveDriveWorkspaceId(admin.workspaceId),
+        actorId: admin.id,
         requesterId: req.requesterId,
         requestId: req.id,
         decision: 'APPROVED',
@@ -483,6 +489,8 @@ export async function rejectAccessRequestAction(
         },
       }),
       notifyEmployeeOfRequestDecision({
+        workspaceId: resolveDriveWorkspaceId(admin.workspaceId),
+        actorId: admin.id,
         requesterId: req.requesterId,
         requestId: req.id,
         decision: 'REJECTED',

@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/prisma';
 import { recordAuditLog } from '@/lib/audit';
+import { NotificationDispatcherService } from '@/features/notifications/services';
 import { AuthError, type AuthUser } from '@/lib/rbac';
 import type { MilestoneReleaseActionInput } from '../schemas/milestone.schema';
 import type {
@@ -237,7 +238,7 @@ export async function executeMilestoneReleaseAction(
         workspaceId: context.workspaceId,
       },
       include: {
-        project: { select: { id: true, name: true, status: true } },
+        project: { select: { id: true, name: true, status: true, ownerId: true } },
         installmentMappings: {
           include: {
             paymentInstallment: {
@@ -372,6 +373,8 @@ export async function executeMilestoneReleaseAction(
       milestoneId: milestone.id,
       milestoneReference: milestone.milestoneReference,
       projectName: milestone.project.name,
+      projectOwnerId: milestone.project.ownerId,
+      createdById: milestone.createdById,
       transition,
     };
   });
@@ -389,5 +392,29 @@ export async function executeMilestoneReleaseAction(
     },
   });
 
-  return outcome;
+  if (input.action === 'RELEASE' || input.action === 'OVERRIDE') {
+    await NotificationDispatcherService.dispatch({
+      workspaceId: context.workspaceId,
+      recipientIds: [outcome.projectOwnerId, outcome.createdById].filter(
+        (id): id is string => Boolean(id)
+      ),
+      actorId: actor.id,
+      category: 'FINANCE',
+      eventType: 'FINANCE_MILESTONE_RELEASED',
+      severity: 'SUCCESS',
+      title: `Milestone released: ${outcome.milestoneReference}`,
+      message: `${actor.name} released milestone ${outcome.milestoneReference} for project "${outcome.projectName}".`,
+      link: '/finance/milestones',
+      targetId: outcome.milestoneId,
+      targetType: 'project_milestone',
+      idempotencyKey: `finance-milestone-released:${outcome.milestoneId}:${input.action}`,
+    });
+  }
+
+  return {
+    milestoneId: outcome.milestoneId,
+    milestoneReference: outcome.milestoneReference,
+    projectName: outcome.projectName,
+    transition: outcome.transition,
+  };
 }

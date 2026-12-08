@@ -3,6 +3,11 @@ import { prisma } from '@/lib/prisma';
 import { recordAuditLog } from '@/lib/audit';
 import { AuthError, type AuthUser } from '@/lib/rbac';
 import { todayYmdLocal } from '@/lib/domain-helpers';
+import { NotificationDispatcherService } from '@/features/notifications/services';
+import type {
+  NotificationCategory,
+  NotificationSeverity,
+} from '@/features/notifications/types';
 import type { EmploymentType, UserStatus } from '@/types';
 import {
   DEFAULT_ONBOARDING_CHECKLIST_ITEMS,
@@ -85,9 +90,18 @@ export function evaluateOnboardingCompletionReadiness(input: {
   };
 }
 
+/**
+ * Creates an HR notification via NotificationDispatcherService using
+ * `UNREAD_OR_SAME_DAY` deduplication (`OR: [{ read: false }, { createdAt: { gte: startOfDay } }]`).
+ */
 export async function createDeduplicatedNotification(
   db: Prisma.TransactionClient | typeof prisma,
   input: {
+    workspaceId?: string;
+    actorId?: string | null;
+    category?: NotificationCategory;
+    eventType?: string;
+    severity?: NotificationSeverity;
     userId: string;
     title: string;
     message: string;
@@ -96,39 +110,35 @@ export async function createDeduplicatedNotification(
     targetType: string;
   }
 ): Promise<boolean> {
-  const startOfDay = new Date();
-  startOfDay.setUTCHours(0, 0, 0, 0);
-
-  const existing = await db.notification.findFirst({
-    where: {
-      userId: input.userId,
-      targetId: input.targetId,
-      targetType: input.targetType,
-      title: input.title,
-      OR: [{ read: false }, { createdAt: { gte: startOfDay } }],
-    },
-    select: { id: true },
+  const result = await NotificationDispatcherService.dispatch({
+    workspaceId: input.workspaceId ?? 'default',
+    recipientIds: [input.userId],
+    actorId: input.actorId ?? null,
+    category: input.category ?? 'HR',
+    eventType: input.eventType ?? 'HR_NOTIFICATION',
+    severity: input.severity ?? 'INFO',
+    title: input.title,
+    message: input.message,
+    timestamp: 'Just now',
+    link: input.link,
+    targetId: input.targetId,
+    targetType: input.targetType,
+    deduplicate: 'UNREAD_OR_SAME_DAY',
+    excludeActor: false,
+    skipRecipientUserValidation: true,
+    db,
   });
-  if (existing) return false;
-
-  await db.notification.create({
-    data: {
-      userId: input.userId,
-      title: input.title,
-      message: input.message,
-      timestamp: 'Just now',
-      read: false,
-      link: input.link,
-      targetId: input.targetId,
-      targetType: input.targetType,
-    },
-  });
-  return true;
+  return result.createdCount > 0;
 }
 
 export async function createDeduplicatedNotificationsBatch(
   db: Prisma.TransactionClient | typeof prisma,
   inputs: Array<{
+    workspaceId?: string;
+    actorId?: string | null;
+    category?: NotificationCategory;
+    eventType?: string;
+    severity?: NotificationSeverity;
     userId: string;
     title: string;
     message: string;
@@ -139,57 +149,29 @@ export async function createDeduplicatedNotificationsBatch(
 ): Promise<number> {
   if (inputs.length === 0) return 0;
 
-  const startOfDay = new Date();
-  startOfDay.setUTCHours(0, 0, 0, 0);
-
-  const userIds = Array.from(new Set(inputs.map((i) => i.userId)));
-  const targetIds = Array.from(new Set(inputs.map((i) => i.targetId)));
-  const existingRows = await db.notification.findMany({
-    where: {
-      userId: { in: userIds },
-      targetId: { in: targetIds },
-      OR: [{ read: false }, { createdAt: { gte: startOfDay } }],
-    },
-    select: { userId: true, targetId: true, targetType: true, title: true },
-  });
-
-  const existingKeys = new Set(
-    existingRows.map(
-      (r) => `${r.userId}::${r.targetId ?? ''}::${r.targetType ?? ''}::${r.title}`
-    )
-  );
-
-  const toCreate: Array<{
-    userId: string;
-    title: string;
-    message: string;
-    timestamp: string;
-    read: boolean;
-    link: string;
-    targetId: string;
-    targetType: string;
-  }> = [];
-
-  for (const input of inputs) {
-    const key = `${input.userId}::${input.targetId}::${input.targetType}::${input.title}`;
-    if (existingKeys.has(key)) continue;
-    existingKeys.add(key);
-    toCreate.push({
-      userId: input.userId,
+  const workspaceId = inputs[0]?.workspaceId ?? 'default';
+  const result = await NotificationDispatcherService.dispatchBatch({
+    workspaceId,
+    deduplicate: 'UNREAD_OR_SAME_DAY',
+    excludeActor: false,
+    skipRecipientUserValidation: true,
+    db,
+    items: inputs.map((input) => ({
+      recipientId: input.userId,
+      actorId: input.actorId ?? null,
+      category: input.category ?? 'HR',
+      eventType: input.eventType ?? 'HR_NOTIFICATION',
+      severity: input.severity ?? 'INFO',
       title: input.title,
       message: input.message,
       timestamp: 'Just now',
-      read: false,
       link: input.link,
       targetId: input.targetId,
       targetType: input.targetType,
-    });
-  }
+    })),
+  });
 
-  if (toCreate.length === 0) return 0;
-
-  const res = await db.notification.createMany({ data: toCreate });
-  return res.count;
+  return result.createdCount;
 }
 
 const TEMPLATE_INCLUDE = {
@@ -870,6 +852,10 @@ export async function initiateOnboardingInsideTransaction(
   });
 
   await createDeduplicatedNotification(tx, {
+    workspaceId: input.workspaceId,
+    actorId: input.actor.id,
+    category: 'HR',
+    eventType: 'HR_ONBOARDING_ASSIGNED',
     userId: employee.id,
     title: 'Welcome! Onboarding checklist assigned',
     message: `Your onboarding checklist (${onboardingCode}) using "${template.name}" is ready. Joining date: ${input.joiningDate}.`,
@@ -880,6 +866,10 @@ export async function initiateOnboardingInsideTransaction(
 
   if (resolvedManagerId && resolvedManagerId !== employee.id) {
     await createDeduplicatedNotification(tx, {
+      workspaceId: input.workspaceId,
+      actorId: input.actor.id,
+      category: 'HR',
+      eventType: 'HR_ONBOARDING_MANAGER_ASSIGNED',
       userId: resolvedManagerId,
       title: 'New hire onboarding assigned to you',
       message: `${employee.name} starts on ${input.joiningDate}. Review your manager onboarding tasks.`,
@@ -1671,6 +1661,11 @@ export async function updateOnboardingRecordStatus(
 
     if (input.status === 'COMPLETED') {
       await createDeduplicatedNotification(tx, {
+        workspaceId,
+        actorId: actor.id,
+        category: 'HR',
+        eventType: 'HR_ONBOARDING_COMPLETED',
+        severity: 'SUCCESS',
         userId: existing.employeeId,
         title: 'Onboarding completed!',
         message: `Congratulations! Your onboarding (${existing.onboardingCode}) has been finalized and signed off.`,

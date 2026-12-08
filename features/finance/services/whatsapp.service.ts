@@ -168,7 +168,7 @@ export function buildWhatsAppTemplateParameters(
   ];
 }
 
-const defaultWhatsAppTransport: WhatsAppTransport = {
+export const defaultWhatsAppTransport: WhatsAppTransport = {
   async sendTemplateMessage(params) {
     const endpoint = `https://graph.facebook.com/v21.0/${encodeURIComponent(
       params.phoneNumberId

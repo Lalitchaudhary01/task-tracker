@@ -1,8 +1,8 @@
 import { recordAuditLog } from '@/lib/audit';
 import { nowIsoLocal } from '@/lib/domain-helpers';
 import { measurePerf } from '@/lib/perf';
-import { prisma } from '@/lib/prisma';
-import { runAfterResponseSafely, runWithDbRetry } from '@/lib/server-after';
+import { runAfterResponseSafely } from '@/lib/server-after';
+import { NotificationDispatcherService } from '@/features/notifications/services';
 import {
   canAccessProject,
   invalidateAuthCacheForUsers,
@@ -102,20 +102,21 @@ export async function createProjectService(
       await runAfterResponseSafely('projects:create:postWrite', async () => {
         await Promise.all([
           notifyTargets.length > 0
-            ? runWithDbRetry('projects:create:notification', () =>
-                prisma.notification.createMany({
-                  data: notifyTargets.map((targetUserId) => ({
-                    userId: targetUserId,
-                    title: `Added to project ${created.code}`,
-                    message: `${user.name} added you to "${created.name}".`,
-                    timestamp,
-                    read: false,
-                    link: `/dashboard/projects/${created.id}`,
-                    targetId: created.id,
-                    targetType: 'project',
-                  })),
-                })
-              )
+            ? NotificationDispatcherService.dispatch({
+                workspaceId: user.workspaceId,
+                recipientIds: notifyTargets,
+                actorId: user.id,
+                category: 'PROJECTS',
+                eventType: 'PROJECT_MEMBER_ADDED',
+                severity: 'INFO',
+                title: `Added to project ${created.code}`,
+                message: `${user.name} added you to "${created.name}".`,
+                timestamp,
+                link: `/dashboard/projects/${created.id}`,
+                targetId: created.id,
+                targetType: 'project',
+                skipRecipientUserValidation: true,
+              })
             : Promise.resolve(),
           recordAuditLog({
             actor: user,
@@ -263,16 +264,133 @@ export async function updateProjectService(
         ...updated.members.map((m) => m.userId),
       ]);
 
-      await runAfterResponseSafely('projects:update:postWrite', () =>
-        recordAuditLog({
-          actor: user,
-          action: 'PROJECT_UPDATED',
-          targetType: 'PROJECT',
-          targetId: updated.id,
-          targetLabel: `${updated.code} · ${updated.name}`,
-          metadata: { workspaceId: user.workspaceId },
-        })
+      const updatedMemberSet = new Set([
+        updated.ownerId,
+        ...updated.members.map((m) => m.userId),
+      ]);
+      const removedMemberIds =
+        nextMemberIds !== undefined
+          ? existing.members
+              .map((m) => m.userId)
+              .filter((id) => !updatedMemberSet.has(id))
+          : [];
+      const statusChanged = Boolean(
+        updates.status && updates.status !== existing.status
       );
+      const deadlineChanged = updates.deadline !== undefined;
+      const teamRecipientIds = Array.from(updatedMemberSet);
+
+      await runAfterResponseSafely('projects:update:postWrite', async () => {
+        const notifications: Promise<unknown>[] = [];
+
+        if (newlyAddedMemberIds.length > 0) {
+          notifications.push(
+            NotificationDispatcherService.dispatch({
+              workspaceId: user.workspaceId,
+              recipientIds: newlyAddedMemberIds,
+              actorId: user.id,
+              category: 'PROJECTS',
+              eventType: 'PROJECT_MEMBER_ADDED',
+              severity: 'INFO',
+              title: `Added to ${updated.code}`,
+              message: `${user.name} added you to project "${updated.name}".`,
+              link: `/dashboard/projects/${updated.id}`,
+              targetId: updated.id,
+              targetType: 'project',
+              skipRecipientUserValidation: true,
+            })
+          );
+        }
+
+        if (removedMemberIds.length > 0) {
+          notifications.push(
+            NotificationDispatcherService.dispatch({
+              workspaceId: user.workspaceId,
+              recipientIds: removedMemberIds,
+              actorId: user.id,
+              category: 'PROJECTS',
+              eventType: 'PROJECT_MEMBER_REMOVED',
+              severity: 'WARNING',
+              title: `Removed from ${updated.code}`,
+              message: `${user.name} removed you from project "${updated.name}".`,
+              link: '/dashboard/projects',
+              targetId: updated.id,
+              targetType: 'project',
+            })
+          );
+        }
+
+        if (ownerChanged) {
+          notifications.push(
+            NotificationDispatcherService.dispatch({
+              workspaceId: user.workspaceId,
+              recipientIds: [updated.ownerId, existing.ownerId],
+              actorId: user.id,
+              category: 'PROJECTS',
+              eventType: 'PROJECT_OWNER_CHANGED',
+              severity: 'INFO',
+              title: `Project ownership updated: ${updated.code}`,
+              message: `${user.name} transferred ownership of project "${updated.name}".`,
+              link: `/dashboard/projects/${updated.id}`,
+              targetId: updated.id,
+              targetType: 'project',
+            })
+          );
+        }
+
+        if (statusChanged && teamRecipientIds.length > 0) {
+          const isCompleted = updated.status === 'Completed';
+          notifications.push(
+            NotificationDispatcherService.dispatch({
+              workspaceId: user.workspaceId,
+              recipientIds: teamRecipientIds,
+              actorId: user.id,
+              category: 'PROJECTS',
+              eventType: isCompleted
+                ? 'PROJECT_COMPLETED'
+                : 'PROJECT_STATUS_CHANGED',
+              severity: isCompleted ? 'SUCCESS' : 'INFO',
+              title: isCompleted
+                ? `Project completed: ${updated.code}`
+                : `Project status updated: ${updated.code}`,
+              message: `${user.name} changed status of "${updated.name}" to ${updated.status}.`,
+              link: `/dashboard/projects/${updated.id}`,
+              targetId: updated.id,
+              targetType: 'project',
+            })
+          );
+        }
+
+        if (deadlineChanged && teamRecipientIds.length > 0) {
+          notifications.push(
+            NotificationDispatcherService.dispatch({
+              workspaceId: user.workspaceId,
+              recipientIds: teamRecipientIds,
+              actorId: user.id,
+              category: 'PROJECTS',
+              eventType: 'PROJECT_UPDATED',
+              severity: 'INFO',
+              title: `Project deadline updated: ${updated.code}`,
+              message: `${user.name} updated deadline of "${updated.name}" to ${updated.deadline || 'unset'}.`,
+              link: `/dashboard/projects/${updated.id}`,
+              targetId: updated.id,
+              targetType: 'project',
+            })
+          );
+        }
+
+        await Promise.all([
+          ...notifications,
+          recordAuditLog({
+            actor: user,
+            action: 'PROJECT_UPDATED',
+            targetType: 'PROJECT',
+            targetId: updated.id,
+            targetLabel: `${updated.code} · ${updated.name}`,
+            metadata: { workspaceId: user.workspaceId },
+          }),
+        ]);
+      });
 
       return { ok: true, data: serializeProject(updated) };
     },
@@ -304,16 +422,34 @@ export async function deleteProjectService(
         ...access.project.members.map((m) => m.userId),
       ]);
 
-      await runAfterResponseSafely('projects:delete:postWrite', () =>
-        recordAuditLog({
-          actor: user,
-          action: 'PROJECT_DELETED',
-          targetType: 'PROJECT',
-          targetId: access.project.id,
-          targetLabel: `${access.project.code} · ${access.project.name}`,
-          metadata: { workspaceId: user.workspaceId },
-        })
-      );
+      await runAfterResponseSafely('projects:delete:postWrite', async () => {
+        await Promise.all([
+          NotificationDispatcherService.dispatch({
+            workspaceId: user.workspaceId,
+            recipientIds: [
+              access.project.ownerId,
+              ...access.project.members.map((m) => m.userId),
+            ],
+            actorId: user.id,
+            category: 'PROJECTS',
+            eventType: 'PROJECT_DELETED',
+            severity: 'WARNING',
+            title: `Project deleted: ${access.project.code}`,
+            message: `${user.name} deleted project "${access.project.name}".`,
+            link: '/dashboard/projects',
+            targetId: access.project.id,
+            targetType: 'project',
+          }),
+          recordAuditLog({
+            actor: user,
+            action: 'PROJECT_DELETED',
+            targetType: 'PROJECT',
+            targetId: access.project.id,
+            targetLabel: `${access.project.code} · ${access.project.name}`,
+            metadata: { workspaceId: user.workspaceId },
+          }),
+        ]);
+      });
 
       return { ok: true, data: undefined };
     },

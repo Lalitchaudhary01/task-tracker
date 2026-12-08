@@ -51,7 +51,9 @@ const hasCurrentModels = Boolean(
     'trainingCourse' in existingPrisma &&
     'userTotpSecurity' in existingPrisma &&
     'userTotpRecoveryCode' in existingPrisma &&
-    'vaultTotpChallenge' in existingPrisma
+    'vaultTotpChallenge' in existingPrisma &&
+    'userNotificationPreference' in existingPrisma &&
+    'notificationTemplate' in existingPrisma
 );
 
 if (existingPrisma && !hasCurrentModels) {

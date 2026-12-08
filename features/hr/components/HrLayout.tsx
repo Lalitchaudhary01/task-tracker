@@ -22,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { WorkspaceNotificationBell } from '@/features/notifications/components/WorkspaceNotificationBell';
 import { HR_ROUTES } from '../constants/navigation';
 import type { HrAccessContextDTO } from '../types';
 
@@ -243,6 +244,10 @@ export function HrLayout({
           </div>
 
           <div className="flex items-center gap-2.5">
+            <WorkspaceNotificationBell
+              enableTaskDrawer={false}
+              buttonClassName="h-9 w-9"
+            />
             <div
               className="flex h-8 w-8 items-center justify-center rounded-full text-[11px] font-bold text-white"
               style={{ backgroundColor: context.avatarColor }}

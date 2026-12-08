@@ -218,7 +218,7 @@ export function redactEmailError(err: unknown): string {
     .slice(0, 280);
 }
 
-const defaultEmailTransport: EmailTransport = {
+export const defaultEmailTransport: EmailTransport = {
   async sendEmail(params) {
     const endpoint =
       params.provider === 'RESEND'

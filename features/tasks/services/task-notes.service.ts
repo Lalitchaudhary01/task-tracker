@@ -1,6 +1,7 @@
 import { nowIsoLocal } from '@/lib/domain-helpers';
-import { prisma } from '@/lib/prisma';
+import { runAfterResponseSafely } from '@/lib/server-after';
 import type { AuthUser } from '@/lib/rbac';
+import { NotificationDispatcherService } from '@/features/notifications/services';
 import type { ActionResult, WorkspaceNote } from '@/types';
 import {
   createWorkspaceNoteRecord,
@@ -35,9 +36,14 @@ async function notifyMentionedUser(params: {
     ? `${params.noteTitle}: "${preview}"`
     : params.noteTitle;
 
-  await prisma.notification.create({
-    data: {
-      userId: params.mentionedUserId,
+  await runAfterResponseSafely('tasks:noteMention:notification', async () => {
+    await NotificationDispatcherService.dispatch({
+      workspaceId: params.actor.workspaceId,
+      recipientIds: [params.mentionedUserId],
+      actorId: params.actor.id,
+      category: params.taskId ? 'TASKS' : params.projectId ? 'PROJECTS' : 'GENERAL',
+      eventType: 'WORKSPACE_NOTE_MENTION',
+      severity: 'INFO',
       title: `${params.actor.name} added a note${
         params.taskCode ? ` on ${params.taskCode}` : ''
       }`,
@@ -45,7 +51,6 @@ async function notifyMentionedUser(params: {
         scopeParts.length ? ` (${scopeParts.join(' · ')})` : ''
       }`,
       timestamp: params.timestamp,
-      read: false,
       link: params.taskId
         ? '/dashboard/tasks'
         : params.projectId
@@ -53,7 +58,8 @@ async function notifyMentionedUser(params: {
           : '/dashboard/tasks',
       targetId: params.taskId ?? params.projectId ?? params.noteId,
       targetType: params.taskId ? 'task' : params.projectId ? 'project' : null,
-    },
+      metadata: { noteId: params.noteId },
+    });
   });
 }
 

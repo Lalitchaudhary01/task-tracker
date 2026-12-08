@@ -7,6 +7,7 @@ import {
 } from '@/lib/rbac';
 import { serializeAuthUser } from '@/lib/serializers';
 import { recordAuditLog } from '@/lib/audit';
+import { NotificationDispatcherService } from '@/features/notifications/services';
 import type { ActionResult } from '@/types';
 import type { LoginActionData, LoginActionInput } from '../types/auth.types';
 import { loginInputSchema } from '../schemas/login.schema';
@@ -42,6 +43,31 @@ export async function loginWithCredentialsService(
       const fingerprint = await getLoginRequestFingerprint();
       const throttle = await checkLoginThrottle(email, fingerprint);
       if (!throttle.allowed) {
+        const lockedUserRec = await findUserWithScopesForLoginByEmail(email).catch(
+          () => null
+        );
+        const lockedUser = lockedUserRec?.user;
+        if (
+          lockedUser &&
+          lockedUser.status === 'ACTIVE' &&
+          lockedUser.deletedAt === null
+        ) {
+          await NotificationDispatcherService.dispatch({
+            workspaceId: lockedUser.workspaceId,
+            recipientIds: [lockedUser.id],
+            category: 'SECURITY',
+            eventType: 'SECURITY_LOGIN_LOCKOUT',
+            severity: 'URGENT',
+            title: 'Security alert: Multiple failed sign-in attempts',
+            message:
+              'Multiple failed sign-in attempts triggered temporary rate-limit protection on your account.',
+            link: '/dashboard/profile',
+            targetId: lockedUser.id,
+            targetType: 'user_security',
+            deduplicate: 'UNREAD_OR_SAME_DAY',
+            skipRecipientUserValidation: true,
+          });
+        }
         return {
           ok: false,
           error:

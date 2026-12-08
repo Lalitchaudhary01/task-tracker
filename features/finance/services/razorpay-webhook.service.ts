@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { recordAuditLog } from '@/lib/audit';
+import { NotificationDispatcherService } from '@/features/notifications/services';
 import { DEFAULT_FINANCE_WORKSPACE_ID } from '../constants/navigation';
 import { recalculateScheduleStatusesTx, type PrismaTxClient } from './installment.service';
 import {
@@ -313,6 +314,30 @@ export async function processRazorpayWebhookRequest(params: {
           eventType: envelope.event,
           entityId,
         },
+      });
+    }
+
+    if (
+      outcome.auditAction === 'finance.gateway_payment.captured' ||
+      outcome.auditAction === 'finance.gateway_payment.failed'
+    ) {
+      const isCapturedEvent =
+        outcome.auditAction === 'finance.gateway_payment.captured';
+      await NotificationDispatcherService.dispatchToFinanceApprovers({
+        workspaceId: outcome.workspaceId,
+        category: 'FINANCE',
+        eventType: isCapturedEvent
+          ? 'FINANCE_PAYMENT_CAPTURED'
+          : 'FINANCE_PAYMENT_FAILED',
+        severity: isCapturedEvent ? 'SUCCESS' : 'WARNING',
+        title: isCapturedEvent
+          ? 'Gateway payment captured'
+          : 'Gateway payment failed',
+        message: outcome.auditLabel || `Razorpay webhook event ${envelope.event}.`,
+        link: '/finance/transactions',
+        targetId: outcome.auditTargetId ?? eventId,
+        targetType: 'payment_transaction',
+        idempotencyKey: `razorpay-webhook:${eventId}`,
       });
     }
 

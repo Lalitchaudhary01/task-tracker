@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { recordAuditLog } from '@/lib/audit';
 import { nowIsoLocal } from '@/lib/domain-helpers';
 import { AuthError, type AuthUser } from '@/lib/rbac';
+import { NotificationDispatcherService } from '@/features/notifications/services';
 import { PREVIEWABLE_DOCUMENT_MIMES } from '@/features/drive-management/constants';
 import {
   deletePrivateDriveObject,
@@ -554,6 +555,36 @@ export async function uploadEmployeeDocument(params: {
     },
   });
 
+  if (actor.id === createdDoc.employeeId) {
+    await NotificationDispatcherService.dispatchToHrReviewers({
+      workspaceId,
+      actorId: actor.id,
+      category: 'HR',
+      eventType: 'HR_DOCUMENT_UPLOADED',
+      severity: 'INFO',
+      title: `Employee document uploaded: ${createdDoc.title}`,
+      message: `${actor.name} uploaded "${createdDoc.title}" for HR verification.`,
+      link: `/hr/documents/${createdDoc.employeeId}`,
+      targetId: createdDoc.id,
+      targetType: 'employee_document',
+      deduplicate: 'UNREAD',
+    });
+  } else if (createdDoc.visibility === 'HR_AND_EMPLOYEE') {
+    await NotificationDispatcherService.dispatch({
+      workspaceId,
+      recipientIds: [createdDoc.employeeId],
+      actorId: actor.id,
+      category: 'HR',
+      eventType: 'HR_DOCUMENT_UPLOADED',
+      severity: 'INFO',
+      title: `New HR document added: ${createdDoc.title}`,
+      message: `HR uploaded "${createdDoc.title}" to your employee document records.`,
+      link: '/dashboard/my-documents',
+      targetId: createdDoc.id,
+      targetType: 'employee_document',
+    });
+  }
+
   return serializeEmployeeDocument(createdDoc);
 }
 
@@ -790,22 +821,44 @@ export async function verifyEmployeeDocument(
     (input.verificationStatus === 'REJECTED' ||
       input.verificationStatus === 'RENEWAL_REQUIRED')
   ) {
-    await prisma.notification.create({
-      data: {
-        userId: updated.employeeId,
-        title:
-          input.verificationStatus === 'REJECTED'
-            ? `Document rejected: ${updated.title}`
-            : `Document renewal requested: ${updated.title}`,
-        message:
-          updated.verificationNotes ||
-          `Please upload an updated file for "${updated.title}" in My Documents.`,
-        timestamp: nowIsoLocal(),
-        read: false,
-        link: '/dashboard/my-documents',
-        targetId: updated.id,
-        targetType: 'employee_document',
-      },
+    await NotificationDispatcherService.dispatch({
+      workspaceId,
+      recipientIds: [updated.employeeId],
+      actorId: actor.id,
+      category: 'HR',
+      eventType: 'HR_DOCUMENT_ACTION_REQUIRED',
+      severity: 'WARNING',
+      title:
+        input.verificationStatus === 'REJECTED'
+          ? `Document rejected: ${updated.title}`
+          : `Document renewal requested: ${updated.title}`,
+      message:
+        updated.verificationNotes ||
+        `Please upload an updated file for "${updated.title}" in My Documents.`,
+      timestamp: nowIsoLocal(),
+      link: '/dashboard/my-documents',
+      targetId: updated.id,
+      targetType: 'employee_document',
+      excludeActor: false,
+    });
+  } else if (
+    updated.visibility === 'HR_AND_EMPLOYEE' &&
+    input.verificationStatus === 'VERIFIED'
+  ) {
+    await NotificationDispatcherService.dispatch({
+      workspaceId,
+      recipientIds: [updated.employeeId],
+      actorId: actor.id,
+      category: 'HR',
+      eventType: 'HR_DOCUMENT_VERIFIED',
+      severity: 'SUCCESS',
+      title: `Document verified: ${updated.title}`,
+      message: `Your HR document "${updated.title}" has been verified.`,
+      timestamp: nowIsoLocal(),
+      link: '/dashboard/my-documents',
+      targetId: updated.id,
+      targetType: 'employee_document',
+      excludeActor: false,
     });
   }
 
@@ -894,22 +947,26 @@ export async function sendDocumentExpiryReminderNotification(
     existing.expiryDate
   );
 
-  await prisma.notification.create({
-    data: {
-      userId: existing.employeeId,
-      title: `Action needed: ${existing.title}`,
-      message:
-        expiryState === 'EXPIRED'
-          ? `Your document "${existing.title}" has expired. Please upload a valid replacement.`
-          : daysUntilExpiry !== null
-            ? `Your document "${existing.title}" expires in ${daysUntilExpiry} day(s). Please upload a renewal.`
-            : `HR requested a document update for "${existing.title}".`,
-      timestamp: nowIsoLocal(),
-      read: false,
-      link: '/dashboard/my-documents',
-      targetId: existing.id,
-      targetType: 'employee_document',
-    },
+  await NotificationDispatcherService.dispatch({
+    workspaceId,
+    recipientIds: [existing.employeeId],
+    actorId: actor.id,
+    category: 'HR',
+    eventType: 'HR_DOCUMENT_EXPIRY_REMINDER',
+    severity: expiryState === 'EXPIRED' ? 'URGENT' : 'WARNING',
+    title: `Action needed: ${existing.title}`,
+    message:
+      expiryState === 'EXPIRED'
+        ? `Your document "${existing.title}" has expired. Please upload a valid replacement.`
+        : daysUntilExpiry !== null
+          ? `Your document "${existing.title}" expires in ${daysUntilExpiry} day(s). Please upload a renewal.`
+          : `HR requested a document update for "${existing.title}".`,
+    timestamp: nowIsoLocal(),
+    link: '/dashboard/my-documents',
+    targetId: existing.id,
+    targetType: 'employee_document',
+    skipRecipientUserValidation: true,
+    excludeActor: false,
   });
 
   await recordAuditLog({

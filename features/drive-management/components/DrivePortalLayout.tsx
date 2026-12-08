@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { PortalNotificationBell } from '@/features/notifications/components/PortalNotificationBell';
 import { DRIVE_MANAGEMENT_ROUTES } from '../constants/navigation';
 import type { DrivePortalAccessContextDTO } from '../types';
 
@@ -253,6 +254,7 @@ export function DrivePortalLayout({
           </div>
 
           <div className="flex items-center gap-2.5">
+            <PortalNotificationBell buttonClassName="h-9 w-9" />
             <div
               className="flex h-8 w-8 items-center justify-center rounded-full text-[11px] font-bold text-white"
               style={{ backgroundColor: context.avatarColor }}

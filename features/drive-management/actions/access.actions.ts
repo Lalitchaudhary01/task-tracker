@@ -2,6 +2,7 @@
 
 import { prisma } from '@/lib/prisma';
 import { getActionErrorMessage } from '@/lib/rbac';
+import { NotificationDispatcherService } from '@/features/notifications/services';
 import type { ActionResult } from '@/types';
 import { requireDrivePortalPermission } from '../lib/authorization';
 import {
@@ -481,6 +482,20 @@ export async function assignFolderPermissionAction(
       }))
     );
 
+    await NotificationDispatcherService.dispatch({
+      workspaceId: WORKSPACE_ID,
+      recipientIds: [targetUser.id],
+      actorId: admin.id,
+      category: 'DRIVE',
+      eventType: 'DRIVE_PERMISSION_GRANTED',
+      severity: 'INFO',
+      title: `Drive folder access granted (${validFolders.length})`,
+      message: `${admin.name} granted folder access permissions across ${validFolders.length} Drive folder(s).`,
+      link: '/dashboard/my-drive',
+      targetId: validFolders[0]?.id ?? null,
+      targetType: 'drive_folder',
+    });
+
     return {
       ok: true,
       data: {
@@ -594,6 +609,20 @@ export async function bulkAssignPermissionsAction(
     }
     await recordDriveActivityLogsBatch(batchLogs);
 
+    await NotificationDispatcherService.dispatch({
+      workspaceId: WORKSPACE_ID,
+      recipientIds: users.map((u) => u.id),
+      actorId: admin.id,
+      category: 'DRIVE',
+      eventType: 'DRIVE_PERMISSION_GRANTED',
+      severity: 'INFO',
+      title: `Drive folder access granted (${folders.length})`,
+      message: `${admin.name} assigned folder access permissions across ${folders.length} Drive folder(s).`,
+      link: '/dashboard/my-drive',
+      targetId: folders[0]?.id ?? null,
+      targetType: 'drive_folder',
+    });
+
     return { ok: true, data: { totalAssignedPairs: users.length * folders.length } };
   } catch (err) {
     return {
@@ -655,6 +684,20 @@ export async function revokeFolderPermissionAction(
           inheritChildren: existing.inheritChildren,
         },
       },
+    });
+
+    await NotificationDispatcherService.dispatch({
+      workspaceId: WORKSPACE_ID,
+      recipientIds: [existing.user.id],
+      actorId: admin.id,
+      category: 'DRIVE',
+      eventType: 'DRIVE_PERMISSION_REVOKED',
+      severity: 'WARNING',
+      title: 'Drive folder access revoked',
+      message: `${admin.name} revoked your access to folder "${existing.folder.path}".`,
+      link: '/dashboard/my-drive',
+      targetId: existing.folderId,
+      targetType: 'drive_folder',
     });
 
     return {

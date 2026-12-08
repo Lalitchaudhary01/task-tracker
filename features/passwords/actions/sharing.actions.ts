@@ -3,6 +3,7 @@
 import { createHash } from 'node:crypto';
 import { prisma } from '@/lib/prisma';
 import { getActionErrorMessage, requireAuth } from '@/lib/rbac';
+import { NotificationDispatcherService } from '@/features/notifications/services';
 import type { ActionResult } from '@/types';
 import {
   accessExternalShareSchema,
@@ -126,6 +127,20 @@ export async function createInternalShareAction(
         permission: input.permission,
         recipientCount: created.recipients.length,
       },
+    });
+
+    await NotificationDispatcherService.dispatch({
+      workspaceId,
+      recipientIds: created.recipients.map((r) => r.user.id),
+      actorId: user.id,
+      category: 'SECURITY',
+      eventType: 'SECURITY_VAULT_ITEM_SHARED',
+      severity: 'INFO',
+      title: 'Encrypted vault item shared with you',
+      message: `${user.name} shared an encrypted Password Vault item (${created.permission} access). Open Password Vault to view.`,
+      link: '/dashboard/passwords',
+      targetId: created.id,
+      targetType: 'vault_share',
     });
 
     return {

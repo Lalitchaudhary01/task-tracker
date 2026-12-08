@@ -1,7 +1,7 @@
 import { recordAuditLog } from '@/lib/audit';
 import { nowIsoLocal } from '@/lib/domain-helpers';
-import { prisma } from '@/lib/prisma';
-import { runAfterResponseSafely, runWithDbRetry } from '@/lib/server-after';
+import { runAfterResponseSafely } from '@/lib/server-after';
+import { NotificationDispatcherService } from '@/features/notifications/services';
 import {
   canAccessProject,
   canEditTaskDetails,
@@ -104,20 +104,21 @@ export async function reassignTaskService(
     await Promise.all([
       input.assigneeId !== user.id &&
       input.assigneeId !== access.task.assigneeId
-        ? runWithDbRetry('tasks:reassign:notification', () =>
-            prisma.notification.create({
-              data: {
-                userId: input.assigneeId,
-                title: `Task reassigned: ${updated.code}`,
-                message: `${user.name} assigned "${updated.title}" to you.`,
-                timestamp,
-                read: false,
-                link: '/dashboard/tasks',
-                targetId: updated.id,
-                targetType: 'task',
-              },
-            })
-          )
+        ? NotificationDispatcherService.dispatch({
+            workspaceId: user.workspaceId,
+            recipientIds: [input.assigneeId],
+            actorId: user.id,
+            category: 'TASKS',
+            eventType: 'TASK_REASSIGNED',
+            severity: 'INFO',
+            title: `Task reassigned: ${updated.code}`,
+            message: `${user.name} assigned "${updated.title}" to you.`,
+            timestamp,
+            link: '/dashboard/tasks',
+            targetId: updated.id,
+            targetType: 'task',
+            skipRecipientUserValidation: true,
+          })
         : Promise.resolve(),
       recordAuditLog({
         actor: user,

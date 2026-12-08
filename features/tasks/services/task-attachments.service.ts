@@ -1,6 +1,7 @@
 import { recordAuditLog } from '@/lib/audit';
 import { nowIsoLocal } from '@/lib/domain-helpers';
 import { runAfterResponseSafely } from '@/lib/server-after';
+import { NotificationDispatcherService } from '@/features/notifications/services';
 import { canEditTaskDetails, type AuthUser } from '@/lib/rbac';
 import { serializeTask } from '@/lib/serializers';
 import type { ActionResult, Task } from '@/types';
@@ -75,16 +76,34 @@ export async function addTaskAttachmentService(
     },
   });
 
-  await runAfterResponseSafely('tasks:attachmentAdd:postWrite', () =>
-    recordAuditLog({
-      actor: user,
-      action: 'TASK_ATTACHMENT_ADDED',
-      targetType: 'TASK',
-      targetId: updated.id,
-      targetLabel: `${updated.code} · ${parsedBytes.cleanName}`,
-      metadata: { workspaceId: user.workspaceId },
-    })
-  );
+  await runAfterResponseSafely('tasks:attachmentAdd:postWrite', async () => {
+    await Promise.all([
+      NotificationDispatcherService.dispatch({
+        workspaceId: user.workspaceId,
+        recipientIds: [access.task.assigneeId, access.task.assignedById].filter(
+          (id): id is string => Boolean(id)
+        ),
+        actorId: user.id,
+        category: 'TASKS',
+        eventType: 'TASK_ATTACHMENT_ADDED',
+        severity: 'INFO',
+        title: `Attachment added to ${updated.code}`,
+        message: `${user.name} attached "${parsedBytes.cleanName}" to "${updated.title}".`,
+        timestamp,
+        link: '/dashboard/tasks',
+        targetId: updated.id,
+        targetType: 'task',
+      }),
+      recordAuditLog({
+        actor: user,
+        action: 'TASK_ATTACHMENT_ADDED',
+        targetType: 'TASK',
+        targetId: updated.id,
+        targetLabel: `${updated.code} · ${parsedBytes.cleanName}`,
+        metadata: { workspaceId: user.workspaceId },
+      }),
+    ]);
+  });
 
   return { ok: true, data: serializeTask(updated) };
 }

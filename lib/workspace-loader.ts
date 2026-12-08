@@ -385,15 +385,23 @@ const loadWorkspaceCatalogAndMeta = cache(
 interface ConsolidatedUserFeedsRow {
   notifications: Array<{
     id: string;
+    workspaceId: string;
     userId: string;
+    actorId: string | null;
+    category: string;
+    eventType: string;
+    severity: string;
     title: string;
     message: string;
     timestamp: string;
     read: boolean;
+    readAt: string | Date | null;
+    archivedAt: string | Date | null;
     link: string;
     targetId: string | null;
     targetType: string | null;
   }>;
+  notificationUnreadCount: number;
   notes: Array<{
     id: string;
     title: string;
@@ -436,20 +444,37 @@ export const loadWorkspaceUserFeeds = cache(
           FROM (
             SELECT
               n."id",
+              n."workspaceId",
               n."userId",
+              n."actorId",
+              n."category",
+              n."eventType",
+              n."severity",
               n."title",
               n."message",
               n."timestamp",
               n."read",
+              n."readAt",
+              n."archivedAt",
               n."link",
               n."targetId",
               n."targetType"
             FROM "Notification" n
             WHERE n."userId" = ${userId}
-            ORDER BY n."createdAt" DESC
+              AND n."workspaceId" = ${workspaceId}
+              AND n."archivedAt" IS NULL
+            ORDER BY n."createdAt" DESC, n."id" DESC
             LIMIT 40
           ) n_row
         ), '[]'::json) AS "notifications",
+        COALESCE((
+          SELECT COUNT(*)::int
+          FROM "Notification" nu
+          WHERE nu."userId" = ${userId}
+            AND nu."workspaceId" = ${workspaceId}
+            AND nu."read" = false
+            AND nu."archivedAt" IS NULL
+        ), 0) AS "notificationUnreadCount",
         COALESCE((
           SELECT json_agg(row_to_json(wn_row))
           FROM (
@@ -507,6 +532,7 @@ export const loadWorkspaceUserFeeds = cache(
     `;
     return {
       notifications: row?.notifications ?? [],
+      notificationUnreadCount: Number(row?.notificationUnreadCount ?? 0),
       notes: row?.notes ?? [],
       recentActivityLogs: row?.recentActivityLogs ?? [],
     };
@@ -1076,20 +1102,37 @@ async function loadWorkspaceBundleSingleQuery(user: AuthUser): Promise<{
         FROM (
           SELECT
             n."id",
+            n."workspaceId",
             n."userId",
+            n."actorId",
+            n."category",
+            n."eventType",
+            n."severity",
             n."title",
             n."message",
             n."timestamp",
             n."read",
+            n."readAt",
+            n."archivedAt",
             n."link",
             n."targetId",
             n."targetType"
           FROM "Notification" n
           WHERE n."userId" = ${userId}
-          ORDER BY n."createdAt" DESC
+            AND n."workspaceId" = ${workspaceId}
+            AND n."archivedAt" IS NULL
+          ORDER BY n."createdAt" DESC, n."id" DESC
           LIMIT 40
         ) n_row
       ), '[]'::json) AS "notifications",
+      COALESCE((
+        SELECT COUNT(*)::int
+        FROM "Notification" nu
+        WHERE nu."userId" = ${userId}
+          AND nu."workspaceId" = ${workspaceId}
+          AND nu."read" = false
+          AND nu."archivedAt" IS NULL
+      ), 0) AS "notificationUnreadCount",
       COALESCE((
         SELECT json_agg(row_to_json(wn_row))
         FROM (
@@ -1155,6 +1198,7 @@ async function loadWorkspaceBundleSingleQuery(user: AuthUser): Promise<{
     },
     feeds: {
       notifications: row?.notifications ?? [],
+      notificationUnreadCount: Number(row?.notificationUnreadCount ?? 0),
       notes: row?.notes ?? [],
       recentActivityLogs: row?.recentActivityLogs ?? [],
     },
@@ -1172,7 +1216,12 @@ export async function loadWorkspaceBundleForUser(
     // Single consolidated SQL CTE round-trip (eliminates 3x connection_limit=1 serialization)
     const { meta, entities, feeds } = await loadWorkspaceBundleSingleQuery(user);
     const { projects: allProjects, tasks: allTasks, users: allUsers } = entities;
-    const { notifications, notes, recentActivityLogs } = feeds;
+    const {
+      notifications,
+      notificationUnreadCount,
+      notes,
+      recentActivityLogs,
+    } = feeds;
     queryDurationMs = performance.now() - qStart;
 
     const serStart = performance.now();
@@ -1363,6 +1412,7 @@ export async function loadWorkspaceBundleForUser(
       })),
       notifications: notifications.map((n) => ({
         id: n.id,
+        workspaceId: n.workspaceId,
         title: n.title,
         message: n.message,
         timestamp: n.timestamp,
@@ -1370,7 +1420,20 @@ export async function loadWorkspaceBundleForUser(
         link: n.link,
         targetId: n.targetId ?? undefined,
         targetType: n.targetType ?? undefined,
+        category: n.category as import('@/types').NotificationCategoryKey,
+        eventType: n.eventType,
+        severity: n.severity as import('@/types').NotificationSeverityKey,
+        actorId: n.actorId ?? null,
+        readAt:
+          n.readAt instanceof Date
+            ? n.readAt.toISOString()
+            : n.readAt ?? null,
+        archivedAt:
+          n.archivedAt instanceof Date
+            ? n.archivedAt.toISOString()
+            : n.archivedAt ?? null,
       })),
+      notificationUnreadCount,
       activities,
       auditLogs,
     };
@@ -1400,9 +1463,10 @@ export async function loadHrWorkspaceReferenceBundle(
   let serializationDurationMs = 0;
   try {
     const qStart = performance.now();
-    const [allUsers, meta] = await Promise.all([
+    const [allUsers, meta, feeds] = await Promise.all([
       loadWorkspaceUsersSingleQuery(user.workspaceId),
       loadWorkspaceCatalogAndMeta(user.workspaceId, user.id, user.isAdmin),
+      loadWorkspaceUserFeeds(user.workspaceId, user.id, user.isAdmin),
     ]);
     queryDurationMs = performance.now() - qStart;
 
@@ -1453,7 +1517,30 @@ export async function loadHrWorkspaceReferenceBundle(
       roles,
       permissionsCatalog,
       notes: [],
-      notifications: [],
+      notifications: feeds.notifications.map((n) => ({
+        id: n.id,
+        workspaceId: n.workspaceId,
+        title: n.title,
+        message: n.message,
+        timestamp: n.timestamp,
+        read: n.read,
+        link: n.link,
+        targetId: n.targetId ?? undefined,
+        targetType: n.targetType ?? undefined,
+        category: n.category as import('@/types').NotificationCategoryKey,
+        eventType: n.eventType,
+        severity: n.severity as import('@/types').NotificationSeverityKey,
+        actorId: n.actorId ?? null,
+        readAt:
+          n.readAt instanceof Date
+            ? n.readAt.toISOString()
+            : n.readAt ?? null,
+        archivedAt:
+          n.archivedAt instanceof Date
+            ? n.archivedAt.toISOString()
+            : n.archivedAt ?? null,
+      })),
+      notificationUnreadCount: feeds.notificationUnreadCount,
       activities: [],
       auditLogs: [],
     };

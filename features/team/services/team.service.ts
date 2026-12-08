@@ -4,6 +4,7 @@ import { invalidateAuthCache, normalizeLoginRole, type AuthUser } from '@/lib/rb
 import { serializeUser } from '@/lib/serializers';
 import { recordAuditLog } from '@/lib/audit';
 import { runAfterResponseSafely } from '@/lib/server-after';
+import { NotificationDispatcherService } from '@/features/notifications/services';
 import {
   computeInitials,
   pickAvatarColor,
@@ -566,26 +567,54 @@ export async function updateTeamMemberService(
     invalidateAuthCache(updated.id);
   }
 
-  await runAfterResponseSafely('team:updateMember:postWrite', () =>
-    recordAuditLog({
-      actor,
-      action: roleChanged
-        ? 'USER_ROLE_CHANGED'
+  await runAfterResponseSafely('team:updateMember:postWrite', async () => {
+    const notifications: Promise<unknown>[] = [];
+    if (roleChanged || statusChanged || passwordReset) {
+      const changeSummary = roleChanged
+        ? `Role updated from ${existing.role.name} to ${nextRoleName}.`
         : statusChanged
-        ? updated.status === 'ACTIVE'
-          ? 'USER_ACTIVATED'
-          : 'USER_DEACTIVATED'
-        : 'USER_UPDATED',
-      targetType: 'USER',
-      targetId: updated.id,
-      targetLabel: `${updated.name} (${updated.email})`,
-      metadata: roleChanged
-        ? { previousRole: existing.role.name, newRole: nextRoleName }
-        : statusChanged
-        ? { previousStatus: existing.status, newStatus: updated.status }
-        : {},
-    })
-  );
+          ? `Account status changed from ${existing.status} to ${updated.status}.`
+          : 'An administrator reset your workspace password.';
+      notifications.push(
+        NotificationDispatcherService.dispatch({
+          workspaceId: actor.workspaceId,
+          recipientIds: [updated.id],
+          actorId: actor.id,
+          category: 'SECURITY',
+          eventType: 'SECURITY_USER_ROLE_OR_STATUS_CHANGED',
+          severity: passwordReset || statusChanged ? 'WARNING' : 'INFO',
+          title: 'Account security settings updated',
+          message: `${actor.name}: ${changeSummary}`,
+          link: '/dashboard/profile',
+          targetId: updated.id,
+          targetType: 'user_security',
+          excludeActor: false,
+        })
+      );
+    }
+
+    await Promise.all([
+      ...notifications,
+      recordAuditLog({
+        actor,
+        action: roleChanged
+          ? 'USER_ROLE_CHANGED'
+          : statusChanged
+          ? updated.status === 'ACTIVE'
+            ? 'USER_ACTIVATED'
+            : 'USER_DEACTIVATED'
+          : 'USER_UPDATED',
+        targetType: 'USER',
+        targetId: updated.id,
+        targetLabel: `${updated.name} (${updated.email})`,
+        metadata: roleChanged
+          ? { previousRole: existing.role.name, newRole: nextRoleName }
+          : statusChanged
+          ? { previousStatus: existing.status, newStatus: updated.status }
+          : {},
+      }),
+    ]);
+  });
 
   return { ok: true, data: serializeUser(updated) };
 }

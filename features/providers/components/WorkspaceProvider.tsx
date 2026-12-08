@@ -42,6 +42,15 @@ import { useGlobalToasts } from '@/components/providers/ToastProvider';
 import { logoutAction } from '@/features/auth/actions/auth.actions';
 import type { LoginActionData } from '@/features/auth/types/auth.types';
 import {
+  archiveAllReadNotificationsAction,
+  archiveNotificationAction,
+  markNotificationUnreadAction,
+  restoreNotificationAction,
+} from '@/features/notifications/actions';
+import { useNotificationRealtimeSync } from '@/features/notifications/hooks/useNotificationRealtimeSync';
+import { applyDeltaToNotificationList } from '@/features/notifications/utils';
+import type { NotificationRecordDTO } from '@/features/notifications/types';
+import {
   getWorkspaceDataAction,
   markAllNotificationsReadAction,
   markNotificationReadAction,
@@ -240,6 +249,7 @@ interface WorkspaceContextValue {
   activities: ActivityLogItem[];
   auditLogs: AuditLogEntry[];
   notifications: NotificationItem[];
+  unreadNotificationCount: number;
   settings: WorkspaceSettings;
   notes: WorkspaceNote[];
 
@@ -324,8 +334,13 @@ interface WorkspaceContextValue {
     bio?: string;
     availability?: TeamMember['availability'];
   }) => Promise<boolean>;
-  markNotificationRead: (id: string) => Promise<void>;
-  markAllNotificationsRead: () => Promise<void>;
+  markNotificationRead: (id: string) => Promise<boolean>;
+  markNotificationUnread: (id: string) => Promise<boolean>;
+  markAllNotificationsRead: () => Promise<boolean>;
+  archiveNotification: (id: string) => Promise<boolean>;
+  restoreNotification: (id: string) => Promise<boolean>;
+  archiveAllReadNotifications: () => Promise<boolean>;
+  syncNotificationUnreadCount: (count: number) => void;
   updateSettings: (updates: Partial<WorkspaceSettings>) => Promise<boolean>;
 
   // Global modal/drawer orchestration
@@ -415,6 +430,11 @@ export function WorkspaceProvider({
   const [notifications, setNotifications] = useState<NotificationItem[]>(
     () => initialBundle?.notifications ?? []
   );
+  const [unreadNotificationCount, setUnreadNotificationCount] = useState<number>(
+    () =>
+      initialBundle?.notificationUnreadCount ??
+      (initialBundle?.notifications ?? []).filter((n) => !n.read).length
+  );
   const [settings, setSettings] = useState<WorkspaceSettings>(
     () => initialBundle?.settings ?? DEFAULT_SETTINGS
   );
@@ -445,8 +465,113 @@ export function WorkspaceProvider({
   const departmentsRef = useRef<DepartmentItem[]>(departments);
   const notesRef = useRef<WorkspaceNote[]>(notes);
   const currentMemberRef = useRef<TeamMember | null>(currentMember);
+  const notificationsRef = useRef<NotificationItem[]>(notifications);
+  const unreadCountRef = useRef<number>(unreadNotificationCount);
   const refreshInFlightRef = useRef<Promise<void> | null>(null);
   const taskDetailsInFlightRef = useRef<Map<string, Promise<void>>>(new Map());
+
+  const trackedNotificationIds = useMemo(
+    () => notifications.map((n) => n.id),
+    [notifications]
+  );
+
+  const { notifyLocalMutation: notifyLocalNotificationMutation } =
+    useNotificationRealtimeSync({
+      initialUnreadCount: initialBundle?.notificationUnreadCount,
+      trackedIds: trackedNotificationIds,
+      enabled: isAuthenticated && !skipAutoFetch,
+      onDelta: (delta) => {
+        setNotifications((prev) => {
+          const asDtos: NotificationRecordDTO[] = prev.map((n) => ({
+            id: n.id,
+            workspaceId: n.workspaceId ?? activeWorkspaceId,
+            userId: currentMemberRef.current?.id ?? '',
+            actorId: n.actorId ?? null,
+            category: n.category ?? 'GENERAL',
+            eventType: n.eventType ?? 'GENERAL',
+            severity: n.severity ?? 'INFO',
+            title: n.title,
+            message: n.message,
+            timestamp: n.timestamp,
+            read: n.read,
+            readAt: n.readAt ?? null,
+            archivedAt: n.archivedAt ?? null,
+            link: n.link,
+            targetId: n.targetId ?? null,
+            targetType: n.targetType ?? null,
+            metadataJson: '{}',
+            createdAt: n.timestamp,
+          }));
+          const merged = applyDeltaToNotificationList({
+            currentItems: asDtos,
+            newItems: delta.newItems,
+            stateUpdates: delta.stateUpdates,
+            filters: { status: 'ALL', sort: 'newest' },
+            prependNewItems: true,
+            maxItems: 40,
+          });
+          return merged.items.map((n) => ({
+            id: n.id,
+            userId: n.userId,
+            workspaceId: n.workspaceId,
+            actorId: n.actorId ?? undefined,
+            category: n.category,
+            eventType: n.eventType,
+            severity: n.severity,
+            title: n.title,
+            message: n.message,
+            timestamp: n.timestamp,
+            read: n.read,
+            readAt: n.readAt ?? undefined,
+            archivedAt: n.archivedAt ?? undefined,
+            link: n.link,
+            targetId: n.targetId ?? undefined,
+            targetType: n.targetType ?? undefined,
+          }));
+        });
+        setUnreadNotificationCount(delta.unreadCount);
+      },
+      onBroadcast: (broadcast) => {
+        setUnreadNotificationCount(broadcast.unreadCount);
+        const idSet = new Set(broadcast.notificationIds ?? []);
+        if (
+          broadcast.operation === 'MARK_ALL_READ' ||
+          broadcast.operation === 'MARK_READ' ||
+          broadcast.operation === 'MARK_UNREAD' ||
+          broadcast.operation === 'ARCHIVE' ||
+          broadcast.operation === 'ARCHIVE_ALL_READ'
+        ) {
+          setNotifications((prev) =>
+            prev
+              .map((n) => {
+                if (broadcast.operation === 'MARK_ALL_READ') {
+                  return { ...n, read: true };
+                }
+                if (broadcast.operation === 'MARK_READ' && idSet.has(n.id)) {
+                  return { ...n, read: true };
+                }
+                if (broadcast.operation === 'MARK_UNREAD' && idSet.has(n.id)) {
+                  return { ...n, read: false, readAt: null };
+                }
+                return n;
+              })
+              .filter((n) => {
+                if (broadcast.operation === 'ARCHIVE' && idSet.has(n.id)) return false;
+                if (broadcast.operation === 'ARCHIVE_ALL_READ' && n.read) return false;
+                return true;
+              })
+          );
+        }
+      },
+    });
+
+  useEffect(() => {
+    notificationsRef.current = notifications;
+  }, [notifications]);
+
+  useEffect(() => {
+    unreadCountRef.current = unreadNotificationCount;
+  }, [unreadNotificationCount]);
 
   useEffect(() => {
     tasksRef.current = tasks;
@@ -507,6 +632,7 @@ export function WorkspaceProvider({
     setActivities([]);
     setAuditLogs([]);
     setNotifications([]);
+    setUnreadNotificationCount(0);
     setNotes([]);
     setSelectedTaskId(null);
     setCreateTaskModalOpen(false);
@@ -529,6 +655,10 @@ export function WorkspaceProvider({
     setRoles(bundle.roles);
     setPermissionsCatalog(bundle.permissionsCatalog);
     setNotifications(bundle.notifications);
+    setUnreadNotificationCount(
+      bundle.notificationUnreadCount ??
+        bundle.notifications.filter((n) => !n.read).length
+    );
     setNotes(bundle.notes);
     setSettings(bundle.settings);
     setActivities(bundle.activities);
@@ -1523,18 +1653,197 @@ export function WorkspaceProvider({
     [pushToast]
   );
 
-  const markNotificationRead = useCallback(async (id: string) => {
-    setNotifications((prev) =>
-      prev.map((n) => (n.id === id ? { ...n, read: true } : n))
-    );
-    await markNotificationReadAction(id);
+  const syncNotificationUnreadCount = useCallback((count: number) => {
+    setUnreadNotificationCount(Math.max(0, count));
   }, []);
 
-  const markAllNotificationsRead = useCallback(async () => {
+  const markNotificationRead = useCallback(
+    async (id: string): Promise<boolean> => {
+      const prevNotifications = notificationsRef.current;
+      const prevUnread = unreadCountRef.current;
+      const target = prevNotifications.find((n) => n.id === id);
+
+      if (target && !target.read) {
+        setNotifications((prev) =>
+          prev.map((n) => (n.id === id ? { ...n, read: true } : n))
+        );
+        setUnreadNotificationCount((c) => Math.max(0, c - 1));
+      }
+
+      const res = await markNotificationReadAction(id);
+      if (!res.ok) {
+        setNotifications(prevNotifications);
+        setUnreadNotificationCount(prevUnread);
+        pushToast({
+          title: 'Failed to update notification',
+          description: res.error,
+          variant: 'danger',
+        });
+        return false;
+      }
+
+      const nextUnread =
+        typeof res.data?.unreadCount === 'number'
+          ? res.data.unreadCount
+          : Math.max(0, prevUnread - (target && !target.read ? 1 : 0));
+      setUnreadNotificationCount(nextUnread);
+      notifyLocalNotificationMutation({
+        operation: 'MARK_READ',
+        notificationIds: [id],
+        unreadCount: nextUnread,
+      });
+      return true;
+    },
+    [pushToast, notifyLocalNotificationMutation]
+  );
+
+  const markNotificationUnread = useCallback(
+    async (id: string): Promise<boolean> => {
+      const prevNotifications = notificationsRef.current;
+      const prevUnread = unreadCountRef.current;
+      const target = prevNotifications.find((n) => n.id === id);
+
+      if (target && target.read) {
+        setNotifications((prev) =>
+          prev.map((n) =>
+            n.id === id ? { ...n, read: false, readAt: null } : n
+          )
+        );
+        setUnreadNotificationCount((c) => c + 1);
+      }
+
+      const res = await markNotificationUnreadAction(id);
+      if (!res.ok) {
+        setNotifications(prevNotifications);
+        setUnreadNotificationCount(prevUnread);
+        pushToast({
+          title: 'Failed to mark notification unread',
+          description: res.error,
+          variant: 'danger',
+        });
+        return false;
+      }
+
+      setUnreadNotificationCount(res.data.unreadCount);
+      notifyLocalNotificationMutation({
+        operation: 'MARK_UNREAD',
+        notificationIds: [id],
+        unreadCount: res.data.unreadCount,
+      });
+      return true;
+    },
+    [pushToast, notifyLocalNotificationMutation]
+  );
+
+  const markAllNotificationsRead = useCallback(async (): Promise<boolean> => {
+    const prevNotifications = notificationsRef.current;
+    const prevUnread = unreadCountRef.current;
+
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-    await markAllNotificationsReadAction();
+    setUnreadNotificationCount(0);
+
+    const res = await markAllNotificationsReadAction();
+    if (!res.ok) {
+      setNotifications(prevNotifications);
+      setUnreadNotificationCount(prevUnread);
+      pushToast({
+        title: 'Failed to mark notifications read',
+        description: res.error,
+        variant: 'danger',
+      });
+      return false;
+    }
+
+    const nextUnread =
+      typeof res.data?.unreadCount === 'number' ? res.data.unreadCount : 0;
+    setUnreadNotificationCount(nextUnread);
+    notifyLocalNotificationMutation({
+      operation: 'MARK_ALL_READ',
+      unreadCount: nextUnread,
+    });
     pushToast({ title: 'All notifications marked as read', variant: 'default' });
-  }, [pushToast]);
+    return true;
+  }, [pushToast, notifyLocalNotificationMutation]);
+
+  const archiveNotification = useCallback(
+    async (id: string): Promise<boolean> => {
+      const prevNotifications = notificationsRef.current;
+      const prevUnread = unreadCountRef.current;
+      const target = prevNotifications.find((n) => n.id === id);
+
+      setNotifications((prev) => prev.filter((n) => n.id !== id));
+      if (target && !target.read) {
+        setUnreadNotificationCount((c) => Math.max(0, c - 1));
+      }
+
+      const res = await archiveNotificationAction(id);
+      if (!res.ok) {
+        setNotifications(prevNotifications);
+        setUnreadNotificationCount(prevUnread);
+        pushToast({
+          title: 'Failed to archive notification',
+          description: res.error,
+          variant: 'danger',
+        });
+        return false;
+      }
+
+      setUnreadNotificationCount(res.data.unreadCount);
+      notifyLocalNotificationMutation({
+        operation: 'ARCHIVE',
+        notificationIds: [id],
+        unreadCount: res.data.unreadCount,
+      });
+      return true;
+    },
+    [pushToast, notifyLocalNotificationMutation]
+  );
+
+  const restoreNotification = useCallback(
+    async (id: string): Promise<boolean> => {
+      const res = await restoreNotificationAction(id);
+      if (!res.ok) {
+        pushToast({
+          title: 'Failed to restore notification',
+          description: res.error,
+          variant: 'danger',
+        });
+        return false;
+      }
+      setUnreadNotificationCount(res.data.unreadCount);
+      notifyLocalNotificationMutation({
+        operation: 'RESTORE',
+        notificationIds: [id],
+        unreadCount: res.data.unreadCount,
+      });
+      return true;
+    },
+    [pushToast, notifyLocalNotificationMutation]
+  );
+
+  const archiveAllReadNotifications = useCallback(async (): Promise<boolean> => {
+    const prevNotifications = notificationsRef.current;
+    setNotifications((prev) => prev.filter((n) => !n.read));
+
+    const res = await archiveAllReadNotificationsAction();
+    if (!res.ok) {
+      setNotifications(prevNotifications);
+      pushToast({
+        title: 'Failed to archive read notifications',
+        description: res.error,
+        variant: 'danger',
+      });
+      return false;
+    }
+
+    setUnreadNotificationCount(res.data.unreadCount);
+    notifyLocalNotificationMutation({
+      operation: 'ARCHIVE_ALL_READ',
+      unreadCount: res.data.unreadCount,
+    });
+    pushToast({ title: 'Read notifications archived', variant: 'default' });
+    return true;
+  }, [pushToast, notifyLocalNotificationMutation]);
 
   const updateSettings = useCallback(
     async (updates: Partial<WorkspaceSettings>): Promise<boolean> => {
@@ -1661,6 +1970,7 @@ export function WorkspaceProvider({
       activities,
       auditLogs,
       notifications,
+      unreadNotificationCount,
       settings,
       notes,
       createTask,
@@ -1687,7 +1997,12 @@ export function WorkspaceProvider({
       deleteRole,
       updateProfile,
       markNotificationRead,
+      markNotificationUnread,
       markAllNotificationsRead,
+      archiveNotification,
+      restoreNotification,
+      archiveAllReadNotifications,
+      syncNotificationUnreadCount,
       updateSettings,
       selectedTaskId,
       openTaskDrawer,
@@ -1733,6 +2048,7 @@ export function WorkspaceProvider({
       activities,
       auditLogs,
       notifications,
+      unreadNotificationCount,
       settings,
       notes,
       createTask,
@@ -1757,7 +2073,12 @@ export function WorkspaceProvider({
       deleteRole,
       updateProfile,
       markNotificationRead,
+      markNotificationUnread,
       markAllNotificationsRead,
+      archiveNotification,
+      restoreNotification,
+      archiveAllReadNotifications,
+      syncNotificationUnreadCount,
       updateSettings,
       selectedTaskId,
       openTaskDrawer,

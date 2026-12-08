@@ -63,6 +63,7 @@ export function isRouteAllowedForUser(
   if (pathname === '/dashboard' || pathname === '/dashboard/help') return true;
   if (
     pathname.startsWith('/dashboard/notifications') ||
+    pathname.startsWith('/dashboard/settings/notifications') ||
     pathname.startsWith('/dashboard/profile') ||
     pathname.startsWith('/dashboard/passwords') ||
     pathname.startsWith('/dashboard/my-drive') ||

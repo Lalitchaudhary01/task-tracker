@@ -660,6 +660,10 @@ export async function assignTrainingCourse(
       await createDeduplicatedNotificationsBatch(
         tx,
         createdAssignments.map((assignment) => ({
+          workspaceId,
+          actorId: actor.id,
+          category: 'HR',
+          eventType: 'HR_TRAINING_ASSIGNED',
           userId: assignment.employeeId,
           title: `New training assigned: ${course.title}`,
           message: `You have been enrolled in ${course.courseCode} (${course.title})${
@@ -1086,6 +1090,11 @@ export async function reviewTrainingAssignmentCompletion(
       });
 
       await createDeduplicatedNotification(tx, {
+        workspaceId,
+        actorId: actor.id,
+        category: 'HR',
+        eventType: 'HR_TRAINING_COMPLETED',
+        severity: 'SUCCESS',
         userId: existing.employeeId,
         title: `Training completed & certified: ${existing.course.title}`,
         message: `Your training completion for ${existing.course.courseCode} has been verified.`,
@@ -1170,6 +1179,11 @@ export async function generateOnboardingAndTrainingReminders(
   ]);
 
   const onboardingNotifications: Array<{
+    workspaceId: string;
+    actorId: string;
+    category: 'HR';
+    eventType: 'HR_ONBOARDING_REMINDER';
+    severity: 'WARNING' | 'URGENT';
     userId: string;
     title: string;
     message: string;
@@ -1192,6 +1206,11 @@ export async function generateOnboardingAndTrainingReminders(
 
     onboardingItemIdsToStamp.push(item.id);
     onboardingNotifications.push({
+      workspaceId,
+      actorId: actor.id,
+      category: 'HR',
+      eventType: 'HR_ONBOARDING_REMINDER',
+      severity: overdue ? 'URGENT' : 'WARNING',
       userId: recipientId,
       title: overdue
         ? `Overdue onboarding task: ${item.title}`
@@ -1209,6 +1228,11 @@ export async function generateOnboardingAndTrainingReminders(
   const trainingNotifications = dueTrainings.map((assign) => {
     const overdue = Boolean(assign.dueDate && assign.dueDate < todayYmd);
     return {
+      workspaceId,
+      actorId: actor.id,
+      category: 'HR' as const,
+      eventType: 'HR_TRAINING_REMINDER',
+      severity: (overdue ? 'URGENT' : 'WARNING') as 'URGENT' | 'WARNING',
       userId: assign.employeeId,
       title: overdue
         ? `Overdue training: ${assign.course.title}`

@@ -39,11 +39,13 @@ import { RoleBadge } from '@/components/common/RoleBadge';
 import { formatRoleLabel, hasClientPermission } from '@/lib/auth-client';
 import { cn } from '@/lib/utils';
 
+import { formatNotificationUnreadBadge } from '@/features/notifications/constants';
+
 interface NavItem {
   label: string;
   href: string;
   icon: React.ComponentType<{ className?: string }>;
-  badge?: number;
+  badge?: number | string;
 }
 
 interface SidebarContentProps {
@@ -69,7 +71,7 @@ export function SidebarContent({
     hasFinanceAccess: hasExplicitFinanceAccess,
     activeRole,
     permissions,
-    notifications,
+    unreadNotificationCount,
     logout,
     pushToast,
   } = useWorkspace();
@@ -87,7 +89,7 @@ export function SidebarContent({
     return () => document.removeEventListener('mousedown', onOutside);
   }, []);
 
-  const unreadCount = notifications.filter((n) => !n.read).length;
+  const unreadCount = unreadNotificationCount;
   const isAdminSidebar =
     activeRole === 'ADMIN' || Boolean(currentMember?.isAdminRole);
   const canViewHrWorkspace = hasClientPermission(currentMember, 'hr.view');
@@ -99,6 +101,15 @@ export function SidebarContent({
 
   const { primaryItems, adminItems, myDriveItems } = useMemo(() => {
     const role = activeRole ?? 'EMPLOYEE';
+
+    const unreadBadge =
+      unreadCount > 0 ? formatNotificationUnreadBadge(unreadCount) : undefined;
+    const notifItem: NavItem = {
+      label: 'Notifications',
+      href: '/dashboard/notifications',
+      icon: Bell,
+      badge: unreadBadge,
+    };
 
     if (role === 'ADMIN' || currentMember?.isAdminRole) {
       return {
@@ -144,6 +155,7 @@ export function SidebarContent({
             icon: LineChart,
           },
           { label: 'Audit Logs', href: '/dashboard/audit-logs', icon: ScrollText },
+          notifItem,
           { label: 'Settings', href: '/dashboard/settings', icon: Settings },
         ] as NavItem[],
       };
@@ -161,6 +173,7 @@ export function SidebarContent({
         adminItems: [
           { label: 'Analytics', href: '/dashboard/analytics', icon: BarChart3 },
           { label: 'Reports', href: '/dashboard/reports', icon: FileSpreadsheet },
+          notifItem,
         ] as NavItem[],
           myDriveItems: [
           { label: 'My Drive', href: '/dashboard/my-drive', icon: HardDrive },
@@ -181,7 +194,7 @@ export function SidebarContent({
           { label: 'Team Members', href: '/dashboard/team', icon: Users },
           { label: 'Password Manager', href: '/dashboard/passwords', icon: KeyRound },
         ] as NavItem[],
-        adminItems: [] as NavItem[],
+        adminItems: [notifItem] as NavItem[],
           myDriveItems: [
           { label: 'My Drive', href: '/dashboard/my-drive', icon: HardDrive },
           { label: 'Access Requests', href: '/dashboard/my-drive/requests', icon: Inbox },
@@ -205,12 +218,7 @@ export function SidebarContent({
           { label: 'Password Manager', href: '/dashboard/passwords', icon: KeyRound },
         ] as NavItem[],
         adminItems: [
-          {
-            label: 'Notifications',
-            href: '/dashboard/notifications',
-            icon: Bell,
-            badge: unreadCount > 0 ? unreadCount : undefined,
-          },
+          notifItem,
           { label: 'Profile', href: '/dashboard/profile', icon: UserCircle },
         ] as NavItem[],
           myDriveItems: [
@@ -241,7 +249,7 @@ export function SidebarContent({
           },
           { label: 'Password Manager', href: '/dashboard/passwords', icon: KeyRound },
         ] as NavItem[],
-        adminItems: [] as NavItem[],
+        adminItems: [notifItem] as NavItem[],
           myDriveItems: [
           { label: 'My Drive', href: '/dashboard/my-drive', icon: HardDrive },
           { label: 'Access Requests', href: '/dashboard/my-drive/requests', icon: Inbox },
@@ -289,6 +297,7 @@ export function SidebarContent({
     if (permissions.canViewSettings) {
       customSecondary.push({ label: 'Settings', href: '/dashboard/settings', icon: Settings });
     }
+    customSecondary.push(notifItem);
     customSecondary.push({
       label: 'Profile',
       href: '/dashboard/profile',
@@ -313,6 +322,7 @@ export function SidebarContent({
       ...primaryItems.map((i) => i.href),
       ...adminItems.map((i) => i.href),
       ...myDriveItems.map((i) => i.href),
+      '/dashboard/notifications',
       '/finance/overview',
       '/hr',
       '/admin/drive-management',

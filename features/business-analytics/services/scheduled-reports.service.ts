@@ -3,6 +3,7 @@ import type { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { AuthError, loadAuthUserById, type AuthUser } from '@/lib/rbac';
 import { redactEmailError } from '@/features/finance/services/email.service';
+import { NotificationDispatcherService } from '@/features/notifications/services';
 import {
   buildAnalyticsPortalAccessContext,
   resolveAnalyticsPortalAuthorizationForUser,
@@ -1324,6 +1325,9 @@ export async function executeScheduleInternal(params: {
       where: { id: scheduleId },
       select: {
         id: true,
+        workspaceId: true,
+        name: true,
+        createdById: true,
         status: true,
         frequency: true,
         timezone: true,
@@ -1389,6 +1393,20 @@ export async function executeScheduleInternal(params: {
           nextRunAt: nextRunAtUpdate,
           consecutiveFailures: { increment: 1 },
         },
+      });
+
+      await NotificationDispatcherService.dispatch({
+        workspaceId: scheduleAfterErr.workspaceId,
+        recipientIds: [scheduleAfterErr.createdById],
+        category: 'ANALYTICS',
+        eventType: 'ANALYTICS_SCHEDULED_REPORT_FAILED',
+        severity: 'WARNING',
+        title: `Analytics report delivery failed: ${scheduleAfterErr.name}`,
+        message: `Execution for scheduled report "${scheduleAfterErr.name}" failed. Review delivery history in Analytics.`,
+        link: '/analytics/scheduled-reports',
+        targetId: scheduleAfterErr.id,
+        targetType: 'analytics_scheduled_report',
+        deduplicate: 'UNREAD_OR_SAME_DAY',
       });
     }
 

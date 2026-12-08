@@ -1,5 +1,6 @@
 'use server';
 
+import type { NotificationMutationResult } from '@/features/notifications/types';
 import {
   auditLogFilterSchema,
   notificationIdSchema,
@@ -79,15 +80,15 @@ export async function updateWorkspaceSettingsAction(
 
 export async function markNotificationReadAction(
   notificationId: string
-): Promise<ActionResult> {
+): Promise<ActionResult<NotificationMutationResult>> {
   try {
     const user = await requireAuth();
     const parsedId = notificationIdSchema.safeParse(notificationId);
     if (!parsedId.success) {
       return { ok: false, error: parsedId.error.issues[0]?.message ?? 'Invalid notification ID.' };
     }
-    await markNotificationReadService(user, parsedId.data);
-    return { ok: true, data: undefined };
+    const data = await markNotificationReadService(user, parsedId.data);
+    return { ok: true, data };
   } catch (err) {
     return {
       ok: false,
@@ -96,11 +97,13 @@ export async function markNotificationReadAction(
   }
 }
 
-export async function markAllNotificationsReadAction(): Promise<ActionResult> {
+export async function markAllNotificationsReadAction(): Promise<
+  ActionResult<NotificationMutationResult>
+> {
   try {
     const user = await requireAuth();
-    await markAllNotificationsReadService(user);
-    return { ok: true, data: undefined };
+    const data = await markAllNotificationsReadService(user);
+    return { ok: true, data };
   } catch (err) {
     return {
       ok: false,

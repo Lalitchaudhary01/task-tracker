@@ -1,6 +1,7 @@
 import { recordAuditLog } from '@/lib/audit';
 import { measurePerf } from '@/lib/perf';
 import { runAfterResponseSafely } from '@/lib/server-after';
+import { NotificationDispatcherService } from '@/features/notifications/services';
 import type { AuthUser } from '@/lib/rbac';
 import { serializeProject } from '@/lib/serializers';
 import type { ActionResult, Project, ProjectStatus } from '@/types';
@@ -41,20 +42,46 @@ export async function updateProjectStatusService(
         data: { status: input.status },
       });
 
-      await runAfterResponseSafely('projects:updateStatus:postWrite', () =>
-        recordAuditLog({
-          actor: user,
-          action: 'PROJECT_STATUS_UPDATED',
-          targetType: 'PROJECT',
-          targetId: updated.id,
-          targetLabel: `${updated.code} · ${updated.name}`,
-          metadata: {
+      const isCompleted = input.status === 'Completed';
+      const teamRecipientIds = [
+        updated.ownerId,
+        ...updated.members.map((m) => m.userId),
+      ];
+
+      await runAfterResponseSafely('projects:updateStatus:postWrite', async () => {
+        await Promise.all([
+          NotificationDispatcherService.dispatch({
             workspaceId: user.workspaceId,
-            previousStatus,
-            nextStatus: input.status,
-          },
-        })
-      );
+            recipientIds: teamRecipientIds,
+            actorId: user.id,
+            category: 'PROJECTS',
+            eventType: isCompleted
+              ? 'PROJECT_COMPLETED'
+              : 'PROJECT_STATUS_CHANGED',
+            severity: isCompleted ? 'SUCCESS' : 'INFO',
+            title: isCompleted
+              ? `Project completed: ${updated.code}`
+              : `Project status updated: ${updated.code}`,
+            message: `${user.name} moved project "${updated.name}" from ${previousStatus} to ${input.status}.`,
+            link: `/dashboard/projects/${updated.id}`,
+            targetId: updated.id,
+            targetType: 'project',
+            metadata: { previousStatus, nextStatus: input.status },
+          }),
+          recordAuditLog({
+            actor: user,
+            action: 'PROJECT_STATUS_UPDATED',
+            targetType: 'PROJECT',
+            targetId: updated.id,
+            targetLabel: `${updated.code} · ${updated.name}`,
+            metadata: {
+              workspaceId: user.workspaceId,
+              previousStatus,
+              nextStatus: input.status,
+            },
+          }),
+        ]);
+      });
 
       return { ok: true, data: serializeProject(updated) };
     },

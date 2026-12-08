@@ -1,7 +1,7 @@
 import { recordAuditLog } from '@/lib/audit';
 import { nowIsoLocal } from '@/lib/domain-helpers';
-import { prisma } from '@/lib/prisma';
-import { runAfterResponseSafely, runWithDbRetry } from '@/lib/server-after';
+import { runAfterResponseSafely } from '@/lib/server-after';
+import { NotificationDispatcherService } from '@/features/notifications/services';
 import { canAccessTask, type AuthUser } from '@/lib/rbac';
 import { serializeTask } from '@/lib/serializers';
 import type { ActionResult, Task } from '@/types';
@@ -65,25 +65,33 @@ export async function addTaskCommentService(
   });
 
   await runAfterResponseSafely('tasks:comment:postWrite', async () => {
+    const recipientIds = Array.from(
+      new Set(
+        [targetId, access.task.assignedById].filter(
+          (id): id is string => Boolean(id) && id !== user.id
+        )
+      )
+    );
     await Promise.all([
-      targetId && targetId !== user.id
-        ? runWithDbRetry('tasks:comment:notification', () =>
-            prisma.notification.create({
-              data: {
-                userId: targetId,
-                title:
-                  resolvedKind === 'admin_note'
-                    ? `Admin note on ${access.task.code}`
-                    : `New comment on ${access.task.code}`,
-                message: input.content.slice(0, 120),
-                timestamp,
-                read: false,
-                link: '/dashboard/tasks',
-                targetId: access.task.id,
-                targetType: 'task',
-              },
-            })
-          )
+      recipientIds.length > 0
+        ? NotificationDispatcherService.dispatch({
+            workspaceId: user.workspaceId,
+            recipientIds,
+            actorId: user.id,
+            category: 'TASKS',
+            eventType: 'TASK_COMMENT_ADDED',
+            severity: 'INFO',
+            title:
+              resolvedKind === 'admin_note'
+                ? `Admin note on ${access.task.code}`
+                : `New comment on ${access.task.code}`,
+            message: input.content.slice(0, 120),
+            timestamp,
+            link: '/dashboard/tasks',
+            targetId: access.task.id,
+            targetType: 'task',
+            metadata: { kind: resolvedKind },
+          })
         : Promise.resolve(),
       recordAuditLog({
         actor: user,
@@ -144,20 +152,20 @@ export async function addTaskCommentReplyService(
   await runAfterResponseSafely('tasks:reply:postWrite', async () => {
     await Promise.all([
       comment.authorId !== user.id
-        ? runWithDbRetry('tasks:reply:notification', () =>
-            prisma.notification.create({
-              data: {
-                userId: comment.authorId,
-                title: `Reply on ${comment.task.code}`,
-                message: `${user.name} replied: ${input.content.slice(0, 100)}`,
-                timestamp,
-                read: false,
-                link: '/dashboard/tasks',
-                targetId: comment.task.id,
-                targetType: 'task',
-              },
-            })
-          )
+        ? NotificationDispatcherService.dispatch({
+            workspaceId: user.workspaceId,
+            recipientIds: [comment.authorId],
+            actorId: user.id,
+            category: 'TASKS',
+            eventType: 'TASK_COMMENT_REPLY',
+            severity: 'INFO',
+            title: `Reply on ${comment.task.code}`,
+            message: `${user.name} replied: ${input.content.slice(0, 100)}`,
+            timestamp,
+            link: '/dashboard/tasks',
+            targetId: comment.task.id,
+            targetType: 'task',
+          })
         : Promise.resolve(),
       recordAuditLog({
         actor: user,

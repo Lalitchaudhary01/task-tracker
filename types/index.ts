@@ -347,8 +347,24 @@ export interface AuditLogEntry {
   createdAt: string;
 }
 
+export type NotificationCategoryKey =
+  | 'GENERAL'
+  | 'TASKS'
+  | 'PROJECTS'
+  | 'HR'
+  | 'DRIVE'
+  | 'ANALYTICS'
+  | 'FINANCE'
+  | 'SECURITY'
+  | 'SYSTEM';
+
+export type NotificationSeverityKey = 'INFO' | 'SUCCESS' | 'WARNING' | 'URGENT';
+
+export type NotificationChannelKey = 'IN_APP' | 'EMAIL' | 'WHATSAPP';
+
 export interface NotificationItem {
   id: string;
+  workspaceId?: string;
   title: string;
   message: string;
   timestamp: string;
@@ -356,6 +372,12 @@ export interface NotificationItem {
   link: string;
   targetId?: string;
   targetType?: string;
+  category?: NotificationCategoryKey;
+  eventType?: string;
+  severity?: NotificationSeverityKey;
+  actorId?: string | null;
+  readAt?: string | null;
+  archivedAt?: string | null;
 }
 
 export interface WorkspaceSettings {
@@ -425,6 +447,7 @@ export interface WorkspaceBundle {
   permissionsCatalog: PermissionDefinition[];
   notes: WorkspaceNote[];
   notifications: NotificationItem[];
+  notificationUnreadCount?: number;
   activities: ActivityLogItem[];
   auditLogs: AuditLogEntry[];
 }

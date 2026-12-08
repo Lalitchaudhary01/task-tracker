@@ -1,5 +1,5 @@
-import { prisma } from '@/lib/prisma';
 import { loadAuthUserById, type AuthUser } from '@/lib/rbac';
+import { NotificationDispatcherService } from '@/features/notifications/services';
 import { buildSafeCsv } from '@/lib/utils';
 import { buildMinimalPdfBuffer } from '@/features/finance/services/contract-document.service';
 import {
@@ -543,17 +543,20 @@ export async function dispatchScheduledReport(params: {
     if (authorizedRecipients.length > 0) {
       const now = new Date();
       const timestampLabel = now.toISOString();
-      await prisma.notification.createMany({
-        data: authorizedRecipients.map((recipient) => ({
-          userId: recipient.userId,
-          title: `Scheduled Report Ready: ${scheduleName}`,
-          message: `${reportLabel} (${periodLabel}) — ${artifact.artifactName} (${artifact.sizeBytes} bytes) generated successfully.`,
-          timestamp: timestampLabel,
-          read: false,
-          link: requirements.targetLink,
-          targetId: scheduleId,
-          targetType: 'BUSINESS_ANALYTICS',
-        })),
+      await NotificationDispatcherService.dispatch({
+        workspaceId,
+        recipientIds: authorizedRecipients.map((recipient) => recipient.userId),
+        category: 'ANALYTICS',
+        eventType: 'ANALYTICS_SCHEDULED_REPORT_READY',
+        severity: 'INFO',
+        title: `Scheduled Report Ready: ${scheduleName}`,
+        message: `${reportLabel} (${periodLabel}) — ${artifact.artifactName} (${artifact.sizeBytes} bytes) generated successfully.`,
+        timestamp: timestampLabel,
+        link: requirements.targetLink,
+        targetId: scheduleId,
+        targetType: 'BUSINESS_ANALYTICS',
+        skipRecipientUserValidation: true,
+        excludeActor: false,
       });
 
       for (const recipient of authorizedRecipients) {

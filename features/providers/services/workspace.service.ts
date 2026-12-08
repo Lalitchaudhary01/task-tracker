@@ -10,9 +10,12 @@ import { createSessionToken } from '@/lib/session';
 import { setAuthSessionCookie } from '@/features/auth/lib/cookie.service';
 import type { TeamMember, WorkspaceSettings } from '@/types';
 import {
+  markAllNotificationsReadService as markAllFeedNotificationsReadService,
+  markNotificationReadService as markFeedNotificationReadService,
+} from '@/features/notifications/services';
+import type { NotificationMutationResult } from '@/features/notifications/types';
+import {
   findUserPasswordHashById,
-  markAllUserNotificationsRead,
-  markUserNotificationRead,
   updateUserProfileRecord,
   upsertWorkspaceSettingsRecord,
   type WorkspaceSettingsUpdateInput,
@@ -59,26 +62,14 @@ export async function updateWorkspaceSettingsService(
 export async function markNotificationReadService(
   user: AuthUser,
   notificationId: string
-): Promise<void> {
-  await measurePerf(
-    'notifications:markRead',
-    async () => {
-      await markUserNotificationRead(user.id, notificationId);
-    },
-    'action'
-  );
+): Promise<NotificationMutationResult> {
+  return markFeedNotificationReadService(user, notificationId);
 }
 
 export async function markAllNotificationsReadService(
   user: AuthUser
-): Promise<void> {
-  await measurePerf(
-    'notifications:markAllRead',
-    async () => {
-      await markAllUserNotificationsRead(user.id);
-    },
-    'action'
-  );
+): Promise<NotificationMutationResult> {
+  return markAllFeedNotificationsReadService(user);
 }
 
 export interface UpdateMyProfileServiceInput {

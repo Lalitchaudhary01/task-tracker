@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { recordAuditLog } from '@/lib/audit';
+import { NotificationDispatcherService } from '@/features/notifications/services';
 import { AuthError, type AuthUser } from '@/lib/rbac';
 import type {
   InitiateRefundInput,
@@ -424,6 +425,20 @@ export async function requestPaymentRefund(
     },
   });
 
+  await NotificationDispatcherService.dispatchToFinanceApprovers({
+    workspaceId: context.workspaceId,
+    actorId: actor.id,
+    category: 'FINANCE',
+    eventType: 'FINANCE_REFUND_REQUESTED',
+    severity: 'WARNING',
+    title: `Refund approval requested: ${created.refundReference}`,
+    message: `${actor.name} requested a refund of ${paiseToDecimalString(refundAmountPaise)} ${created.currency} (${created.paymentTransaction.internalReference}).`,
+    link: '/finance/refunds',
+    targetId: created.id,
+    targetType: 'payment_refund',
+    idempotencyKey: `finance-refund-requested:${created.id}`,
+  });
+
   return serializePaymentRefund(
     created,
     profile.currencyFormat,
@@ -498,6 +513,27 @@ export async function moderatePaymentRefund(
       action: input.action,
       reason: input.reason || '',
     },
+  });
+
+  await NotificationDispatcherService.dispatch({
+    workspaceId: context.workspaceId,
+    recipientIds: [updated.requestedById],
+    actorId: actor.id,
+    category: 'FINANCE',
+    eventType:
+      input.action === 'APPROVE'
+        ? 'FINANCE_REFUND_APPROVED'
+        : 'FINANCE_REFUND_REJECTED',
+    severity: input.action === 'APPROVE' ? 'SUCCESS' : 'WARNING',
+    title:
+      input.action === 'APPROVE'
+        ? `Refund approved: ${updated.refundReference}`
+        : `Refund rejected: ${updated.refundReference}`,
+    message: `${actor.name} ${input.action === 'APPROVE' ? 'approved' : 'rejected'} refund request ${updated.refundReference}.`,
+    link: '/finance/refunds',
+    targetId: updated.id,
+    targetType: 'payment_refund',
+    idempotencyKey: `finance-refund-moderated:${updated.id}:${nextStatus}`,
   });
 
   return serializePaymentRefund(
@@ -634,6 +670,23 @@ export async function initiateGatewayRefund(
         amount: paiseToDecimalString(refundPaise),
         status: nextStatus,
       },
+    });
+
+    await NotificationDispatcherService.dispatch({
+      workspaceId: context.workspaceId,
+      recipientIds: [updated.requestedById, updated.approvedById].filter(
+        (id): id is string => Boolean(id)
+      ),
+      actorId: actor.id,
+      category: 'FINANCE',
+      eventType: 'FINANCE_REFUND_INITIATED',
+      severity: 'SUCCESS',
+      title: `Gateway refund initiated: ${updated.refundReference}`,
+      message: `${actor.name} initiated gateway refund ${updated.refundReference} (${paiseToDecimalString(refundPaise)} ${updated.currency}, ${nextStatus}).`,
+      link: '/finance/refunds',
+      targetId: updated.id,
+      targetType: 'payment_refund',
+      idempotencyKey: `finance-refund-initiated:${updated.id}`,
     });
 
     return serializePaymentRefund(

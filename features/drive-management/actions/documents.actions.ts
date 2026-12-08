@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { prisma } from '@/lib/prisma';
 import { getActionErrorMessage, requireAuth } from '@/lib/rbac';
+import { NotificationDispatcherService } from '@/features/notifications/services';
 import type { ActionResult } from '@/types';
 import { requireDrivePortalPermission } from '../lib/authorization';
 import { PREVIEWABLE_DOCUMENT_MIMES } from '../constants';
@@ -479,6 +480,31 @@ export async function uploadDriveDocumentAction(
       },
     });
 
+    const folderHolders = await prisma.driveFolderPermission.findMany({
+      where: {
+        workspaceId: WORKSPACE_ID,
+        folderId,
+        canView: true,
+        revokedAt: null,
+      },
+      select: { userId: true },
+    });
+    if (folderHolders.length > 0) {
+      await NotificationDispatcherService.dispatch({
+        workspaceId: WORKSPACE_ID,
+        recipientIds: folderHolders.map((h) => h.userId),
+        actorId: user.id,
+        category: 'DRIVE',
+        eventType: 'DRIVE_DOCUMENT_UPLOADED',
+        severity: 'INFO',
+        title: `New file uploaded: ${created.name}`,
+        message: `${user.name} uploaded "${created.name}" to ${folder.path}.`,
+        link: '/dashboard/my-drive',
+        targetId: created.id,
+        targetType: 'drive_document',
+      });
+    }
+
     return { ok: true, data: { document: mapDocumentRow(created) } };
   } catch (err) {
     if (writtenStorageKey) {
@@ -581,6 +607,31 @@ export async function uploadNewDocumentVersionAction(
       targetLabel: `${doc.name} (Uploaded v${nextVersionNumber})`,
       metadata: { versionNumber: nextVersionNumber, sizeBytes: buffer.byteLength },
     });
+
+    const folderHolders = await prisma.driveFolderPermission.findMany({
+      where: {
+        workspaceId: WORKSPACE_ID,
+        folderId: doc.folderId,
+        canView: true,
+        revokedAt: null,
+      },
+      select: { userId: true },
+    });
+    if (folderHolders.length > 0) {
+      await NotificationDispatcherService.dispatch({
+        workspaceId: WORKSPACE_ID,
+        recipientIds: folderHolders.map((h) => h.userId),
+        actorId: user.id,
+        category: 'DRIVE',
+        eventType: 'DRIVE_DOCUMENT_UPLOADED',
+        severity: 'INFO',
+        title: `Document updated: ${doc.name} (v${nextVersionNumber})`,
+        message: `${user.name} uploaded version ${nextVersionNumber} of "${doc.name}".`,
+        link: '/dashboard/my-drive',
+        targetId: doc.id,
+        targetType: 'drive_document',
+      });
+    }
 
     return {
       ok: true,

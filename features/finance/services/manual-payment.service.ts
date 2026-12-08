@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { recordAuditLog } from '@/lib/audit';
+import { NotificationDispatcherService } from '@/features/notifications/services';
 import { AuthError, type AuthUser } from '@/lib/rbac';
 import type {
   RecordManualPaymentInput,
@@ -229,6 +230,20 @@ export async function recordManualPayment(
     },
   });
 
+  await NotificationDispatcherService.dispatchToFinanceApprovers({
+    workspaceId: context.workspaceId,
+    actorId: actor.id,
+    category: 'FINANCE',
+    eventType: 'FINANCE_PAYMENT_SUBMITTED',
+    severity: 'INFO',
+    title: `Manual payment pending verification: ${created.paymentReference}`,
+    message: `${actor.name} recorded ${paiseToDecimalString(amountPaise)} ${created.currency} (${created.paymentMethod}) for installment ${created.paymentInstallment.installmentReference}.`,
+    link: '/finance/transactions',
+    targetId: created.id,
+    targetType: 'manual_payment',
+    idempotencyKey: `finance-manual-payment-submitted:${created.id}`,
+  });
+
   return serializeManualPaymentRecord(
     created,
     profile.currencyFormat,
@@ -400,6 +415,21 @@ export async function verifyManualPayment(
     },
   });
 
+  await NotificationDispatcherService.dispatch({
+    workspaceId: context.workspaceId,
+    recipientIds: [updated.recordedById],
+    actorId: actor.id,
+    category: 'FINANCE',
+    eventType: 'FINANCE_PAYMENT_VERIFIED',
+    severity: 'SUCCESS',
+    title: `Payment verified: ${updated.paymentReference}`,
+    message: `${actor.name} verified payment ${updated.paymentReference} for installment ${updated.paymentInstallment.installmentReference}.`,
+    link: '/finance/transactions',
+    targetId: updated.id,
+    targetType: 'manual_payment',
+    idempotencyKey: `finance-manual-payment-verified:${updated.id}`,
+  });
+
   return serializeManualPaymentRecord(
     updated,
     profile.currencyFormat,
@@ -481,6 +511,21 @@ export async function rejectManualPayment(
       recordedById: updated.recordedById,
       rejectedById: actor.id,
     },
+  });
+
+  await NotificationDispatcherService.dispatch({
+    workspaceId: context.workspaceId,
+    recipientIds: [updated.recordedById],
+    actorId: actor.id,
+    category: 'FINANCE',
+    eventType: 'FINANCE_PAYMENT_REJECTED',
+    severity: 'WARNING',
+    title: `Payment rejected: ${updated.paymentReference}`,
+    message: `${actor.name} rejected payment ${updated.paymentReference} for installment ${updated.paymentInstallment.installmentReference}.`,
+    link: '/finance/transactions',
+    targetId: updated.id,
+    targetType: 'manual_payment',
+    idempotencyKey: `finance-manual-payment-rejected:${updated.id}`,
   });
 
   return serializeManualPaymentRecord(

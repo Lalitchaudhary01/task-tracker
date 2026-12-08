@@ -74,24 +74,58 @@ export async function upsertWorkspaceSettingsRecord(
       workspaceName: safeUpdates.workspaceName || 'ArthoVista Workspace',
       workspaceSlug: safeUpdates.workspaceSlug || 'arthovista-hq',
       workspacePlan: safeUpdates.workspacePlan || 'Enterprise',
+      ...(safeUpdates.timezone !== undefined && { timezone: safeUpdates.timezone }),
+      ...(safeUpdates.dateFormat !== undefined && {
+        dateFormat: safeUpdates.dateFormat,
+      }),
+      ...(safeUpdates.workingDays !== undefined && {
+        workingDays: safeUpdates.workingDays,
+      }),
+      ...(safeUpdates.defaultTaskView !== undefined && {
+        defaultTaskView: safeUpdates.defaultTaskView,
+      }),
+      ...(safeUpdates.density !== undefined && { density: safeUpdates.density }),
+      ...(safeUpdates.emailNotifications !== undefined && {
+        emailNotifications: safeUpdates.emailNotifications,
+      }),
+      ...(safeUpdates.deadlineReminders !== undefined && {
+        deadlineReminders: safeUpdates.deadlineReminders,
+      }),
+      ...(safeUpdates.commentMentions !== undefined && {
+        commentMentions: safeUpdates.commentMentions,
+      }),
     },
   });
 }
 
 export async function markUserNotificationRead(
   userId: string,
-  notificationId: string
+  notificationId: string,
+  workspaceId?: string
 ) {
   return prisma.notification.updateMany({
-    where: { id: notificationId, userId },
-    data: { read: true },
+    where: {
+      id: notificationId,
+      userId,
+      read: false,
+      ...(workspaceId ? { workspaceId } : {}),
+    },
+    data: { read: true, readAt: new Date() },
   });
 }
 
-export async function markAllUserNotificationsRead(userId: string) {
+export async function markAllUserNotificationsRead(
+  userId: string,
+  workspaceId?: string
+) {
   return prisma.notification.updateMany({
-    where: { userId, read: false },
-    data: { read: true },
+    where: {
+      userId,
+      read: false,
+      archivedAt: null,
+      ...(workspaceId ? { workspaceId } : {}),
+    },
+    data: { read: true, readAt: new Date() },
   });
 }
 

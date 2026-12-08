@@ -4,8 +4,10 @@ import {
 } from '@/lib/permissions-catalog';
 import { measurePerf } from '@/lib/perf';
 import { invalidateAuthCache, type AuthUser } from '@/lib/rbac';
+import { prisma } from '@/lib/prisma';
 import { recordAuditLog } from '@/lib/audit';
 import { runAfterResponseSafely } from '@/lib/server-after';
+import { NotificationDispatcherService } from '@/features/notifications/services';
 import type { ActionResult, PermissionKey, RoleDefinition } from '@/types';
 import {
   createRoleSchema,
@@ -161,18 +163,47 @@ export async function updateRolePermissionsService(
     if (updated._count.users > 0) {
       invalidateAuthCache();
     }
-    await runAfterResponseSafely('roles:updateAdminHr:postWrite', () =>
-      recordAuditLog({
-        actor,
-        action: 'ROLE_PERMISSIONS_UPDATED',
-        targetType: 'ROLE',
-        targetId: updated.id,
-        targetLabel: updated.name,
-        metadata: {
-          hrPermissions: Array.from(requestedHrKeys),
-        },
-      })
-    );
+    await runAfterResponseSafely('roles:updateAdminHr:postWrite', async () => {
+      const affected =
+        updated._count.users > 0
+          ? await prisma.user.findMany({
+              where: {
+                roleId: updated.id,
+                workspaceId: actor.workspaceId,
+                status: 'ACTIVE',
+                deletedAt: null,
+              },
+              select: { id: true },
+            })
+          : [];
+      await Promise.all([
+        affected.length > 0
+          ? NotificationDispatcherService.dispatch({
+              workspaceId: actor.workspaceId,
+              recipientIds: affected.map((u) => u.id),
+              actorId: actor.id,
+              category: 'SECURITY',
+              eventType: 'SECURITY_ROLE_PERMISSIONS_UPDATED',
+              severity: 'WARNING',
+              title: `Role permissions updated: ${updated.name}`,
+              message: `${actor.name} updated security permissions assigned to role "${updated.name}".`,
+              link: '/dashboard/roles',
+              targetId: updated.id,
+              targetType: 'role',
+            })
+          : Promise.resolve(),
+        recordAuditLog({
+          actor,
+          action: 'ROLE_PERMISSIONS_UPDATED',
+          targetType: 'ROLE',
+          targetId: updated.id,
+          targetLabel: updated.name,
+          metadata: {
+            hrPermissions: Array.from(requestedHrKeys),
+          },
+        }),
+      ]);
+    });
 
     return { ok: true, data: serializeRoleDefinition(updated) };
   }
@@ -202,16 +233,45 @@ export async function updateRolePermissionsService(
   if (updated._count.users > 0) {
     invalidateAuthCache();
   }
-  await runAfterResponseSafely('roles:updatePermissions:postWrite', () =>
-    recordAuditLog({
-      actor,
-      action: 'ROLE_PERMISSIONS_UPDATED',
-      targetType: 'ROLE',
-      targetId: updated.id,
-      targetLabel: updated.name,
-      metadata: { permissions: safePerms },
-    })
-  );
+  await runAfterResponseSafely('roles:updatePermissions:postWrite', async () => {
+    const affected =
+      updated._count.users > 0
+        ? await prisma.user.findMany({
+            where: {
+              roleId: updated.id,
+              workspaceId: actor.workspaceId,
+              status: 'ACTIVE',
+              deletedAt: null,
+            },
+            select: { id: true },
+          })
+        : [];
+    await Promise.all([
+      affected.length > 0
+        ? NotificationDispatcherService.dispatch({
+            workspaceId: actor.workspaceId,
+            recipientIds: affected.map((u) => u.id),
+            actorId: actor.id,
+            category: 'SECURITY',
+            eventType: 'SECURITY_ROLE_PERMISSIONS_UPDATED',
+            severity: 'WARNING',
+            title: `Role permissions updated: ${updated.name}`,
+            message: `${actor.name} updated workspace permissions assigned to role "${updated.name}".`,
+            link: '/dashboard/roles',
+            targetId: updated.id,
+            targetType: 'role',
+          })
+        : Promise.resolve(),
+      recordAuditLog({
+        actor,
+        action: 'ROLE_PERMISSIONS_UPDATED',
+        targetType: 'ROLE',
+        targetId: updated.id,
+        targetLabel: updated.name,
+        metadata: { permissions: safePerms },
+      }),
+    ]);
+  });
 
   return { ok: true, data: serializeRoleDefinition(updated) };
 }

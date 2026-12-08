@@ -1,5 +1,6 @@
 import { recordAuditLog } from '@/lib/audit';
 import { invalidateAuthCache, isUserAssignable, type AuthUser } from '@/lib/rbac';
+import { NotificationDispatcherService } from '@/features/notifications/services';
 import { serializeProject } from '@/lib/serializers';
 import type { ActionResult, Project } from '@/types';
 import {
@@ -64,6 +65,21 @@ export async function addProjectMemberService(
       },
     }),
   ]);
+
+  await NotificationDispatcherService.dispatch({
+    workspaceId: user.workspaceId,
+    recipientIds: [userId],
+    actorId: user.id,
+    category: 'PROJECTS',
+    eventType: 'PROJECT_MEMBER_ADDED',
+    severity: 'INFO',
+    title: `Added to ${access.project.code}`,
+    message: `${user.name} added you to project "${access.project.name}" (${projectRole}).`,
+    link: `/dashboard/projects/${access.project.id}`,
+    targetId: access.project.id,
+    targetType: 'project',
+    deduplicate: 'UNREAD_OR_SAME_DAY',
+  });
 
   invalidateAuthCache(userId);
   return { ok: true, data: serializeProject(updated) };
@@ -146,6 +162,20 @@ export async function removeProjectMemberService(
       },
     }),
   ]);
+
+  await NotificationDispatcherService.dispatch({
+    workspaceId: user.workspaceId,
+    recipientIds: [userId],
+    actorId: user.id,
+    category: 'PROJECTS',
+    eventType: 'PROJECT_MEMBER_REMOVED',
+    severity: 'WARNING',
+    title: `Removed from ${access.project.code}`,
+    message: `${user.name} removed you from project "${access.project.name}".`,
+    link: '/dashboard/projects',
+    targetId: access.project.id,
+    targetType: 'project',
+  });
 
   invalidateAuthCache(userId);
   return { ok: true, data: serializeProject(updated) };

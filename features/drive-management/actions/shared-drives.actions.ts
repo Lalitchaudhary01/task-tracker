@@ -2,6 +2,7 @@
 
 import { prisma } from '@/lib/prisma';
 import { getActionErrorMessage } from '@/lib/rbac';
+import { NotificationDispatcherService } from '@/features/notifications/services';
 import type { ActionResult } from '@/types';
 import { requireDrivePortalPermission } from '../lib/authorization';
 import { recordDriveActivityLog } from '../lib/audit';
@@ -1018,6 +1019,33 @@ export async function addSharedDriveMemberAction(
       targetLabel: `Shared Drive member added: ${parsed.data.emailAddress} (${parsed.data.role})`,
       metadata: { targetId: parsed.data.targetId, role: parsed.data.role, isExternal },
     });
+
+    if (!isExternal) {
+      const internalMember = await prisma.user.findFirst({
+        where: {
+          workspaceId: WORKSPACE_ID,
+          email: { equals: parsed.data.emailAddress.trim(), mode: 'insensitive' },
+          status: 'ACTIVE',
+          deletedAt: null,
+        },
+        select: { id: true },
+      });
+      if (internalMember) {
+        await NotificationDispatcherService.dispatch({
+          workspaceId: WORKSPACE_ID,
+          recipientIds: [internalMember.id],
+          actorId: admin.id,
+          category: 'DRIVE',
+          eventType: 'DRIVE_SHARED_DRIVE_UPDATED',
+          severity: 'INFO',
+          title: 'Shared Drive membership updated',
+          message: `${admin.name} granted you ${parsed.data.role} access on a Google Shared Drive.`,
+          link: '/dashboard/my-drive',
+          targetId: parsed.data.targetId,
+          targetType: 'drive_shared_drive',
+        });
+      }
+    }
 
     return { ok: true, data: { permissionId: created.id } };
   } catch (err) {

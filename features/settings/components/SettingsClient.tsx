@@ -258,6 +258,25 @@ export function SettingsClient() {
                   </label>
                 ))}
               </div>
+
+              <div className="flex items-center justify-between gap-4 rounded-xl border border-indigo-200/80 bg-indigo-50/40 px-4 py-3.5">
+                <div>
+                  <div className="text-xs font-semibold text-slate-900">
+                    Personal Notification Preferences
+                  </div>
+                  <div className="text-[11px] text-slate-600">
+                    Manage your personal In-App, Email, WhatsApp, category, and event overrides.
+                  </div>
+                </div>
+                <Link
+                  href="/dashboard/settings/notifications"
+                  prefetch={false}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-[10px] border border-indigo-200 bg-white px-3 py-1.5 text-xs font-medium text-[#5249C9] hover:bg-indigo-50"
+                >
+                  Open Preferences
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </Link>
+              </div>
             </div>
           )}
 

@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Building2, Mail, MapPin, Shield } from 'lucide-react';
+import Link from 'next/link';
+import { Bell, Building2, Mail, MapPin, Shield } from 'lucide-react';
 import { useWorkspace } from '@/features/providers';
 import { PageHeader } from '@/components/common/PageHeader';
 import { UserAvatar } from '@/components/common/UserAvatar';
@@ -62,6 +63,16 @@ export function ProfileClient() {
       <PageHeader
         title="My Profile"
         subtitle="View your workspace identity, reporting line, and granted permissions."
+        actions={
+          <Link
+            href="/dashboard/settings/notifications"
+            prefetch={false}
+            className="inline-flex h-9 items-center gap-1.5 rounded-[10px] border border-slate-200 bg-white px-3.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+          >
+            <Bell className="h-3.5 w-3.5 text-[#635BDB]" />
+            Notification Preferences
+          </Link>
+        }
       />
 
       <div className="rounded-xl border border-slate-200 bg-white p-6 space-y-6">

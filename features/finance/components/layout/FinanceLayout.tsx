@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { logoutAction } from '@/features/auth/actions/auth.actions';
+import { PortalNotificationBell } from '@/features/notifications/components/PortalNotificationBell';
 import { useWorkspaceToasts } from '@/features/providers';
 import { FINANCE_ROUTES } from '../../constants/navigation';
 import type { FinanceAccessContextDTO } from '../../types';
@@ -252,6 +253,7 @@ export function FinanceLayout({ context, children }: FinanceLayoutProps) {
           </div>
 
           <div className="flex items-center gap-2.5 sm:gap-3">
+            <PortalNotificationBell buttonClassName="h-9 w-9" />
             <span
               className={cn(
                 'hidden sm:inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold',

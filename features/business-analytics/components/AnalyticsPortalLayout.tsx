@@ -28,6 +28,7 @@ import {
   X,
 } from 'lucide-react';
 import { logoutAction } from '@/features/auth/actions/auth.actions';
+import { PortalNotificationBell } from '@/features/notifications/components/PortalNotificationBell';
 import { useWorkspaceToasts } from '@/features/providers';
 import { cn } from '@/lib/utils';
 import { useAnalyticsContext } from '../hooks';
@@ -259,6 +260,7 @@ export function AnalyticsPortalLayout({
           </div>
 
           <div className="flex items-center gap-2.5">
+            <PortalNotificationBell />
             {context.isMainAdmin && (
               <span className="hidden items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-[11px] font-medium text-[#5249C9] md:inline-flex">
                 Admin Oversight

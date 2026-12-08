@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/prisma';
 import { recordAuditLog } from '@/lib/audit';
+import { NotificationDispatcherService } from '@/features/notifications/services';
 import { AuthError, type AuthUser } from '@/lib/rbac';
 import type {
   ContractWorkflowActionInput,
@@ -292,6 +293,46 @@ export async function executeContractWorkflowAction(
       reason: input.reason.trim() || undefined,
     },
   });
+
+  if (input.action === 'SUBMIT') {
+    await NotificationDispatcherService.dispatchToFinanceApprovers({
+      workspaceId: context.workspaceId,
+      actorId: actor.id,
+      category: 'FINANCE',
+      eventType: 'FINANCE_CONTRACT_SUBMITTED',
+      severity: 'INFO',
+      title: `Contract submitted for review: ${existing.contractReference}`,
+      message: `${actor.name} submitted contract "${existing.title}" (${existing.contractReference}) for approval.`,
+      link: '/finance/contracts',
+      targetId: existing.id,
+      targetType: 'finance_contract',
+    });
+  } else if (
+    input.action === 'APPROVE' ||
+    input.action === 'REJECT' ||
+    input.action === 'ACTIVATE'
+  ) {
+    const eventTypeMap = {
+      APPROVE: 'FINANCE_CONTRACT_APPROVED',
+      REJECT: 'FINANCE_CONTRACT_REJECTED',
+      ACTIVATE: 'FINANCE_CONTRACT_ACTIVATED',
+    } as const;
+    await NotificationDispatcherService.dispatch({
+      workspaceId: context.workspaceId,
+      recipientIds: [existing.submittedById, existing.createdById].filter(
+        (id): id is string => Boolean(id)
+      ),
+      actorId: actor.id,
+      category: 'FINANCE',
+      eventType: eventTypeMap[input.action],
+      severity: input.action === 'REJECT' ? 'WARNING' : 'SUCCESS',
+      title: `Contract ${historyActionType.toLowerCase()}: ${existing.contractReference}`,
+      message: `${actor.name} marked contract "${existing.title}" as ${nextStatus}.`,
+      link: '/finance/contracts',
+      targetId: existing.id,
+      targetType: 'finance_contract',
+    });
+  }
 
   return { previousStatus: prevStatus, newStatus: nextStatus };
 }
