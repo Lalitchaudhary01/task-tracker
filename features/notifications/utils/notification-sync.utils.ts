@@ -142,17 +142,33 @@ export function applyDeltaToNotificationList(params: {
 }): {
   items: NotificationRecordDTO[];
   deferredNewItems: NotificationRecordDTO[];
+  changed: boolean;
 } {
   const stateMap = new Map(params.stateUpdates.map((s) => [s.id, s]));
   const seenIds = new Set<string>();
   const updatedCurrent: NotificationRecordDTO[] = [];
+  let hasStateChange = false;
+  let hasFilterChange = false;
 
   for (const existing of params.currentItems) {
-    if (seenIds.has(existing.id)) continue;
+    if (seenIds.has(existing.id)) {
+      hasFilterChange = true;
+      continue;
+    }
     seenIds.add(existing.id);
 
     const deltaState = stateMap.get(existing.id);
-    const merged: NotificationRecordDTO = deltaState
+    const stateDiffers = Boolean(
+      deltaState &&
+        (deltaState.read !== existing.read ||
+          deltaState.readAt !== existing.readAt ||
+          deltaState.archivedAt !== existing.archivedAt)
+    );
+    if (stateDiffers) {
+      hasStateChange = true;
+    }
+
+    const merged: NotificationRecordDTO = stateDiffers && deltaState
       ? {
           ...existing,
           read: deltaState.read,
@@ -163,6 +179,8 @@ export function applyDeltaToNotificationList(params: {
 
     if (matchesNotificationFeedFilter(merged, params.filters)) {
       updatedCurrent.push(merged);
+    } else {
+      hasFilterChange = true;
     }
   }
 
@@ -175,12 +193,26 @@ export function applyDeltaToNotificationList(params: {
     }
   }
 
+  if (matchingNew.length === 0 && !hasStateChange && !hasFilterChange) {
+    const unchangedItems =
+      typeof params.maxItems === 'number' &&
+      params.currentItems.length > params.maxItems
+        ? params.currentItems.slice(0, params.maxItems)
+        : params.currentItems;
+    return {
+      items: unchangedItems,
+      deferredNewItems: [],
+      changed: unchangedItems.length !== params.currentItems.length,
+    };
+  }
+
   if (!params.prependNewItems) {
     return {
       items: updatedCurrent,
       deferredNewItems: matchingNew.sort((a, b) =>
         compareNotificationsOrder(a, b, params.filters.sort)
       ),
+      changed: hasStateChange || hasFilterChange,
     };
   }
 
@@ -193,6 +225,7 @@ export function applyDeltaToNotificationList(params: {
         ? combined.slice(0, params.maxItems)
         : combined,
     deferredNewItems: [],
+    changed: matchingNew.length > 0 || hasStateChange || hasFilterChange,
   };
 }
 

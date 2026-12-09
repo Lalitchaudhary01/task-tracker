@@ -314,9 +314,10 @@ export async function loadReconciliationData(
       orderBy: { receivedAt: 'desc' },
       take: 25,
     }),
-    prisma.paymentReconciliationIssue.findMany({
+    prisma.paymentReconciliationIssue.groupBy({
+      by: ['status'],
       where: { workspaceId: context.workspaceId },
-      select: { status: true },
+      _count: { _all: true },
     }),
     prisma.paymentTransaction.count({
       where: { workspaceId: context.workspaceId, gatewayStatus: 'CAPTURED' },
@@ -328,6 +329,10 @@ export async function loadReconciliationData(
       },
     }),
   ]);
+
+  const issueCountByStatus = new Map(
+    allIssueStatuses.map((g) => [g.status, g._count._all])
+  );
 
   return {
     context,
@@ -346,12 +351,9 @@ export async function loadReconciliationData(
       processedAt: w.processedAt ? w.processedAt.toISOString() : null,
     })),
     summary: {
-      openCount: allIssueStatuses.filter((i) => i.status === 'OPEN').length,
-      investigatingCount: allIssueStatuses.filter(
-        (i) => i.status === 'INVESTIGATING'
-      ).length,
-      resolvedCount: allIssueStatuses.filter((i) => i.status === 'RESOLVED')
-        .length,
+      openCount: issueCountByStatus.get('OPEN') ?? 0,
+      investigatingCount: issueCountByStatus.get('INVESTIGATING') ?? 0,
+      resolvedCount: issueCountByStatus.get('RESOLVED') ?? 0,
       capturedTransactionsCount,
       activeLinksCount,
     },

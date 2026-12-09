@@ -14,6 +14,7 @@ import {
 } from '../utils';
 import {
   createNotificationsBatchRecords,
+  fetchDispatcherPreflightBundle,
   findActiveFinanceApproverIds,
   findActiveHrReviewerIds,
   findActiveNotificationTemplate,
@@ -567,43 +568,75 @@ async function executePreparedDispatch(params: {
     (c) => c.channels.includes('EMAIL') || c.channels.includes('WHATSAPP')
   );
 
-  const resolveRecipientContacts = async (): Promise<RecipientContactInfo[]> => {
-    if (deps.findRecipientContacts) {
-      return deps.findRecipientContacts(db, workspaceId, uniqueUserIds);
-    }
-    if (skipRecipientUserValidation) {
-      return uniqueUserIds.map((id) => ({
-        id,
-        name: 'Team Member',
-        email: '',
-        phone: '',
-      }));
-    }
-    if (deps.findActiveUsers) {
-      const validIds = await deps.findActiveUsers(db, workspaceId, uniqueUserIds);
-      return validIds.map((id) => ({
-        id,
-        name: 'Team Member',
-        email: '',
-        phone: '',
-      }));
-    }
-    if (deps.createBatch && !needsExternalContacts) {
-      return uniqueUserIds.map((id) => ({
-        id,
-        name: 'Team Member',
-        email: '',
-        phone: '',
-      }));
-    }
-    return findActiveWorkspaceRecipientContacts(db, workspaceId, uniqueUserIds);
-  };
+  const canUseSingleQueryPreflight =
+    !deps.findRecipientContacts &&
+    !deps.findActiveUsers &&
+    !deps.findWorkspacePolicy &&
+    !deps.findUserPreferences &&
+    !deps.createBatch;
 
-  const [recipientContacts, workspacePolicy, allUserPrefs] = await Promise.all([
-    resolveRecipientContacts(),
-    findPolicyFn(db, workspaceId),
-    findPrefsFn(db, workspaceId, uniqueUserIds),
-  ]);
+  let recipientContacts: RecipientContactInfo[];
+  let workspacePolicy: WorkspaceNotificationPolicyFlags;
+  let allUserPrefs: UserNotificationPreferenceDTO[];
+
+  if (canUseSingleQueryPreflight) {
+    const bundle = await fetchDispatcherPreflightBundle(db, {
+      workspaceId,
+      userIds: uniqueUserIds,
+      skipUserLookup: skipRecipientUserValidation,
+    });
+    recipientContacts = bundle.contacts;
+    workspacePolicy = bundle.workspacePolicy;
+    allUserPrefs = bundle.userPreferences;
+  } else {
+    const resolveRecipientContacts = async (): Promise<
+      RecipientContactInfo[]
+    > => {
+      if (deps.findRecipientContacts) {
+        return deps.findRecipientContacts(db, workspaceId, uniqueUserIds);
+      }
+      if (skipRecipientUserValidation) {
+        return uniqueUserIds.map((id) => ({
+          id,
+          name: 'Team Member',
+          email: '',
+          phone: '',
+        }));
+      }
+      if (deps.findActiveUsers) {
+        const validIds = await deps.findActiveUsers(
+          db,
+          workspaceId,
+          uniqueUserIds
+        );
+        return validIds.map((id) => ({
+          id,
+          name: 'Team Member',
+          email: '',
+          phone: '',
+        }));
+      }
+      if (deps.createBatch && !needsExternalContacts) {
+        return uniqueUserIds.map((id) => ({
+          id,
+          name: 'Team Member',
+          email: '',
+          phone: '',
+        }));
+      }
+      return findActiveWorkspaceRecipientContacts(
+        db,
+        workspaceId,
+        uniqueUserIds
+      );
+    };
+
+    [recipientContacts, workspacePolicy, allUserPrefs] = await Promise.all([
+      resolveRecipientContacts(),
+      findPolicyFn(db, workspaceId),
+      findPrefsFn(db, workspaceId, uniqueUserIds),
+    ]);
+  }
 
   const contactMap = new Map<string, RecipientContactInfo>();
   for (const contact of recipientContacts) {

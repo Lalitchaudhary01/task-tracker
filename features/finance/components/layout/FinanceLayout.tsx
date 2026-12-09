@@ -28,7 +28,7 @@ import {
 import { cn } from '@/lib/utils';
 import { logoutAction } from '@/features/auth/actions/auth.actions';
 import { PortalNotificationBell } from '@/features/notifications/components/PortalNotificationBell';
-import { useWorkspaceToasts } from '@/features/providers';
+import { useGlobalToasts } from '@/components/providers/ToastProvider';
 import { FINANCE_ROUTES } from '../../constants/navigation';
 import type { FinanceAccessContextDTO } from '../../types';
 import { formatFinanceRoleDisplay } from '../../utils/format';
@@ -183,7 +183,7 @@ interface FinanceLayoutProps {
 export function FinanceLayout({ context, children }: FinanceLayoutProps) {
   const pathname = usePathname();
   const router = useRouter();
-  const { pushToast } = useWorkspaceToasts();
+  const { pushToast } = useGlobalToasts();
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const pageLabel = pathname.startsWith('/finance/settings')

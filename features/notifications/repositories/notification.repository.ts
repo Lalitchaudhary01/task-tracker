@@ -4,6 +4,7 @@ import {
   encodeNotificationCursor,
   summarizeCategoryUnreadRows,
 } from '../utils';
+import { findUserPreferencesForUsers } from './notification-preference.repository';
 import type {
   NotificationCategory,
   NotificationDbClient,
@@ -18,6 +19,7 @@ import type {
   OwnedNotificationMutationOperation,
   RecipientContactInfo,
   UnreadCountSummary,
+  UserNotificationPreferenceDTO,
   WorkspaceNotificationPolicyFlags,
 } from '../types';
 
@@ -215,6 +217,176 @@ export async function findWorkspaceNotificationPolicyFlags(
     emailNotifications: row?.emailNotifications ?? true,
     deadlineReminders: row?.deadlineReminders ?? true,
     commentMentions: row?.commentMentions ?? true,
+  };
+}
+
+export interface DispatcherPreflightBundle {
+  contacts: RecipientContactInfo[];
+  workspacePolicy: WorkspaceNotificationPolicyFlags;
+  userPreferences: UserNotificationPreferenceDTO[];
+}
+
+interface RawDispatcherPreflightRow {
+  contacts: RecipientContactInfo[] | string | null;
+  workspacePolicy: WorkspaceNotificationPolicyFlags | string | null;
+  userPreferences: UserNotificationPreferenceDTO[] | string | null;
+}
+
+function parseJsonValue<T>(value: T | string | null | undefined, fallback: T): T {
+  if (value === null || value === undefined) return fallback;
+  if (typeof value === 'string') {
+    try {
+      return JSON.parse(value) as T;
+    } catch {
+      return fallback;
+    }
+  }
+  return value;
+}
+
+/**
+ * Fetches active recipient contacts (optional), workspace notification policy,
+ * and recipient notification preferences in a single PostgreSQL round-trip.
+ */
+export async function fetchDispatcherPreflightBundle(
+  db: NotificationDbClient,
+  params: {
+    workspaceId: string;
+    userIds: string[];
+    skipUserLookup?: boolean;
+  }
+): Promise<DispatcherPreflightBundle> {
+  if (params.userIds.length === 0) {
+    return {
+      contacts: [],
+      workspacePolicy: {
+        emailNotifications: true,
+        deadlineReminders: true,
+        commentMentions: true,
+      },
+      userPreferences: [],
+    };
+  }
+
+  const queryRawFn = (
+    db as {
+      $queryRaw?: <T = unknown>(
+        query: TemplateStringsArray | Prisma.Sql,
+        ...values: unknown[]
+      ) => Promise<T>;
+    }
+  ).$queryRaw;
+
+  if (typeof queryRawFn !== 'function') {
+    const [contacts, workspacePolicy, userPreferences] = await Promise.all([
+      params.skipUserLookup
+        ? Promise.resolve(
+            params.userIds.map((id) => ({
+              id,
+              name: 'Team Member',
+              email: '',
+              phone: '',
+            }))
+          )
+        : findActiveWorkspaceRecipientContacts(
+            db,
+            params.workspaceId,
+            params.userIds
+          ),
+      findWorkspaceNotificationPolicyFlags(db, params.workspaceId),
+      findUserPreferencesForUsers(db, params.workspaceId, params.userIds),
+    ]);
+
+    return {
+      contacts,
+      workspacePolicy,
+      userPreferences,
+    };
+  }
+
+  const rows = await (
+    db as typeof prisma
+  ).$queryRaw<RawDispatcherPreflightRow[]>`
+    SELECT
+      CASE
+        WHEN ${Boolean(params.skipUserLookup)} THEN '[]'::json
+        ELSE COALESCE(
+          (
+            SELECT json_agg(json_build_object(
+              'id', u."id",
+              'name', u."name",
+              'email', u."email",
+              'phone', u."phone"
+            ))
+            FROM "User" u
+            WHERE u."workspaceId" = ${params.workspaceId}
+              AND u."status" = 'ACTIVE'
+              AND u."deletedAt" IS NULL
+              AND u."id" = ANY(${params.userIds}::text[])
+          ),
+          '[]'::json
+        )
+      END AS "contacts",
+      (
+        SELECT json_build_object(
+          'emailNotifications', ws."emailNotifications",
+          'deadlineReminders', ws."deadlineReminders",
+          'commentMentions', ws."commentMentions"
+        )
+        FROM "WorkspaceSettings" ws
+        WHERE ws."id" = ${params.workspaceId}
+        LIMIT 1
+      ) AS "workspacePolicy",
+      COALESCE(
+        (
+          SELECT json_agg(json_build_object(
+            'id', p."id",
+            'workspaceId', p."workspaceId",
+            'userId', p."userId",
+            'preferenceScope', p."preferenceScope"::text,
+            'category', p."category"::text,
+            'eventType', p."eventType",
+            'enabled', p."enabled",
+            'inAppEnabled', p."inAppEnabled",
+            'emailEnabled', p."emailEnabled",
+            'whatsAppEnabled', p."whatsAppEnabled",
+            'createdAt', to_char(p."createdAt", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+            'updatedAt', to_char(p."updatedAt", 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+          ))
+          FROM "UserNotificationPreference" p
+          WHERE p."workspaceId" = ${params.workspaceId}
+            AND p."userId" = ANY(${params.userIds}::text[])
+        ),
+        '[]'::json
+      ) AS "userPreferences"
+  `;
+
+  const row = rows[0];
+  const contacts = params.skipUserLookup
+    ? params.userIds.map((id) => ({
+        id,
+        name: 'Team Member',
+        email: '',
+        phone: '',
+      }))
+    : parseJsonValue<RecipientContactInfo[]>(row?.contacts, []);
+  const policyRaw = parseJsonValue<Partial<WorkspaceNotificationPolicyFlags> | null>(
+    row?.workspacePolicy,
+    null
+  );
+  const userPreferences = parseJsonValue<UserNotificationPreferenceDTO[]>(
+    row?.userPreferences,
+    []
+  );
+
+  return {
+    contacts,
+    workspacePolicy: {
+      emailNotifications: policyRaw?.emailNotifications ?? true,
+      deadlineReminders: policyRaw?.deadlineReminders ?? true,
+      commentMentions: policyRaw?.commentMentions ?? true,
+    },
+    userPreferences,
   };
 }
 

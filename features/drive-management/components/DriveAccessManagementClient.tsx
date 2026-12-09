@@ -23,7 +23,7 @@ import { Modal } from '@/components/common/Modal';
 import { OverlayLoadingFallback } from '@/components/common/LazyFallback';
 import { SearchInput } from '@/components/common/SearchInput';
 import { formatTimestamp } from '@/lib/utils';
-import { useWorkspaceToasts } from '@/features/providers';
+import { useGlobalToasts } from '@/components/providers/ToastProvider';
 import {
   listAccessManagementDataAction,
   revokeFolderPermissionAction,
@@ -51,7 +51,7 @@ const BulkAccessModal = dynamic(
 );
 
 export function DriveAccessManagementClient() {
-  const { pushToast } = useWorkspaceToasts();
+  const { pushToast } = useGlobalToasts();
   const [data, setData] = useState<DriveAccessManagementDataDTO | null>(null);
   const [integration, setIntegration] = useState<DriveIntegrationStatusDTO | undefined>();
   const [loading, setLoading] = useState(true);

@@ -480,8 +480,33 @@ export function WorkspaceProvider({
       initialUnreadCount: initialBundle?.notificationUnreadCount,
       trackedIds: trackedNotificationIds,
       enabled: isAuthenticated && !skipAutoFetch,
+      trackSnapshot: false,
       onDelta: (delta) => {
         setNotifications((prev) => {
+          if (delta.newItems.length === 0) {
+            if (delta.stateUpdates.length === 0) {
+              return prev;
+            }
+            const stateMap = new Map(delta.stateUpdates.map((s) => [s.id, s]));
+            let anyStateChanged = false;
+            for (const existing of prev) {
+              const s = stateMap.get(existing.id);
+              if (!s) continue;
+              if (
+                s.read !== existing.read ||
+                (s.readAt ?? null) !== (existing.readAt ?? null) ||
+                (s.archivedAt ?? null) !== (existing.archivedAt ?? null) ||
+                s.archivedAt !== null
+              ) {
+                anyStateChanged = true;
+                break;
+              }
+            }
+            if (!anyStateChanged) {
+              return prev;
+            }
+          }
+
           const asDtos: NotificationRecordDTO[] = prev.map((n) => ({
             id: n.id,
             workspaceId: n.workspaceId ?? activeWorkspaceId,
@@ -510,6 +535,9 @@ export function WorkspaceProvider({
             prependNewItems: true,
             maxItems: 40,
           });
+          if (!merged.changed) {
+            return prev;
+          }
           return merged.items.map((n) => ({
             id: n.id,
             userId: n.userId,
@@ -529,10 +557,14 @@ export function WorkspaceProvider({
             targetType: n.targetType ?? undefined,
           }));
         });
-        setUnreadNotificationCount(delta.unreadCount);
+        setUnreadNotificationCount((prevCount) =>
+          prevCount === delta.unreadCount ? prevCount : delta.unreadCount
+        );
       },
       onBroadcast: (broadcast) => {
-        setUnreadNotificationCount(broadcast.unreadCount);
+        setUnreadNotificationCount((prevCount) =>
+          prevCount === broadcast.unreadCount ? prevCount : broadcast.unreadCount
+        );
         const idSet = new Set(broadcast.notificationIds ?? []);
         if (
           broadcast.operation === 'MARK_ALL_READ' ||
@@ -541,26 +573,41 @@ export function WorkspaceProvider({
           broadcast.operation === 'ARCHIVE' ||
           broadcast.operation === 'ARCHIVE_ALL_READ'
         ) {
-          setNotifications((prev) =>
-            prev
-              .map((n) => {
-                if (broadcast.operation === 'MARK_ALL_READ') {
-                  return { ...n, read: true };
-                }
-                if (broadcast.operation === 'MARK_READ' && idSet.has(n.id)) {
-                  return { ...n, read: true };
-                }
-                if (broadcast.operation === 'MARK_UNREAD' && idSet.has(n.id)) {
-                  return { ...n, read: false, readAt: null };
-                }
-                return n;
-              })
-              .filter((n) => {
-                if (broadcast.operation === 'ARCHIVE' && idSet.has(n.id)) return false;
-                if (broadcast.operation === 'ARCHIVE_ALL_READ' && n.read) return false;
-                return true;
-              })
-          );
+          setNotifications((prev) => {
+            let changed = false;
+            const next: NotificationItem[] = [];
+            for (const n of prev) {
+              if (broadcast.operation === 'ARCHIVE' && idSet.has(n.id)) {
+                changed = true;
+                continue;
+              }
+              if (broadcast.operation === 'ARCHIVE_ALL_READ' && n.read) {
+                changed = true;
+                continue;
+              }
+              if (broadcast.operation === 'MARK_ALL_READ' && !n.read) {
+                changed = true;
+                next.push({ ...n, read: true });
+                continue;
+              }
+              if (broadcast.operation === 'MARK_READ' && idSet.has(n.id) && !n.read) {
+                changed = true;
+                next.push({ ...n, read: true });
+                continue;
+              }
+              if (
+                broadcast.operation === 'MARK_UNREAD' &&
+                idSet.has(n.id) &&
+                (n.read || n.readAt !== null)
+              ) {
+                changed = true;
+                next.push({ ...n, read: false, readAt: null });
+                continue;
+              }
+              next.push(n);
+            }
+            return changed ? next : prev;
+          });
         }
       },
     });
@@ -953,6 +1000,28 @@ export function WorkspaceProvider({
     [pushToast, refreshWorkspace]
   );
 
+function mergeUpdatedTaskPayload(existing: Task, incoming: Task): Task {
+  if (incoming.detailsLoaded || !existing.detailsLoaded) {
+    return incoming;
+  }
+
+  const attachmentCount = incoming.attachmentCount ?? existing.attachments.length;
+  const commentCount = incoming.commentCount ?? existing.comments.length;
+  const historyCount = incoming.historyCount ?? existing.history.length;
+  const countsMatch =
+    existing.attachments.length === attachmentCount &&
+    existing.comments.length === commentCount &&
+    existing.history.length === historyCount;
+
+  return {
+    ...incoming,
+    attachments: existing.attachments,
+    comments: existing.comments,
+    history: existing.history,
+    detailsLoaded: countsMatch,
+  };
+}
+
   const updateTask = useCallback(
     async (taskId: string, updates: Partial<Task>): Promise<boolean> => {
       const previous = tasksRef.current.find((t) => t.id === taskId);
@@ -977,7 +1046,11 @@ export function WorkspaceProvider({
           });
           return;
         }
-        setTasks((prev) => prev.map((t) => (t.id === taskId ? res.data : t)));
+        setTasks((prev) =>
+          prev.map((t) =>
+            t.id === taskId ? mergeUpdatedTaskPayload(t, res.data) : t
+          )
+        );
       });
       return true;
     },
@@ -1010,7 +1083,11 @@ export function WorkspaceProvider({
           });
           return;
         }
-        setTasks((prev) => prev.map((t) => (t.id === taskId ? res.data : t)));
+        setTasks((prev) =>
+          prev.map((t) =>
+            t.id === taskId ? mergeUpdatedTaskPayload(t, res.data) : t
+          )
+        );
       });
       return true;
     },

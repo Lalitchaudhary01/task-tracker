@@ -16,9 +16,18 @@ export async function getHrOverviewMetrics(
   return measurePerf(
     'hr:overview',
     async () => {
-      const [users, departments, teams] = await Promise.all([
+      const [users, recentEmployeeRows, departments, teams] = await Promise.all([
     prisma.user.findMany({
       where: { workspaceId },
+      select: {
+        departmentId: true,
+        status: true,
+        employmentType: true,
+        deletedAt: true,
+      },
+    }),
+    prisma.user.findMany({
+      where: { workspaceId, deletedAt: null },
       select: {
         id: true,
         workspaceId: true,
@@ -42,9 +51,7 @@ export async function getHrOverviewMetrics(
         joinedDate: true,
         bio: true,
         offboardedAt: true,
-        deletedAt: true,
         tokenVersion: true,
-        createdAt: true,
         role: { select: { name: true } },
         department: { select: { name: true } },
         team: { select: { name: true } },
@@ -52,6 +59,7 @@ export async function getHrOverviewMetrics(
         teamLead: { select: { name: true } },
       },
       orderBy: { createdAt: 'desc' },
+      take: 6,
     }),
     prisma.department.findMany({
       where: { workspaceId },
@@ -133,7 +141,7 @@ export async function getHrOverviewMetrics(
     })
   );
 
-  const recentEmployees = nonDeleted.slice(0, 6).map((u) => ({
+  const recentEmployees = recentEmployeeRows.map((u) => ({
     id: u.id,
     workspaceId: u.workspaceId,
     name: u.name,

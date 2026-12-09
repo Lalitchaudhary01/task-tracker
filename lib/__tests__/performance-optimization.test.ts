@@ -173,14 +173,17 @@ test('Root layout isolates WorkspaceProvider away from non-dashboard portals', (
 
   const financeLayout = read('features/finance/components/layout/FinanceLayout.tsx');
   assert.equal(financeLayout.includes('useWorkspace('), false);
+  assert.equal(financeLayout.includes('@/features/providers'), false);
   assert.ok(financeLayout.includes('logoutAction'));
+  assert.ok(financeLayout.includes('useGlobalToasts'));
 
   const analyticsLayout = read(
     'features/business-analytics/components/AnalyticsPortalLayout.tsx'
   );
   assert.equal(analyticsLayout.includes('useWorkspace('), false);
+  assert.equal(analyticsLayout.includes('@/features/providers'), false);
   assert.ok(analyticsLayout.includes('logoutAction'));
-  assert.ok(analyticsLayout.includes('useWorkspaceToasts'));
+  assert.ok(analyticsLayout.includes('useGlobalToasts'));
 
   for (const driveFile of [
     'features/drive-management/components/DriveAccessManagementClient.tsx',
@@ -189,7 +192,10 @@ test('Root layout isolates WorkspaceProvider away from non-dashboard portals', (
     'features/drive-management/components/MyDriveClient.tsx',
     'features/drive-management/components/DriveFoldersDocumentsClient.tsx',
   ]) {
-    assert.equal(read(driveFile).includes('useWorkspace('), false);
+    const src = read(driveFile);
+    assert.equal(src.includes('useWorkspace('), false);
+    assert.equal(src.includes('@/features/providers'), false);
+    assert.ok(src.includes('useGlobalToasts'));
   }
 });
 
@@ -425,4 +431,92 @@ test('Perf trace propagates traceId/requestId across async ops and route optimiz
 
   const recoveryActionsSrc = read('features/passwords/actions/recovery.actions.ts');
   assert.ok(recoveryActionsSrc.includes('prisma.$transaction(['));
+});
+
+test('Dispatcher preflight CTE, slim task updates, no-op delta reference stability, and HR/Finance query scoping hold', async () => {
+  const { fetchDispatcherPreflightBundle } = await import(
+    '@/features/notifications/repositories/notification.repository'
+  );
+  const { applyDeltaToNotificationList } = await import(
+    '@/features/notifications/utils/notification-sync.utils'
+  );
+
+  // 1. Dispatcher single-query preflight bundle executes $queryRaw once when supported
+  let rawCallCount = 0;
+  const mockRawDb = {
+    $queryRaw: async () => {
+      rawCallCount += 1;
+      return [
+        {
+          contacts: [
+            { id: 'u1', name: 'Alice', email: 'alice@example.com', phone: '9999999999' },
+          ],
+          workspacePolicy: {
+            emailNotifications: true,
+            deadlineReminders: false,
+            commentMentions: true,
+          },
+          userPreferences: [],
+        },
+      ];
+    },
+  } as unknown as Parameters<typeof fetchDispatcherPreflightBundle>[0];
+
+  const bundle = await fetchDispatcherPreflightBundle(mockRawDb, {
+    workspaceId: 'default',
+    userIds: ['u1'],
+    skipUserLookup: false,
+  });
+  assert.equal(rawCallCount, 1);
+  assert.equal(bundle.contacts.length, 1);
+  assert.equal(bundle.contacts[0].email, 'alice@example.com');
+  assert.equal(bundle.workspacePolicy.deadlineReminders, false);
+
+  // 2. applyDeltaToNotificationList preserves identical array reference on no-op polls
+  const existingItem = {
+    id: 'n1',
+    workspaceId: 'default',
+    userId: 'u1',
+    actorId: null,
+    category: 'TASKS' as const,
+    eventType: 'TASK_UPDATED',
+    severity: 'INFO' as const,
+    title: 'Task updated',
+    message: 'Details',
+    timestamp: '2026-12-08T10:00:00.000Z',
+    read: false,
+    readAt: null,
+    archivedAt: null,
+    link: '/dashboard/tasks',
+    targetId: 't1',
+    targetType: 'task',
+    metadataJson: '{}',
+    createdAt: '2026-12-08T10:00:00.000Z',
+  };
+  const currentItems = [existingItem];
+  const noOp = applyDeltaToNotificationList({
+    currentItems,
+    newItems: [],
+    stateUpdates: [{ id: 'n1', read: false, readAt: null, archivedAt: null }],
+    filters: { status: 'ALL', sort: 'newest' },
+    prependNewItems: true,
+    maxItems: 40,
+  });
+  assert.equal(noOp.changed, false);
+  assert.equal(noOp.items, currentItems);
+
+  // 3. Structural guarantees on slim task updates, WorkspaceProvider, HR, and Finance
+  const read = (rel: string) => fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+  assert.ok(read('features/tasks/services/task-status.service.ts').includes('updateTaskSlimReturn'));
+  assert.ok(read('features/tasks/services/task.service.ts').includes('updateTaskSlimReturn'));
+  assert.ok(read('features/providers/components/WorkspaceProvider.tsx').includes('mergeUpdatedTaskPayload'));
+  assert.ok(read('features/providers/components/WorkspaceProvider.tsx').includes('trackSnapshot: false'));
+  assert.ok(read('features/hr/services/hr-dashboard.service.ts').includes('take: 6'));
+  assert.ok(read('features/finance/services/reconciliation.service.ts').includes('groupBy'));
+  assert.ok(read('features/finance/services/milestone.service.ts').includes('groupBy'));
+  assert.ok(read('features/finance/services/milestone.service.ts').includes('department: { workspaceId: context.workspaceId }'));
+  assert.ok(read('features/finance/services/finance-report.service.ts').includes('groupBy'));
+  assert.ok(read('features/finance/services/finance-report.service.ts').includes('department: { workspaceId: context.workspaceId }'));
+  assert.ok(read('features/finance/services/contract.service.ts').includes('department: { workspaceId: context.workspaceId }'));
+  assert.ok(read('features/finance/services/payment-schedule.service.ts').includes('department: { workspaceId: context.workspaceId }'));
 });

@@ -4,9 +4,9 @@ import { measurePerf } from '@/lib/perf';
 import { runAfterResponseSafely } from '@/lib/server-after';
 import { NotificationDispatcherService } from '@/features/notifications/services';
 import type { AuthUser } from '@/lib/rbac';
-import { serializeTask } from '@/lib/serializers';
+import { serializeSlimTask } from '@/lib/serializers';
 import type { ActionResult, Task, TaskStatus } from '@/types';
-import { updateTaskWithOptionalAttachments } from '../repositories/task.repository';
+import { updateTaskSlimReturn } from '../repositories/task.repository';
 import { authorizeTaskAccess } from './task-validation.service';
 
 export async function updateTaskStatusService(
@@ -33,7 +33,7 @@ export async function updateTaskStatusService(
       }
 
       const timestamp = nowIsoLocal();
-      const updated = await updateTaskWithOptionalAttachments({
+      const updated = await updateTaskSlimReturn({
         taskId: input.taskId,
         data: {
           status: input.status,
@@ -94,7 +94,7 @@ export async function updateTaskStatusService(
         ]);
       });
 
-      return { ok: true, data: serializeTask(updated) };
+      return { ok: true, data: serializeSlimTask(updated) };
     },
     'action'
   );

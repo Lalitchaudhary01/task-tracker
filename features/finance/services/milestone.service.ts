@@ -209,9 +209,10 @@ export async function listMilestonesForWorkspace(
     schedules,
     installmentRows,
   ] = await Promise.all([
-    prisma.projectMilestone.findMany({
+    prisma.projectMilestone.groupBy({
+      by: ['status', 'releaseState'],
       where: { workspaceId: context.workspaceId },
-      select: { status: true, releaseState: true },
+      _count: { _all: true },
     }),
     prisma.projectMilestone.findMany({
       where: {
@@ -256,6 +257,7 @@ export async function listMilestonesForWorkspace(
       orderBy: [{ createdAt: 'desc' }, { sequenceNumber: 'asc' }],
     }),
     prisma.project.findMany({
+      where: { department: { workspaceId: context.workspaceId } },
       orderBy: { name: 'asc' },
       select: { id: true, code: true, name: true, status: true },
     }),
@@ -379,21 +381,32 @@ export async function listMilestonesForWorkspace(
         dueDate: inst.dueDate,
       };
     }),
-    summary: {
-      totalCount: allStatuses.length,
-      readyForReleaseCount: allStatuses.filter(
-        (m) =>
-          m.releaseState === 'READY' || m.status === 'READY_FOR_RELEASE'
-      ).length,
-      paymentPendingCount: allStatuses.filter(
-        (m) => m.status === 'PAYMENT_PENDING' || m.releaseState === 'BLOCKED'
-      ).length,
-      releasedCount: allStatuses.filter(
-        (m) =>
-          m.releaseState === 'RELEASED' || m.releaseState === 'OVERRIDDEN'
-      ).length,
-      onHoldCount: allStatuses.filter((m) => m.status === 'ON_HOLD').length,
-    },
+    summary: allStatuses.reduce(
+      (acc, g) => {
+        const count = g._count._all;
+        acc.totalCount += count;
+        if (g.releaseState === 'READY' || g.status === 'READY_FOR_RELEASE') {
+          acc.readyForReleaseCount += count;
+        }
+        if (g.status === 'PAYMENT_PENDING' || g.releaseState === 'BLOCKED') {
+          acc.paymentPendingCount += count;
+        }
+        if (g.releaseState === 'RELEASED' || g.releaseState === 'OVERRIDDEN') {
+          acc.releasedCount += count;
+        }
+        if (g.status === 'ON_HOLD') {
+          acc.onHoldCount += count;
+        }
+        return acc;
+      },
+      {
+        totalCount: 0,
+        readyForReleaseCount: 0,
+        paymentPendingCount: 0,
+        releasedCount: 0,
+        onHoldCount: 0,
+      }
+    ),
   };
 }
 

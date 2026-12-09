@@ -759,13 +759,15 @@ export async function loadFinanceReportsData(
         project: { select: { code: true, name: true, status: true } },
       },
     }),
-    prisma.paymentReconciliationIssue.findMany({
+    prisma.paymentReconciliationIssue.groupBy({
+      by: ['status'],
       where: { workspaceId: context.workspaceId },
-      select: { status: true },
+      _count: { _all: true },
     }),
-    prisma.financeReminderJob.findMany({
+    prisma.financeReminderJob.groupBy({
+      by: ['status'],
       where: { workspaceId: context.workspaceId },
-      select: { status: true },
+      _count: { _all: true },
     }),
     prisma.driveClient.findMany({
       where: { workspaceId: context.workspaceId, status: 'ACTIVE' },
@@ -780,6 +782,7 @@ export async function loadFinanceReportsData(
       },
     }),
     prisma.project.findMany({
+      where: { department: { workspaceId: context.workspaceId } },
       orderBy: { name: 'asc' },
       select: { id: true, code: true, name: true, status: true },
     }),
@@ -858,19 +861,23 @@ export async function loadFinanceReportsData(
       status: m.status,
       releaseState: m.releaseState,
     })),
-    reconciliationOpenCount: reconRows.filter(
-      (r) => r.status === 'OPEN' || r.status === 'INVESTIGATING'
-    ).length,
-    reconciliationResolvedCount: reconRows.filter(
-      (r) => r.status === 'RESOLVED' || r.status === 'DISMISSED'
-    ).length,
-    remindersSentCount: reminderRows.filter((j) =>
-      ['SENT', 'ACCEPTED', 'DELIVERED', 'READ'].includes(j.status)
-    ).length,
-    remindersDeliveredCount: reminderRows.filter(
-      (j) => j.status === 'DELIVERED' || j.status === 'READ'
-    ).length,
-    remindersFailedCount: reminderRows.filter((j) => j.status === 'FAILED').length,
+    reconciliationOpenCount: reconRows
+      .filter((r) => r.status === 'OPEN' || r.status === 'INVESTIGATING')
+      .reduce((sum, r) => sum + r._count._all, 0),
+    reconciliationResolvedCount: reconRows
+      .filter((r) => r.status === 'RESOLVED' || r.status === 'DISMISSED')
+      .reduce((sum, r) => sum + r._count._all, 0),
+    remindersSentCount: reminderRows
+      .filter((j) =>
+        ['SENT', 'ACCEPTED', 'DELIVERED', 'READ'].includes(j.status)
+      )
+      .reduce((sum, j) => sum + j._count._all, 0),
+    remindersDeliveredCount: reminderRows
+      .filter((j) => j.status === 'DELIVERED' || j.status === 'READ')
+      .reduce((sum, j) => sum + j._count._all, 0),
+    remindersFailedCount: reminderRows
+      .filter((j) => j.status === 'FAILED')
+      .reduce((sum, j) => sum + j._count._all, 0),
   });
 
   const totalLedgerCount = aggregated.ledgerRows.length;

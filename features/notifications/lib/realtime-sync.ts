@@ -429,7 +429,7 @@ export class NotificationRealtimeEngine {
 
         this.lastSyncCompletedAtMs = this.env.now?.() ?? Date.now();
         this.setState({
-          items: merged.items,
+          items: merged.changed ? merged.items : this.snapshot.items,
           unreadCount: delta.unreadCount,
           byCategory: delta.byCategory,
           latestCursor: delta.latestCursor ?? this.snapshot.latestCursor,

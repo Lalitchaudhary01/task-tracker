@@ -23,7 +23,7 @@ import { Modal } from '@/components/common/Modal';
 import { PageHeader } from '@/components/common/PageHeader';
 import { SearchInput } from '@/components/common/SearchInput';
 import { cn, formatTimestamp } from '@/lib/utils';
-import { useWorkspaceToasts } from '@/features/providers';
+import { useGlobalToasts } from '@/components/providers/ToastProvider';
 import {
   deleteDriveDocumentAction,
   renameDriveDocumentAction,
@@ -49,7 +49,7 @@ const DocumentPreviewModal = dynamic(
 );
 
 export function MyDriveClient() {
-  const { pushToast } = useWorkspaceToasts();
+  const { pushToast } = useGlobalToasts();
   const uploadInputRef = useRef<HTMLInputElement>(null);
 
   const [data, setData] = useState<MyDriveWorkspaceDataDTO | null>(null);

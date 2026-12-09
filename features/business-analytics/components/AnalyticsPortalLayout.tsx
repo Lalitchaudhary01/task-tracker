@@ -29,7 +29,7 @@ import {
 } from 'lucide-react';
 import { logoutAction } from '@/features/auth/actions/auth.actions';
 import { PortalNotificationBell } from '@/features/notifications/components/PortalNotificationBell';
-import { useWorkspaceToasts } from '@/features/providers';
+import { useGlobalToasts } from '@/components/providers/ToastProvider';
 import { cn } from '@/lib/utils';
 import { useAnalyticsContext } from '../hooks';
 import type { AnalyticsPortalAccessContextDTO, AnalyticsRouteGroup } from '../types';
@@ -192,7 +192,7 @@ export function AnalyticsPortalLayout({
 }: AnalyticsPortalLayoutProps) {
   const pathname = usePathname();
   const router = useRouter();
-  const { pushToast } = useWorkspaceToasts();
+  const { pushToast } = useGlobalToasts();
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const handleLogout = async () => {

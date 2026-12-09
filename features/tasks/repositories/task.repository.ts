@@ -1,7 +1,7 @@
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { buildTaskScopeWhere, type AuthUser } from '@/lib/rbac';
-import type { DbTaskWithRelations } from '@/lib/serializers';
+import type { DbSlimTaskRow, DbTaskWithRelations } from '@/lib/serializers';
 import { TASK_ATTACHMENT_METADATA_SELECT } from '../lib/attachments';
 import type {
   PlannerTaskRow,
@@ -40,6 +40,34 @@ export const TASK_DTO_INCLUDE = {
   },
   history: { orderBy: { timestamp: 'asc' as const } },
 } satisfies Prisma.TaskInclude;
+
+export const TASK_SLIM_SELECT = {
+  id: true,
+  code: true,
+  title: true,
+  description: true,
+  projectId: true,
+  assignedById: true,
+  assigneeId: true,
+  priority: true,
+  status: true,
+  startDate: true,
+  dueDate: true,
+  plannedDate: true,
+  taskSource: true,
+  completedAt: true,
+  carriedForwardFromId: true,
+  estimatedMinutes: true,
+  plannerNotes: true,
+  createdAt: true,
+  _count: {
+    select: {
+      attachments: true,
+      comments: true,
+      history: true,
+    },
+  },
+} satisfies Prisma.TaskSelect;
 
 export const TASK_CREATE_RETURN_INCLUDE = {
   attachments: {
@@ -312,6 +340,17 @@ export async function findTaskAttachmentIds(
     select: { id: true },
   });
   return rows.map((r) => r.id);
+}
+
+export async function updateTaskSlimReturn(input: {
+  taskId: string;
+  data: Prisma.TaskUncheckedUpdateInput;
+}): Promise<DbSlimTaskRow> {
+  return prisma.task.update({
+    where: { id: input.taskId },
+    data: input.data,
+    select: TASK_SLIM_SELECT,
+  });
 }
 
 export async function updateTaskWithOptionalAttachments(input: {

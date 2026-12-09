@@ -14,7 +14,7 @@ import {
   isUserAssignable,
   type AuthUser,
 } from '@/lib/rbac';
-import { serializeTask } from '@/lib/serializers';
+import { serializeSlimTask, serializeTask } from '@/lib/serializers';
 import type { ActionResult, Task } from '@/types';
 import { parseAttachmentPayloadBytes } from '../lib/attachment-server';
 import {
@@ -26,6 +26,7 @@ import {
   findTaskAttachmentIds,
   findTaskDtoWithAccessById,
   searchScopedTasks,
+  updateTaskSlimReturn,
   updateTaskWithOptionalAttachments,
 } from '../repositories/task.repository';
 import type {
@@ -429,47 +430,58 @@ export async function updateTaskService(
         attachmentsSync = { retainedAttachmentIds, newAttachmentsToCreate };
       }
 
-      const updated = await updateTaskWithOptionalAttachments({
-        taskId,
-        attachmentsSync,
-        data: {
-          ...(updates.title !== undefined && { title: updates.title.trim() }),
-          ...(updates.description !== undefined && {
-            description: updates.description.trim(),
-          }),
-          ...(resolvedProjectId !== undefined && { projectId: resolvedProjectId }),
-          ...(updates.assigneeId !== undefined && {
-            assigneeId: updates.assigneeId,
-          }),
-          ...(updates.priority !== undefined && { priority: updates.priority }),
-          ...(updates.status !== undefined && {
-            status: updates.status,
-            completedAt:
-              updates.status === 'Completed'
-                ? existing.completedAt ?? new Date()
-                : null,
-          }),
-          ...(updates.startDate !== undefined && { startDate: updates.startDate }),
-          ...(updates.dueDate !== undefined && { dueDate: updates.dueDate }),
-          ...(updates.plannedDate !== undefined && {
-            plannedDate: updates.plannedDate,
-          }),
-          ...(updates.estimatedMinutes !== undefined && {
-            estimatedMinutes: updates.estimatedMinutes,
-          }),
-          ...(updates.plannerNotes !== undefined && {
-            plannerNotes: updates.plannerNotes.trim(),
-          }),
-          history: {
-            create: {
-              actorId: user.id,
-              action:
-                notes.length > 0 ? notes.join(' · ') : 'Updated task details',
-              timestamp,
-            },
+      const taskUpdateData = {
+        ...(updates.title !== undefined && { title: updates.title.trim() }),
+        ...(updates.description !== undefined && {
+          description: updates.description.trim(),
+        }),
+        ...(resolvedProjectId !== undefined && { projectId: resolvedProjectId }),
+        ...(updates.assigneeId !== undefined && {
+          assigneeId: updates.assigneeId,
+        }),
+        ...(updates.priority !== undefined && { priority: updates.priority }),
+        ...(updates.status !== undefined && {
+          status: updates.status,
+          completedAt:
+            updates.status === 'Completed'
+              ? existing.completedAt ?? new Date()
+              : null,
+        }),
+        ...(updates.startDate !== undefined && { startDate: updates.startDate }),
+        ...(updates.dueDate !== undefined && { dueDate: updates.dueDate }),
+        ...(updates.plannedDate !== undefined && {
+          plannedDate: updates.plannedDate,
+        }),
+        ...(updates.estimatedMinutes !== undefined && {
+          estimatedMinutes: updates.estimatedMinutes,
+        }),
+        ...(updates.plannerNotes !== undefined && {
+          plannerNotes: updates.plannerNotes.trim(),
+        }),
+        history: {
+          create: {
+            actorId: user.id,
+            action:
+              notes.length > 0 ? notes.join(' · ') : 'Updated task details',
+            timestamp,
           },
         },
-      });
+      };
+
+      const updated = attachmentsSync
+        ? serializeTask(
+            await updateTaskWithOptionalAttachments({
+              taskId,
+              attachmentsSync,
+              data: taskUpdateData,
+            })
+          )
+        : serializeSlimTask(
+            await updateTaskSlimReturn({
+              taskId,
+              data: taskUpdateData,
+            })
+          );
 
       const reassignedOther = Boolean(
         assigneeChanged && updates.assigneeId && updates.assigneeId !== user.id
@@ -549,7 +561,7 @@ export async function updateTaskService(
               actorId: user.id,
               category: 'TASKS',
               eventType: 'TASK_PRIORITY_CHANGED',
-              severity: updated.priority === 'Critical' ? 'URGENT' : 'WARNING',
+              severity: updated.priority === 'Urgent' ? 'URGENT' : 'WARNING',
               title: `Task priority updated: ${updated.code}`,
               message: `${user.name} changed priority of "${updated.title}" to ${updated.priority}.`,
               timestamp,
@@ -592,7 +604,7 @@ export async function updateTaskService(
         ]);
       });
 
-      return { ok: true, data: serializeTask(updated) };
+      return { ok: true, data: updated };
     },
     'action'
   );

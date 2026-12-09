@@ -17,12 +17,14 @@ export function useNotificationRealtimeSync(options?: {
   initialUnreadCount?: number;
   trackedIds?: string[];
   enabled?: boolean;
+  trackSnapshot?: boolean;
   onDelta?: (delta: NotificationDeltaSyncResult, syncedAt: string) => void;
   onBroadcast?: (broadcast: NotificationBroadcastMessage) => void;
 }) {
   const engine = getSharedNotificationRealtimeEngine();
   const subscriberId = useId();
   const enabled = options?.enabled !== false;
+  const trackSnapshot = options?.trackSnapshot !== false;
 
   const onDeltaRef = useRef(options?.onDelta);
   const onBroadcastRef = useRef(options?.onBroadcast);
@@ -49,7 +51,9 @@ export function useNotificationRealtimeSync(options?: {
   useEffect(() => {
     if (!enabled) return;
     return engine.subscribe((next) => {
-      setSnapshot(next);
+      if (trackSnapshot) {
+        setSnapshot(next);
+      }
       if (
         next.lastDelta &&
         next.lastSyncedAt &&
@@ -66,7 +70,7 @@ export function useNotificationRealtimeSync(options?: {
         onBroadcastRef.current?.(next.lastBroadcast);
       }
     });
-  }, [engine, enabled]);
+  }, [engine, enabled, trackSnapshot]);
 
   const trackedIdsRef = useRef<string[]>(options?.trackedIds ?? []);
   const trackedIdsKey = (options?.trackedIds ?? []).join(',');

@@ -239,6 +239,7 @@ export async function listPaymentSchedulesForWorkspace(
       },
     }),
     prisma.project.findMany({
+      where: { department: { workspaceId: context.workspaceId } },
       orderBy: { name: 'asc' },
       select: { id: true, code: true, name: true, status: true },
     }),
