@@ -48,6 +48,8 @@ const SELF_SIGNUP_ROLE_META: Record<
   Operation: { defaultTitle: 'Operations Specialist', avatarColor: '#059669' },
   Backend: { defaultTitle: 'Backend Engineer', avatarColor: '#7C3AED' },
   Finance: { defaultTitle: 'Finance Analyst', avatarColor: '#0284C7' },
+  HR: { defaultTitle: 'HR Specialist', avatarColor: '#DB2777' },
+  Other: { defaultTitle: 'Workspace Specialist', avatarColor: '#475569' },
 };
 
 const WORKSPACE_ALREADY_REGISTERED_ERROR =
@@ -173,7 +175,7 @@ export async function registerDepartmentUserService(
       return {
         ok: false,
         error:
-          'Public registration is only available for IT, Marketing, Operation, Backend, and Finance workspaces.',
+          'Public registration is only available for IT, Marketing, Operation, Backend, Finance, HR, and Other workspaces.',
       };
     }
 

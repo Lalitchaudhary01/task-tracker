@@ -188,7 +188,7 @@ export function LoginClient({
 
   return (
     <div className="min-h-dvh bg-[#F8F9FB] flex flex-col items-center justify-center px-3 py-8 sm:px-4 sm:py-10">
-      <div className="w-full max-w-[460px]">
+      <div className="w-full max-w-[496px]">
         {/* Brand Mark */}
         <div className="mb-6 flex flex-col items-center text-center">
           <div className="mb-3 flex h-11 w-11 items-center justify-center overflow-hidden rounded-xl border border-slate-200 bg-white p-1.5 shadow-xs">

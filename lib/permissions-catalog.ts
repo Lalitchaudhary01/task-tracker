@@ -2,7 +2,15 @@ import { PermissionKey, SystemRoleName } from '@/types';
 
 export interface PermissionSeedSpec {
   key: PermissionKey;
-  resource: 'users' | 'projects' | 'tasks' | 'analytics' | 'settings' | 'hr' | 'drive';
+  resource:
+    | 'users'
+    | 'projects'
+    | 'tasks'
+    | 'analytics'
+    | 'settings'
+    | 'hr'
+    | 'drive'
+    | 'marketing';
   action: string;
   label: string;
   description: string;
@@ -552,6 +560,104 @@ export const PERMISSION_CATALOG: PermissionSeedSpec[] = [
     description: 'Inspect Drive activity logs, security audit scans, and export compliance reports.',
     isAdminOnly: false,
   },
+
+  // Marketing & Campaign Management Portal (Admin oversight + explicit role delegation)
+  {
+    key: 'marketing.portal.view',
+    resource: 'marketing',
+    action: 'portal.view',
+    label: 'View Marketing Portal',
+    description: 'Open the dedicated Marketing & Campaign Management Portal and dashboard overview.',
+    isAdminOnly: false,
+  },
+  {
+    key: 'marketing.campaigns.view',
+    resource: 'marketing',
+    action: 'campaigns.view',
+    label: 'View Marketing Campaigns',
+    description: 'View campaigns, run dates, targeting metadata, UTM presets, and channel performance.',
+    isAdminOnly: false,
+  },
+  {
+    key: 'marketing.campaigns.manage',
+    resource: 'marketing',
+    action: 'campaigns.manage',
+    label: 'Manage Marketing Campaigns',
+    description: 'Create, edit, pause, archive, and assign marketing campaigns and manual metrics.',
+    isAdminOnly: false,
+  },
+  {
+    key: 'marketing.leads.view',
+    resource: 'marketing',
+    action: 'leads.view',
+    label: 'View Marketing Leads & Attribution',
+    description: 'Inspect UTM attribution touchpoints, conversion funnel metrics, and CRM-linked leads.',
+    isAdminOnly: false,
+  },
+  {
+    key: 'marketing.leads.manage',
+    resource: 'marketing',
+    action: 'leads.manage',
+    label: 'Manage UTM Links & Attribution',
+    description: 'Build UTM tracking links, associate leads to campaigns, and sync CRM attribution updates.',
+    isAdminOnly: false,
+  },
+  {
+    key: 'marketing.budget.view',
+    resource: 'marketing',
+    action: 'budget.view',
+    label: 'View Marketing Budget & ROI',
+    description: 'Review planned budgets, actual spend, CPL, CPA, ROAS, and campaign ROI comparisons.',
+    isAdminOnly: false,
+  },
+  {
+    key: 'marketing.budget.manage',
+    resource: 'marketing',
+    action: 'budget.manage',
+    label: 'Manage Marketing Budgets',
+    description: 'Allocate monthly campaign budgets and record reconciled spend adjustments.',
+    isAdminOnly: false,
+  },
+  {
+    key: 'marketing.reports.view',
+    resource: 'marketing',
+    action: 'reports.view',
+    label: 'View Marketing Reports',
+    description: 'Access campaign, Google Ads, Meta Ads, attribution, spend, and ROI reports.',
+    isAdminOnly: false,
+  },
+  {
+    key: 'marketing.reports.export',
+    resource: 'marketing',
+    action: 'reports.export',
+    label: 'Export Marketing Reports',
+    description: 'Export CSV datasets and generate print-ready Marketing reports.',
+    isAdminOnly: false,
+  },
+  {
+    key: 'marketing.integrations.manage',
+    resource: 'marketing',
+    action: 'integrations.manage',
+    label: 'Manage Google & Meta Ad Integrations',
+    description: 'Connect Google Ads / Meta Ads OAuth accounts, select accounts, and trigger syncs.',
+    isAdminOnly: false,
+  },
+  {
+    key: 'marketing.settings.manage',
+    resource: 'marketing',
+    action: 'settings.manage',
+    label: 'Manage Marketing Settings',
+    description: 'Configure CRM connector policies, attribution defaults, and portal preferences.',
+    isAdminOnly: false,
+  },
+  {
+    key: 'marketing.audit.view',
+    resource: 'marketing',
+    action: 'audit.view',
+    label: 'View Marketing Audit & Sync Logs',
+    description: 'Review Marketing campaign history, sync logs, and governance audit trails.',
+    isAdminOnly: false,
+  },
 ];
 
 export const ALL_PERMISSION_KEYS: PermissionKey[] = PERMISSION_CATALOG.map(
@@ -568,6 +674,10 @@ export const HR_PERMISSION_KEYS: PermissionKey[] = PERMISSION_CATALOG.filter(
 
 export const DRIVE_PERMISSION_KEYS: PermissionKey[] = PERMISSION_CATALOG.filter(
   (p) => p.resource === 'drive'
+).map((p) => p.key);
+
+export const MARKETING_PERMISSION_KEYS: PermissionKey[] = PERMISSION_CATALOG.filter(
+  (p) => p.resource === 'marketing'
 ).map((p) => p.key);
 
 export const BUSINESS_ANALYTICS_PERMISSION_KEYS: PermissionKey[] = [

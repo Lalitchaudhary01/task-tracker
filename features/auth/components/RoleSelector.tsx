@@ -5,9 +5,11 @@ import {
   Briefcase,
   Code2,
   Landmark,
+  Layers,
   Megaphone,
   Server,
   ShieldCheck,
+  Users,
 } from 'lucide-react';
 import type { LoginRole } from '@/types';
 import { cn } from '@/lib/utils';
@@ -21,6 +23,8 @@ const ROLE_ICONS: Record<LoginRole, React.ComponentType<{ className?: string }>>
     Operation: Briefcase,
     Backend: Server,
     Finance: Landmark,
+    HR: Users,
+    Other: Layers,
   };
 
 interface RoleSelectorProps {
@@ -44,7 +48,7 @@ export const RoleSelector = memo(function RoleSelector({
       <div
         role="radiogroup"
         aria-label="Select workspace login role"
-        className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 rounded-[10px] border border-slate-200 bg-slate-50 p-1"
+        className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 rounded-[10px] border border-slate-200 bg-slate-50 p-1"
       >
         {LOGIN_ROLE_CATALOG.map((item) => {
           const Icon = ROLE_ICONS[item.role];

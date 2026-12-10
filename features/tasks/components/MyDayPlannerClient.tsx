@@ -26,6 +26,7 @@ import {
   getMyDaySummaryAction,
   type MyDaySummaryDTO,
 } from '../actions';
+import { parseEstimatedDurationToMinutes } from '../lib/duration';
 import { MyDayTaskRow } from './MyDayTaskRow';
 import type { Priority, Task, TaskStatus } from '@/types';
 
@@ -174,11 +175,17 @@ export function MyDayPlannerClient() {
     e.preventDefault();
     const title = quickTitle.trim();
     if (!title || quickAdding || !canCreateHere) return;
+    const parsedEst = parseEstimatedDurationToMinutes(quickMinutes);
+    if (!parsedEst.ok) {
+      pushToast({
+        title: 'Invalid estimated time',
+        description: parsedEst.error,
+        variant: 'danger',
+      });
+      return;
+    }
     setQuickAdding(true);
     try {
-      const est = quickMinutes.trim()
-        ? Math.max(1, Math.min(1440, Number(quickMinutes)))
-        : null;
       const created = await createTask({
         title,
         description: '',
@@ -189,7 +196,7 @@ export function MyDayPlannerClient() {
         startDate: todayYmd,
         dueDate: todayYmd,
         plannedDate: todayYmd,
-        estimatedMinutes: Number.isFinite(est) ? est : null,
+        estimatedMinutes: parsedEst.minutes,
         plannerNotes: quickNotes.trim(),
         attachments: [],
       });
@@ -429,12 +436,12 @@ export function MyDayPlannerClient() {
                   ))}
                 </select>
                 <input
-                  type="number"
-                  min={1}
-                  max={1440}
+                  type="text"
+                  inputMode="text"
+                  aria-label="Estimated Time"
                   value={quickMinutes}
                   onChange={(e) => setQuickMinutes(e.target.value)}
-                  placeholder="Est mins"
+                  placeholder="Est (45m, 1.5h)"
                   className="h-9 sm:col-span-1 rounded-[10px] border border-slate-200 bg-white px-2.5 text-xs text-slate-700"
                 />
                 <button

@@ -315,3 +315,43 @@ test('Personal daily plan project creation omits timezone-less createdAt string 
   assert.ok(serviceSrc.includes("updates.projectId === '__personal__'"));
   assert.ok(serviceSrc.includes('findOrCreatePersonalProjectForUser'));
 });
+
+test('Estimated time parser & formatter handle minutes, hours, compound inputs, decimals, and validation errors', async () => {
+  const { formatEstimatedMinutes, parseEstimatedDurationToMinutes } = await import(
+    '../lib/duration'
+  );
+
+  assert.deepEqual(parseEstimatedDurationToMinutes(''), { ok: true, minutes: null });
+  assert.deepEqual(parseEstimatedDurationToMinutes('   '), { ok: true, minutes: null });
+  assert.deepEqual(parseEstimatedDurationToMinutes('45'), { ok: true, minutes: 45 });
+  assert.deepEqual(parseEstimatedDurationToMinutes('45m'), { ok: true, minutes: 45 });
+  assert.deepEqual(parseEstimatedDurationToMinutes('30 mins'), { ok: true, minutes: 30 });
+  assert.deepEqual(parseEstimatedDurationToMinutes('2h'), { ok: true, minutes: 120 });
+  assert.deepEqual(parseEstimatedDurationToMinutes('5 hours'), { ok: true, minutes: 300 });
+  assert.deepEqual(parseEstimatedDurationToMinutes('1.5 hrs'), { ok: true, minutes: 90 });
+  assert.deepEqual(parseEstimatedDurationToMinutes('1h 30m'), { ok: true, minutes: 90 });
+  assert.deepEqual(parseEstimatedDurationToMinutes('2h30m'), { ok: true, minutes: 150 });
+  assert.deepEqual(parseEstimatedDurationToMinutes('1:45'), { ok: true, minutes: 105 });
+
+  assert.equal(parseEstimatedDurationToMinutes('0').ok, false);
+  assert.equal(parseEstimatedDurationToMinutes('25 hours').ok, false);
+  assert.equal(parseEstimatedDurationToMinutes('invalid text').ok, false);
+  assert.equal(parseEstimatedDurationToMinutes('2hoursxyz').ok, false);
+
+  assert.equal(formatEstimatedMinutes(45), '45m');
+  assert.equal(formatEstimatedMinutes(120), '2h');
+  assert.equal(formatEstimatedMinutes(90), '1h 30m');
+
+  const createDialogSrc = fs.readFileSync(
+    path.join(ROOT, 'features/tasks/components/CreateTaskDialog.tsx'),
+    'utf8'
+  );
+  const myDaySrc = fs.readFileSync(
+    path.join(ROOT, 'features/tasks/components/MyDayPlannerClient.tsx'),
+    'utf8'
+  );
+  assert.ok(createDialogSrc.includes('parseEstimatedDurationToMinutes'));
+  assert.equal(createDialogSrc.includes('type="number"'), false);
+  assert.ok(myDaySrc.includes('parseEstimatedDurationToMinutes'));
+  assert.equal(myDaySrc.includes('type="number"'), false);
+});

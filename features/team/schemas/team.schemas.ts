@@ -16,7 +16,7 @@ export const createTeamMemberSchema = z.object({
   department: z.string().trim().min(1).max(80).optional(),
   departmentId: z.string().trim().max(80).optional(),
   loginRole: z
-    .enum(['Admin', 'IT', 'Marketing', 'Operation', 'Backend', 'Finance'])
+    .enum(['Admin', 'IT', 'Marketing', 'Operation', 'Backend', 'Finance', 'HR', 'Other'])
     .optional(),
   availability: z
     .enum(['Available', 'In Meeting', 'Focus Mode', 'On Leave'])
@@ -64,7 +64,7 @@ export const updateTeamMemberSchema = z.object({
   department: z.string().trim().min(1).max(80).optional(),
   departmentId: z.string().trim().max(80).optional(),
   loginRole: z
-    .enum(['Admin', 'IT', 'Marketing', 'Operation', 'Backend', 'Finance'])
+    .enum(['Admin', 'IT', 'Marketing', 'Operation', 'Backend', 'Finance', 'HR', 'Other'])
     .optional(),
   status: z.enum(['ACTIVE', 'INACTIVE']).optional(),
   availability: z

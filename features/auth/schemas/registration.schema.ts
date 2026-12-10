@@ -25,6 +25,8 @@ export const departmentSelfSignupRoleSchema = z.enum([
   'Operation',
   'Backend',
   'Finance',
+  'HR',
+  'Other',
 ]);
 
 export const registerAdminInputSchema = z.object({

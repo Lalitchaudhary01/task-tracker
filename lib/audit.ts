@@ -33,6 +33,8 @@ export interface AuditLogInput {
     | 'AUTH'
     | 'FINANCE_PROFILE'
     | 'FINANCE_ACCESS'
+    | 'HR_ACCESS'
+    | 'MARKETING_ACCESS'
     | 'PAYMENT_SCHEDULE'
     | 'PAYMENT_INSTALLMENT'
     | 'MANUAL_PAYMENT'
@@ -51,7 +53,11 @@ export interface AuditLogInput {
     | 'FINANCE_REPORT'
     | 'BUSINESS_ANALYTICS'
     | 'NOTIFICATION_TEMPLATE'
-    | 'NOTIFICATION_DELIVERY';
+    | 'NOTIFICATION_DELIVERY'
+    | 'MARKETING_CAMPAIGN'
+    | 'MARKETING_ATTRIBUTION'
+    | 'MARKETING_BUDGET'
+    | 'MARKETING_PLATFORM_ACCOUNT';
   targetId: string;
   targetLabel: string;
   metadata?: Record<string, unknown>;

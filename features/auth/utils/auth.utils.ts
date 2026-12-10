@@ -1,7 +1,7 @@
 import type { LoginRole } from '@/types';
 
 const ALLOWED_REDIRECT_PATTERN =
-  /^\/(dashboard|admin|finance|hr|analytics)(\/|$|\?)/;
+  /^\/(dashboard|admin|finance|hr|marketing|analytics)(\/|$|\?)/;
 
 /**
  * Validates post-login redirect targets to guarantee relative paths strictly inside
@@ -68,5 +68,17 @@ export const LOGIN_ROLE_CATALOG: readonly LoginRoleSpec[] = [
     label: 'Finance',
     hint: 'Budgets, billing, invoicing & financial reports',
     titlePlaceholder: 'e.g., Finance Analyst',
+  },
+  {
+    role: 'HR',
+    label: 'HR',
+    hint: 'People operations, onboarding, documents & team records',
+    titlePlaceholder: 'e.g., HR Specialist',
+  },
+  {
+    role: 'Other',
+    label: 'Other',
+    hint: 'Cross-functional team members & general workspace tasks',
+    titlePlaceholder: 'e.g., Workspace Specialist',
   },
 ] as const;

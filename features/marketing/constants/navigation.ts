@@ -1,0 +1,74 @@
+import type { MarketingRouteSpec } from '../types';
+
+export const MARKETING_PORTAL_ROUTES: MarketingRouteSpec[] = [
+  {
+    key: 'overview',
+    label: 'Overview',
+    href: '/marketing',
+    requiredPermission: 'marketing.portal.view',
+    description: 'Database-backed Marketing KPIs, ad spend, leads, ROAS & alerts.',
+  },
+  {
+    key: 'campaigns',
+    label: 'Campaigns',
+    href: '/marketing/campaigns',
+    requiredPermission: 'marketing.campaigns.view',
+    description: 'Campaign lifecycle CRUD, assignments, targets, and UTMs.',
+  },
+  {
+    key: 'google-ads',
+    label: 'Google Ads',
+    href: '/marketing/google-ads',
+    requiredPermission: 'marketing.integrations.manage',
+    description: 'Google Ads OAuth 2.0 accounts, campaign import, and GAQL metrics sync.',
+  },
+  {
+    key: 'meta-ads',
+    label: 'Meta Ads',
+    href: '/marketing/meta-ads',
+    requiredPermission: 'marketing.integrations.manage',
+    description: 'Meta Business OAuth, Facebook Pages, Ad Accounts, and insights sync.',
+  },
+  {
+    key: 'leads',
+    label: 'Leads & Attribution',
+    href: '/marketing/leads',
+    requiredPermission: 'marketing.leads.view',
+    description: 'UTM attribution, first/last-touch funnel, and CRM-linked leads.',
+  },
+  {
+    key: 'utm-builder',
+    label: 'UTM Builder',
+    href: '/marketing/utm-builder',
+    requiredPermission: 'marketing.leads.manage',
+    description: 'Construct standardized UTM campaign URLs linked to active campaigns.',
+  },
+  {
+    key: 'budget',
+    label: 'Budget & ROI',
+    href: '/marketing/budget',
+    requiredPermission: 'marketing.budget.view',
+    description: 'Planned vs actual spend, CPL, CPA, attributed revenue, ROAS & ROI.',
+  },
+  {
+    key: 'reports',
+    label: 'Reports',
+    href: '/marketing/reports',
+    requiredPermission: 'marketing.reports.view',
+    description: 'Campaign, channel, attribution, monthly ROI reports & CSV/print export.',
+  },
+  {
+    key: 'integrations',
+    label: 'Integrations',
+    href: '/marketing/integrations',
+    requiredPermission: 'marketing.integrations.manage',
+    description: 'Ad platform OAuth connectors, CRM bridge readiness & sync logs.',
+  },
+  {
+    key: 'settings',
+    label: 'Settings',
+    href: '/marketing/settings',
+    requiredPermission: 'marketing.settings.manage',
+    description: 'Attribution defaults, CRM integration config, RBAC & audit visibility.',
+  },
+];

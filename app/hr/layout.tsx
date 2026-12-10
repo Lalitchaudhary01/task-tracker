@@ -35,11 +35,11 @@ async function HrLayoutGuard({ children }: { children: React.ReactNode }) {
           <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
             {isMainAdmin && (
               <Link
-                href="/dashboard/roles"
+                href="/admin/hr-access"
                 className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-[#5249C9] hover:bg-indigo-100"
               >
                 <ShieldCheck className="h-3.5 w-3.5" />
-                Configure HR Roles
+                Configure HR Access
               </Link>
             )}
             <Link

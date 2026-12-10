@@ -6,6 +6,7 @@ import { PriorityBadge } from '@/components/common/PriorityBadge';
 import { OverduePill } from '@/components/common/StatusBadge';
 import { isSelfAssignedTask } from '@/lib/auth-client';
 import { cn, formatMonthDay, formatTimestamp, isTaskOverdue } from '@/lib/utils';
+import { formatEstimatedMinutes } from '../lib/duration';
 import type { Project, Task, TaskStatus, TeamMember } from '@/types';
 
 const STATUSES: TaskStatus[] = [
@@ -104,7 +105,7 @@ export const MyDayTaskRow = memo(function MyDayTaskRow({
               {task.estimatedMinutes && (
                 <span className="inline-flex items-center gap-1">
                   <Clock className="h-3 w-3 text-slate-400" />
-                  {task.estimatedMinutes}m est.
+                  {formatEstimatedMinutes(task.estimatedMinutes)} est.
                 </span>
               )}
               {task.plannerNotes && (

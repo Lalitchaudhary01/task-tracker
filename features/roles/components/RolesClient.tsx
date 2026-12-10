@@ -35,6 +35,7 @@ const RESOURCE_ORDER = [
   'analytics',
   'settings',
   'drive',
+  'marketing',
   'hr',
 ] as const;
 
@@ -45,6 +46,7 @@ const RESOURCE_LABELS: Record<string, string> = {
   analytics: 'Analytics & Reports',
   settings: 'System Settings',
   drive: 'Drive Management Portal (Delegated Opt-In)',
+  marketing: 'Marketing & Campaign Portal (Delegated Opt-In)',
   hr: 'HR Management (Explicit Opt-In)',
 };
 

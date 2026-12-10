@@ -23,6 +23,7 @@ import {
   LineChart,
   ListTodo,
   LogOut,
+  Megaphone,
   PanelLeftClose,
   PanelLeftOpen,
   ScrollText,
@@ -94,9 +95,14 @@ export function SidebarContent({
     activeRole === 'ADMIN' || Boolean(currentMember?.isAdminRole);
   const canViewHrWorkspace = hasClientPermission(currentMember, 'hr.view');
   const canViewDrivePortal = hasClientPermission(currentMember, 'drive.portal.view');
+  const canManageDriveAccess = hasClientPermission(currentMember, 'drive.access.manage');
   const canViewBusinessAnalyticsPortal = hasClientPermission(
     currentMember,
     'analytics.portal.view'
+  );
+  const canViewMarketingPortal = hasClientPermission(
+    currentMember,
+    'marketing.portal.view'
   );
 
   const { primaryItems, adminItems, myDriveItems } = useMemo(() => {
@@ -128,31 +134,6 @@ export function SidebarContent({
             label: 'Roles & Permissions',
             href: '/dashboard/roles',
             icon: ShieldCheck,
-          },
-          {
-            label: 'Finance Access',
-            href: '/admin/finance-access',
-            icon: ShieldCheck,
-          },
-          {
-            label: 'Finance Panel',
-            href: '/finance/overview',
-            icon: Landmark,
-          },
-          {
-            label: 'HR Portal',
-            href: '/hr',
-            icon: BriefcaseBusiness,
-          },
-          {
-            label: 'Drive Management',
-            href: '/admin/drive-management',
-            icon: HardDrive,
-          },
-          {
-            label: 'Business Analytics & MIS',
-            href: '/analytics',
-            icon: LineChart,
           },
           { label: 'Audit Logs', href: '/dashboard/audit-logs', icon: ScrollText },
           notifItem,
@@ -324,8 +305,13 @@ export function SidebarContent({
       ...myDriveItems.map((i) => i.href),
       '/dashboard/notifications',
       '/finance/overview',
+      '/admin/finance-access',
       '/hr',
+      '/admin/hr-access',
+      '/marketing',
+      '/admin/marketing-access',
       '/admin/drive-management',
+      '/admin/drive-management/access',
       '/analytics',
     ];
     let bestMatch = '';
@@ -518,7 +504,7 @@ export function SidebarContent({
           </div>
         )}
 
-        {hasExplicitFinanceAccess && (
+        {(hasExplicitFinanceAccess || isAdminSidebar) && (
           <div>
             {!collapsed && (
               <div className="mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
@@ -526,50 +512,93 @@ export function SidebarContent({
               </div>
             )}
             <div className="space-y-0.5">
-              {renderNavLink({
-                label: 'Finance Panel',
-                href: '/finance/overview',
-                icon: Landmark,
-              })}
+              {hasExplicitFinanceAccess &&
+                renderNavLink({
+                  label: 'Finance Panel',
+                  href: '/finance/overview',
+                  icon: Landmark,
+                })}
+              {isAdminSidebar &&
+                renderNavLink({
+                  label: 'Finance Access',
+                  href: '/admin/finance-access',
+                  icon: ShieldCheck,
+                })}
             </div>
           </div>
         )}
 
-        {canViewHrWorkspace && !isAdminSidebar && (
+        {(isAdminSidebar || canViewHrWorkspace) && (
           <div>
             {!collapsed && (
               <div className="mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                HR Management
+                HR
               </div>
             )}
             <div className="space-y-0.5">
               {renderNavLink({
-                label: 'HR Workspace',
+                label: 'HR Portal',
                 href: '/hr',
                 icon: BriefcaseBusiness,
               })}
+              {isAdminSidebar &&
+                renderNavLink({
+                  label: 'HR Access',
+                  href: '/admin/hr-access',
+                  icon: ShieldCheck,
+                })}
             </div>
           </div>
         )}
 
-        {canViewDrivePortal && !isAdminSidebar && (
+        {(isAdminSidebar || canViewMarketingPortal) && (
           <div>
             {!collapsed && (
               <div className="mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                Drive Governance
+                Marketing
               </div>
             )}
             <div className="space-y-0.5">
               {renderNavLink({
-                label: 'Drive Management',
-                href: '/admin/drive-management',
-                icon: HardDrive,
+                label: 'Marketing Portal',
+                href: '/marketing',
+                icon: Megaphone,
               })}
+              {isAdminSidebar &&
+                renderNavLink({
+                  label: 'Marketing Access',
+                  href: '/admin/marketing-access',
+                  icon: ShieldCheck,
+                })}
             </div>
           </div>
         )}
 
-        {canViewBusinessAnalyticsPortal && !isAdminSidebar && (
+        {(isAdminSidebar || canViewDrivePortal || canManageDriveAccess) && (
+          <div>
+            {!collapsed && (
+              <div className="mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                Operations
+              </div>
+            )}
+            <div className="space-y-0.5">
+              {(isAdminSidebar || canViewDrivePortal) &&
+                renderNavLink({
+                  label: 'Drive Management',
+                  href: '/admin/drive-management',
+                  icon: HardDrive,
+                })}
+              {(isAdminSidebar || canManageDriveAccess) &&
+                renderNavLink({
+                  label: 'Drive Access',
+                  href: '/admin/drive-management/access',
+                  icon: ShieldCheck,
+                })}
+            </div>
+          </div>
+        )}
+
+        {(isAdminSidebar || canViewBusinessAnalyticsPortal) && (
           <div>
             {!collapsed && (
               <div className="mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">

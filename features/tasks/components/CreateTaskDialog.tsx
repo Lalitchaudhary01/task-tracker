@@ -15,6 +15,10 @@ import {
   isBlockedAttachmentExtension,
   MAX_TASK_ATTACHMENT_BYTES,
 } from '../lib/attachments';
+import {
+  formatEstimatedMinutes,
+  parseEstimatedDurationToMinutes,
+} from '../lib/duration';
 import { TaskAttachmentRowActions } from './TaskAttachmentPreviewModal';
 
 const TaskAttachmentPreviewModal = dynamic(
@@ -154,7 +158,16 @@ function TaskFormBody({
   );
   const [dueDate, setDueDate] = useState(editingTask?.dueDate ?? todayYmd);
   const [estimatedMinutes, setEstimatedMinutes] = useState<string>(
-    editingTask?.estimatedMinutes ? String(editingTask.estimatedMinutes) : ''
+    editingTask?.estimatedMinutes
+      ? formatEstimatedMinutes(editingTask.estimatedMinutes)
+      : ''
+  );
+  const parsedDurationPreview = useMemo(
+    () =>
+      estimatedMinutes.trim()
+        ? parseEstimatedDurationToMinutes(estimatedMinutes)
+        : null,
+    [estimatedMinutes]
   );
   const [plannerNotes, setPlannerNotes] = useState(editingTask?.plannerNotes ?? '');
   const [attachments, setAttachments] = useState<Attachment[]>(
@@ -233,10 +246,13 @@ function TaskFormBody({
       return;
     }
 
+    const parsedDuration = parseEstimatedDurationToMinutes(estimatedMinutes);
+    if (!parsedDuration.ok) {
+      setError(parsedDuration.error);
+      return;
+    }
+
     if (editingTask) {
-      const parsedMinutes = estimatedMinutes.trim()
-        ? Math.max(1, Math.min(1440, Number(estimatedMinutes)))
-        : null;
       const ok = await updateTask(editingTask.id, {
         title: title.trim(),
         description: description.trim(),
@@ -247,7 +263,7 @@ function TaskFormBody({
         startDate: startDate || todayYmd,
         dueDate: dueDate || startDate || todayYmd,
         plannedDate: startDate || todayYmd,
-        estimatedMinutes: Number.isFinite(parsedMinutes) ? parsedMinutes : null,
+        estimatedMinutes: parsedDuration.minutes,
         plannerNotes: plannerNotes.trim(),
         attachments,
       });
@@ -260,9 +276,6 @@ function TaskFormBody({
         onDone();
       }
     } else {
-      const parsedMinutes = estimatedMinutes.trim()
-        ? Math.max(1, Math.min(1440, Number(estimatedMinutes)))
-        : null;
       const created = await createTask({
         title: title.trim(),
         description: description.trim(),
@@ -273,7 +286,7 @@ function TaskFormBody({
         startDate: startDate || todayYmd,
         dueDate: dueDate || startDate || todayYmd,
         plannedDate: startDate || todayYmd,
-        estimatedMinutes: Number.isFinite(parsedMinutes) ? parsedMinutes : null,
+        estimatedMinutes: parsedDuration.minutes,
         plannerNotes: plannerNotes.trim(),
         attachments,
       });
@@ -452,15 +465,30 @@ function TaskFormBody({
         <div className="min-w-0 sm:col-span-2 grid grid-cols-1 gap-3.5 sm:grid-cols-2">
           <div className="min-w-0">
             <label className="block text-xs font-medium text-slate-700 mb-1.5">
-              Estimated Time <span className="text-[11px] font-normal text-slate-400">(minutes, optional)</span>
+              Estimated Time{' '}
+              {parsedDurationPreview === null ? (
+                <span className="text-[11px] font-normal text-slate-400">
+                  (mins or hours, optional)
+                </span>
+              ) : parsedDurationPreview.ok && parsedDurationPreview.minutes !== null ? (
+                <span className="text-[11px] font-medium text-emerald-600">
+                  = {formatEstimatedMinutes(parsedDurationPreview.minutes)} ({parsedDurationPreview.minutes}m)
+                </span>
+              ) : (
+                <span className="text-[11px] font-medium text-amber-600">
+                  (use e.g. 45m, 2h, 1h 30m)
+                </span>
+              )}
             </label>
             <input
-              type="number"
-              min={1}
-              max={1440}
+              type="text"
+              inputMode="text"
               value={estimatedMinutes}
-              onChange={(e) => setEstimatedMinutes(e.target.value)}
-              placeholder="e.g., 45"
+              onChange={(e) => {
+                setEstimatedMinutes(e.target.value);
+                if (error) setError('');
+              }}
+              placeholder="e.g., 45m, 2h, 1h 30m, 90"
               className="h-9 w-full rounded-[10px] border border-slate-200 px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#635BDB] focus:outline-none focus:ring-2 focus:ring-[#635BDB]/15"
             />
           </div>

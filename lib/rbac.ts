@@ -802,6 +802,8 @@ const VALID_LOGIN_ROLES = new Set<LoginRole>([
   'Operation',
   'Backend',
   'Finance',
+  'HR',
+  'Other',
 ]);
 
 export function normalizeLoginRole(

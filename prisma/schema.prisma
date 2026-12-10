@@ -149,6 +149,13 @@ model User {
   notifications      Notification[]        @relation("NotificationRecipient")
   actedNotifications Notification[]        @relation("NotificationActor")
   notificationPreferences UserNotificationPreference[]
+  connectedMarketingAccounts MarketingPlatformAccount[] @relation("MarketingAccountConnector")
+  managedMarketingCampaigns  MarketingCampaign[]        @relation("MarketingCampaignManager")
+  createdMarketingCampaigns  MarketingCampaign[]        @relation("MarketingCampaignCreator")
+  ownedMarketingAttributions MarketingAttribution[]     @relation("MarketingAttributionOwner")
+  triggeredMarketingSyncs    MarketingSyncLog[]         @relation("MarketingSyncTrigger")
+  updatedMarketingBudgets    MarketingBudget[]          @relation("MarketingBudgetUpdater")
+  marketingActivityLogs      MarketingActivityLog[]     @relation("MarketingActivityActor")
   auditLogs          AuditLog[]
   passwordEntries    PasswordEntry[]
   vaultAccount       VaultAccount?
@@ -953,6 +960,7 @@ model DriveClient {
   reminderJobs        FinanceReminderJob[]
   collectionActivities FinanceCollectionActivity[]
   contracts           FinanceContract[]
+  marketingAttributions MarketingAttribution[] @relation("MarketingAttributionClient")
 
   @@index([workspaceId, status, createdAt])
   @@index([ownerId])
@@ -2782,4 +2790,250 @@ model AnalyticsReportExecution {
   @@index([workspaceId, status, startedAt])
   @@index([workspaceId, scheduleId, startedAt])
   @@index([workspaceId, nextRetryAt, status])
+}
+
+// ==========================================
+// MARKETING & CAMPAIGN MANAGEMENT PORTAL
+// ==========================================
+
+enum MarketingPlatform {
+  GOOGLE_ADS
+  META_ADS
+  LINKEDIN_ADS
+  ORGANIC
+  OTHER
+}
+
+enum MarketingCampaignStatus {
+  DRAFT
+  ACTIVE
+  PAUSED
+  COMPLETED
+  ARCHIVED
+}
+
+enum MarketingAccountStatus {
+  PENDING
+  CONNECTED
+  EXPIRED
+  ERROR
+  DISCONNECTED
+}
+
+enum MarketingSyncStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  PARTIAL
+  FAILED
+}
+
+enum MarketingAttributionModel {
+  FIRST_TOUCH
+  LAST_TOUCH
+}
+
+enum MarketingLeadStage {
+  NEW
+  QUALIFIED
+  CONVERTED
+  LOST
+  UNKNOWN
+}
+
+model MarketingPlatformAccount {
+  id                    String                 @id @default(cuid())
+  workspaceId           String                 @default("default")
+  platform              MarketingPlatform
+  accountName           String
+  externalAccountId     String
+  managerAccountId      String?
+  facebookPageId        String?
+  facebookPageName      String?
+  currency              String                 @default("INR")
+  status                MarketingAccountStatus @default(PENDING)
+  oauthScope            String                 @default("")
+  appReviewTier         String                 @default("PENDING_REVIEW") // STANDARD | ADVANCED | PENDING_REVIEW
+  encryptedAccessToken  String                 @default("")
+  accessTokenIv         String                 @default("")
+  accessTokenTag        String                 @default("")
+  encryptedRefreshToken String                 @default("")
+  refreshTokenIv        String                 @default("")
+  refreshTokenTag       String                 @default("")
+  tokenExpiresAt        DateTime?
+  connectedById         String?
+  connectedBy           User?                  @relation("MarketingAccountConnector", fields: [connectedById], references: [id], onDelete: SetNull)
+  lastSyncedAt          DateTime?
+  lastSyncStatus        MarketingSyncStatus?
+  lastSyncError         String                 @default("")
+  createdAt             DateTime               @default(now())
+  updatedAt             DateTime               @updatedAt
+
+  campaigns MarketingCampaign[]
+  metrics   MarketingCampaignMetric[]
+  syncLogs  MarketingSyncLog[]
+
+  @@unique([workspaceId, platform, externalAccountId])
+  @@index([workspaceId, platform, status])
+}
+
+model MarketingCampaign {
+  id                 String                  @id @default(cuid())
+  workspaceId        String                  @default("default")
+  code               String
+  name               String
+  description        String                  @default("")
+  platform           MarketingPlatform       @default(OTHER)
+  objective          String                  @default("LEAD_GENERATION")
+  status             MarketingCampaignStatus @default(DRAFT)
+  externalCampaignId String?
+  platformAccountId  String?
+  platformAccount    MarketingPlatformAccount? @relation(fields: [platformAccountId], references: [id], onDelete: SetNull)
+  budgetAmount       Decimal                 @default(0) @db.Decimal(14, 2)
+  currency           String                  @default("INR")
+  startDate          String
+  endDate            String?
+  targetAudience     String                  @default("")
+  landingPageUrl     String                  @default("")
+  utmSource          String                  @default("")
+  utmMedium          String                  @default("")
+  utmCampaign        String                  @default("")
+  utmTerm            String                  @default("")
+  utmContent         String                  @default("")
+  managerId          String?
+  manager            User?                   @relation("MarketingCampaignManager", fields: [managerId], references: [id], onDelete: SetNull)
+  createdById        String?
+  createdBy          User?                   @relation("MarketingCampaignCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  notes              String                  @default("")
+  createdAt          DateTime                @default(now())
+  updatedAt          DateTime                @updatedAt
+
+  metrics      MarketingCampaignMetric[]
+  attributions MarketingAttribution[]
+  budgets      MarketingBudget[]
+  activities   MarketingActivityLog[]
+
+  @@unique([workspaceId, code])
+  @@index([workspaceId, status, platform])
+  @@index([workspaceId, managerId])
+  @@index([platformAccountId, externalCampaignId])
+}
+
+model MarketingCampaignMetric {
+  id                String                  @id @default(cuid())
+  workspaceId       String                  @default("default")
+  campaignId        String
+  campaign          MarketingCampaign       @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  platformAccountId String?
+  platformAccount   MarketingPlatformAccount? @relation(fields: [platformAccountId], references: [id], onDelete: SetNull)
+  metricDate        String
+  impressions       Int                     @default(0)
+  reach             Int                     @default(0)
+  clicks            Int                     @default(0)
+  spendAmount       Decimal                 @default(0) @db.Decimal(14, 2)
+  leadsCount        Int                     @default(0)
+  conversionsCount  Int                     @default(0)
+  revenueAmount     Decimal                 @default(0) @db.Decimal(14, 2)
+  sourceType        String                  @default("MANUAL") // MANUAL | GOOGLE_ADS_API | META_MARKETING_API
+  adExternalId      String                  @default("CAMPAIGN_AGGREGATE")
+  adName            String                  @default("")
+  createdAt         DateTime                @default(now())
+  updatedAt         DateTime                @updatedAt
+
+  @@unique([workspaceId, campaignId, metricDate, sourceType, adExternalId])
+  @@index([workspaceId, metricDate])
+  @@index([campaignId, metricDate])
+}
+
+model MarketingAttribution {
+  id               String                    @id @default(cuid())
+  workspaceId      String                    @default("default")
+  campaignId       String?
+  campaign         MarketingCampaign?        @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  utmSource        String                    @default("")
+  utmMedium        String                    @default("")
+  utmCampaign      String                    @default("")
+  utmTerm          String                    @default("")
+  utmContent       String                    @default("")
+  landingPage      String                    @default("")
+  referrer         String                    @default("")
+  attributionModel MarketingAttributionModel @default(LAST_TOUCH)
+  leadStage        MarketingLeadStage        @default(NEW)
+  externalLeadId   String?
+  externalLeadName String                    @default("")
+  crmDealId        String?
+  driveClientId    String?
+  driveClient      DriveClient?              @relation("MarketingAttributionClient", fields: [driveClientId], references: [id], onDelete: SetNull)
+  ownerId          String?
+  owner            User?                     @relation("MarketingAttributionOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  attributedRevenue Decimal                  @default(0) @db.Decimal(14, 2)
+  leadCreatedDate  String
+  createdAt        DateTime                  @default(now())
+  updatedAt        DateTime                  @updatedAt
+
+  @@unique([workspaceId, externalLeadId, attributionModel])
+  @@index([workspaceId, campaignId, leadStage])
+  @@index([workspaceId, utmSource, utmMedium])
+  @@index([workspaceId, leadCreatedDate])
+}
+
+model MarketingSyncLog {
+  id                String                  @id @default(cuid())
+  workspaceId       String                  @default("default")
+  platformAccountId String?
+  platformAccount   MarketingPlatformAccount? @relation(fields: [platformAccountId], references: [id], onDelete: SetNull)
+  platform          MarketingPlatform
+  syncType          String                  @default("MANUAL_SYNC") // OAUTH_CONNECT | ACCOUNT_DISCOVERY | MANUAL_SYNC | CRM_SYNC
+  status            MarketingSyncStatus     @default(PENDING)
+  idempotencyKey    String
+  campaignsSynced   Int                     @default(0)
+  metricsUpserted   Int                     @default(0)
+  adsSynced         Int                     @default(0)
+  errorSummary      String                  @default("")
+  rateLimitInfoJson String                  @default("{}")
+  triggeredById     String?
+  triggeredBy       User?                   @relation("MarketingSyncTrigger", fields: [triggeredById], references: [id], onDelete: SetNull)
+  startedAt         DateTime                @default(now())
+  completedAt       DateTime?
+
+  @@unique([workspaceId, idempotencyKey])
+  @@index([workspaceId, platform, startedAt])
+}
+
+model MarketingBudget {
+  id                     String            @id @default(cuid())
+  workspaceId            String            @default("default")
+  campaignId             String
+  campaign               MarketingCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  periodMonth            String
+  plannedBudgetAmount    Decimal           @default(0) @db.Decimal(14, 2)
+  actualSpendAmount      Decimal           @default(0) @db.Decimal(14, 2)
+  attributedRevenueAmount Decimal          @default(0) @db.Decimal(14, 2)
+  notes                  String            @default("")
+  updatedById            String?
+  updatedBy              User?             @relation("MarketingBudgetUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt              DateTime          @default(now())
+  updatedAt              DateTime          @updatedAt
+
+  @@unique([workspaceId, campaignId, periodMonth])
+  @@index([workspaceId, periodMonth])
+}
+
+model MarketingActivityLog {
+  id           String             @id @default(cuid())
+  workspaceId  String             @default("default")
+  campaignId   String?
+  campaign     MarketingCampaign? @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  actorId      String?
+  actor        User?              @relation("MarketingActivityActor", fields: [actorId], references: [id], onDelete: SetNull)
+  actorName    String             @default("System")
+  action       String
+  targetType   String
+  targetId     String
+  targetLabel  String
+  metadataJson String             @default("{}")
+  createdAt    DateTime           @default(now())
+
+  @@index([workspaceId, createdAt])
+  @@index([campaignId, createdAt])
 }

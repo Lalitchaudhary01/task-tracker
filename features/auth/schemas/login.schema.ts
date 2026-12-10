@@ -17,6 +17,8 @@ export const authRoleSchema = z.enum([
   'Operation',
   'Backend',
   'Finance',
+  'HR',
+  'Other',
 ]);
 
 export const loginInputSchema = z.object({

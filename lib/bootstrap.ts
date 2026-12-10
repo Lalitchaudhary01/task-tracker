@@ -29,6 +29,14 @@ const DEFAULT_DEPARTMENTS = [
     name: 'Finance',
     description: 'Budgets, billing, invoicing, and financial governance.',
   },
+  {
+    name: 'HR',
+    description: 'People operations, onboarding, employee documents, training, and compliance.',
+  },
+  {
+    name: 'Other',
+    description: 'Cross-functional team members and general workspace operations.',
+  },
 ];
 
 const globalForBootstrap = globalThis as unknown as {

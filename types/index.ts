@@ -4,7 +4,9 @@ export type LoginRole =
   | 'Marketing'
   | 'Operation'
   | 'Backend'
-  | 'Finance';
+  | 'Finance'
+  | 'HR'
+  | 'Other';
 
 export type SystemRoleName =
   | 'ADMIN'
@@ -81,7 +83,19 @@ export type PermissionKey =
   | 'analytics.schedules.manage'
   | 'analytics.schedules.execute'
   | 'analytics.goals.manage'
-  | 'analytics.settings.manage';
+  | 'analytics.settings.manage'
+  | 'marketing.portal.view'
+  | 'marketing.campaigns.view'
+  | 'marketing.campaigns.manage'
+  | 'marketing.leads.view'
+  | 'marketing.leads.manage'
+  | 'marketing.budget.view'
+  | 'marketing.budget.manage'
+  | 'marketing.reports.view'
+  | 'marketing.reports.export'
+  | 'marketing.integrations.manage'
+  | 'marketing.settings.manage'
+  | 'marketing.audit.view';
 
 export interface RolePermissionSet {
   canCreateProject: boolean;
@@ -108,6 +122,8 @@ export type DepartmentName =
   | 'Operation'
   | 'Backend'
   | 'Finance'
+  | 'HR'
+  | 'Other'
   | (string & {});
 
 export type TaskStatus =
@@ -144,7 +160,15 @@ export type OnboardingStatus =
 export interface PermissionDefinition {
   id: string;
   key: PermissionKey;
-  resource: 'users' | 'projects' | 'tasks' | 'analytics' | 'settings' | 'hr' | 'drive';
+  resource:
+    | 'users'
+    | 'projects'
+    | 'tasks'
+    | 'analytics'
+    | 'settings'
+    | 'hr'
+    | 'drive'
+    | 'marketing';
   action: string;
   label: string;
   description: string;

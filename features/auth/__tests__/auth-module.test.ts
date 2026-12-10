@@ -176,8 +176,44 @@ test('Auth validation schemas, safe error sanitization, and post-login redirect 
   assert.equal(sanitizePostLoginRedirect('/dashboard/tasks?view=list'), '/dashboard/tasks?view=list');
   assert.equal(sanitizePostLoginRedirect('/finance'), '/finance');
   assert.equal(sanitizePostLoginRedirect('/hr/employees'), '/hr/employees');
+  assert.equal(sanitizePostLoginRedirect('/marketing/campaigns'), '/marketing/campaigns');
   assert.equal(sanitizePostLoginRedirect('/analytics/revenue'), '/analytics/revenue');
   assert.equal(sanitizePostLoginRedirect('/admin/drive-management'), '/admin/drive-management');
+
+  assert.equal(
+    loginInputSchema.safeParse({
+      email: 'hr@arthovista.in',
+      password: 'password123',
+      role: 'HR',
+    }).success,
+    true
+  );
+  assert.equal(
+    loginInputSchema.safeParse({
+      email: 'other@arthovista.in',
+      password: 'password123',
+      role: 'Other',
+    }).success,
+    true
+  );
+  assert.equal(
+    registerDepartmentUserSchema.safeParse({
+      name: 'Neha Sharma',
+      email: 'neha.hr@arthovista.in',
+      password: 'password123',
+      loginRole: 'HR',
+    }).success,
+    true
+  );
+  assert.equal(
+    registerDepartmentUserSchema.safeParse({
+      name: 'Rohan Verma',
+      email: 'rohan@arthovista.in',
+      password: 'password123',
+      loginRole: 'Other',
+    }).success,
+    true
+  );
   assert.equal(sanitizePostLoginRedirect('https://evil.com/phish'), '/dashboard');
   assert.equal(sanitizePostLoginRedirect('//evil.com'), '/dashboard');
   assert.equal(sanitizePostLoginRedirect('/\\evil.com'), '/dashboard');
