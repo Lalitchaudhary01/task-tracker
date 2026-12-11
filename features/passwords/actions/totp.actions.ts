@@ -17,10 +17,14 @@ import {
   setVaultTotpChallengeCookie,
   setZkVaultSessionCookie,
 } from '../lib/session';
-import { buildPurposeChallengeHash } from '../lib/totp-server';
+import {
+  buildPurposeChallengeHash,
+  TOTP_CHALLENGE_TTL_SECONDS,
+} from '../lib/totp-server';
 import {
   beginMandatoryEnrollmentChallengeService,
   beginTotpEnrollmentService,
+  beginTrustedDeviceTotpChallengeService,
   completeMandatoryEnrollmentUnlockService,
   confirmMandatoryEnrollmentChallengeService,
   confirmTotpEnrollmentService,
@@ -154,6 +158,44 @@ export async function confirmTotpEnrollmentAction(
     return {
       ok: false,
       error: getActionErrorMessage(err, 'Unable to verify and enable Authenticator.'),
+    };
+  }
+}
+
+export async function beginTrustedDeviceTotpUnlockAction(): Promise<
+  ActionResult<{ challengeExpiresAt: number }>
+> {
+  try {
+    const user = await requireAuth();
+    const workspaceId = user.workspaceId || 'default';
+
+    await clearZkVaultSessionCookie();
+
+    const gate = await beginTrustedDeviceTotpChallengeService({
+      userId: user.id,
+      workspaceId,
+      tokenVersion: user.tokenVersion,
+    });
+
+    if (!gate.ok) {
+      return { ok: false, error: gate.error };
+    }
+
+    const challengeExpiresAt = await setVaultTotpChallengeCookie({
+      challengeId: gate.data.challengeId,
+      userId: user.id,
+      workspaceId,
+      tokenVersion: user.tokenVersion,
+      challengeNonce: gate.data.challengeNonce,
+      purpose: 'LOGIN_OTP',
+      ttlSeconds: TOTP_CHALLENGE_TTL_SECONDS,
+    });
+
+    return { ok: true, data: { challengeExpiresAt } };
+  } catch (err) {
+    return {
+      ok: false,
+      error: getActionErrorMessage(err, 'Failed to initialize Authenticator challenge.'),
     };
   }
 }

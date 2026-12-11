@@ -17,10 +17,16 @@ import {
 } from 'lucide-react';
 import { registerUserKeyPairAction, unlockVaultAction } from '../actions/vault.actions';
 import {
+  beginTrustedDeviceTotpUnlockAction,
   cancelPendingTotpChallengeAction,
   verifyVaultRecoveryCodeUnlockAction,
   verifyVaultTotpUnlockAction,
 } from '../actions/totp.actions';
+import {
+  clearTrustedDeviceAuk,
+  loadTrustedDeviceAuk,
+  saveTrustedDeviceAuk,
+} from '../lib/device-key';
 import {
   completeVaultRecoveryAction,
   fetchRecoveryBundleAction,
@@ -54,6 +60,7 @@ import type {
 
 interface VaultUnlockCardProps {
   userId: string;
+  workspaceId?: string;
   userName: string;
   userEmail: string;
   kdfParams: VaultKdfParams;
@@ -84,6 +91,7 @@ interface VaultUnlockCardProps {
 
 export function VaultUnlockCard({
   userId,
+  workspaceId = 'default',
   userName,
   userEmail,
   kdfParams,
@@ -116,6 +124,10 @@ export function VaultUnlockCard({
     30 - (Math.floor(Date.now() / 1000) % 30)
   );
   const [verifyingTotp, setVerifyingTotp] = useState(false);
+  const [trustedDeviceMode, setTrustedDeviceMode] = useState(false);
+  const [checkingTrustedDevice, setCheckingTrustedDevice] = useState(
+    Boolean(totpEnabled && !initialEnrollChallenge)
+  );
 
   const [masterPassword, setMasterPassword] = useState('');
   const [secretKey, setSecretKey] = useState('');
@@ -147,6 +159,45 @@ export function VaultUnlockCard({
       pendingAukRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    if (!totpEnabled || initialEnrollChallenge) {
+      return;
+    }
+
+    let cancelled = false;
+
+    (async () => {
+      try {
+        const cachedAuk = await loadTrustedDeviceAuk(userId, workspaceId);
+        if (cancelled || !cachedAuk) {
+          return;
+        }
+        const res = await beginTrustedDeviceTotpUnlockAction();
+        if (cancelled || !res.ok) {
+          return;
+        }
+        pendingAukRef.current = cachedAuk;
+        setTrustedDeviceMode(true);
+        setChallengeExpiresAt(res.data.challengeExpiresAt);
+        setTotpCode('');
+        setTotpRecoveryCode('');
+        setTotpRecoveryMode(false);
+        setError('');
+        setStage('totp');
+      } catch {
+        // Fall back silently to standard Master Password + Secret Key unlock
+      } finally {
+        if (!cancelled) {
+          setCheckingTrustedDevice(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [totpEnabled, initialEnrollChallenge, userId, workspaceId]);
 
   useEffect(() => {
     if (stage !== 'totp') return;
@@ -196,21 +247,34 @@ export function VaultUnlockCard({
       aukKey: CryptoKey
     ) => {
       let privateKey: CryptoKey;
-      if (hasKeyPair && encryptedPrivateKey && privateKeyIv && privateKeyTag) {
-        privateKey = await unwrapUserPrivateKey(
-          { encryptedPrivateKey, privateKeyIv, privateKeyTag },
-          aukKey,
-          userId
-        );
-      } else {
-        const pair = await generateAndWrapUserKeyPair(aukKey, userId);
-        await registerUserKeyPairAction({
-          publicKey: pair.publicKey,
-          encryptedPrivateKey: pair.encryptedPrivateKey,
-          privateKeyIv: pair.privateKeyIv,
-          privateKeyTag: pair.privateKeyTag,
-        });
-        privateKey = pair.privateKeyCryptoKey;
+      try {
+        if (hasKeyPair && encryptedPrivateKey && privateKeyIv && privateKeyTag) {
+          privateKey = await unwrapUserPrivateKey(
+            { encryptedPrivateKey, privateKeyIv, privateKeyTag },
+            aukKey,
+            userId
+          );
+        } else {
+          const pair = await generateAndWrapUserKeyPair(aukKey, userId);
+          await registerUserKeyPairAction({
+            publicKey: pair.publicKey,
+            encryptedPrivateKey: pair.encryptedPrivateKey,
+            privateKeyIv: pair.privateKeyIv,
+            privateKeyTag: pair.privateKeyTag,
+          });
+          privateKey = pair.privateKeyCryptoKey;
+        }
+      } catch (unwrapErr) {
+        if (trustedDeviceMode) {
+          await clearTrustedDeviceAuk(userId, workspaceId).catch(() => {});
+          pendingAukRef.current = null;
+          setTrustedDeviceMode(false);
+          setStage('credentials');
+          throw new Error(
+            'Vault keys changed on another device. Enter your Master Password and Secret Key once to re-sync this browser.'
+          );
+        }
+        throw unwrapErr;
       }
 
       const allVaults = [...unlockData.vaults, ...unlockData.archivedVaults];
@@ -235,7 +299,10 @@ export function VaultUnlockCard({
       );
       const vaultKeys = new Map<string, CryptoKey>(unwrappedEntries);
 
+      await saveTrustedDeviceAuk(userId, workspaceId, aukKey).catch(() => {});
+
       pendingAukRef.current = null;
+      setTrustedDeviceMode(false);
       setMasterPassword('');
       setSecretKey('');
       setTotpCode('');
@@ -260,7 +327,9 @@ export function VaultUnlockCard({
       onUnlocked,
       privateKeyIv,
       privateKeyTag,
+      trustedDeviceMode,
       userId,
+      workspaceId,
     ]
   );
 
@@ -310,6 +379,7 @@ export function VaultUnlockCard({
         setError(res.error);
         return;
       }
+      await clearTrustedDeviceAuk(userId, workspaceId).catch(() => {});
       setRecoveryMode(false);
       setResetConfirmOpen(false);
       setResetAcknowledged(false);
@@ -618,6 +688,7 @@ export function VaultUnlockCard({
 
   const handleCancelTotpStage = async () => {
     pendingAukRef.current = null;
+    setTrustedDeviceMode(false);
     setTotpCode('');
     setTotpRecoveryCode('');
     setTotpRecoveryMode(false);
@@ -625,6 +696,17 @@ export function VaultUnlockCard({
     setError('');
     setStage('credentials');
     await cancelPendingTotpChallengeAction().catch(() => {});
+  };
+
+  const handleRefreshTrustedChallenge = async () => {
+    setError('');
+    const res = await beginTrustedDeviceTotpUnlockAction();
+    if (!res.ok) {
+      setError(res.error);
+      return;
+    }
+    setChallengeExpiresAt(res.data.challengeExpiresAt);
+    setTotpCode('');
   };
 
   const handleMandatoryEnrollmentUnlocked = async (
@@ -642,6 +724,8 @@ export function VaultUnlockCard({
 
   const handleMandatorySignOut = async () => {
     pendingAukRef.current = null;
+    setTrustedDeviceMode(false);
+    await clearTrustedDeviceAuk(userId, workspaceId).catch(() => {});
     setMasterPassword('');
     setSecretKey('');
     setTotpCode('');
@@ -871,11 +955,22 @@ export function VaultUnlockCard({
           )}
 
           {challengeExpiresAt !== null && (
-            <p className="text-[11px] text-slate-400 tabular-nums">
-              Challenge expires in{' '}
-              {Math.floor(challengeRemainingSecs / 60)}:
-              {String(challengeRemainingSecs % 60).padStart(2, '0')}
-            </p>
+            <div className="flex items-center justify-between text-[11px] text-slate-400 tabular-nums">
+              <span>
+                Challenge expires in{' '}
+                {Math.floor(challengeRemainingSecs / 60)}:
+                {String(challengeRemainingSecs % 60).padStart(2, '0')}
+              </span>
+              {trustedDeviceMode && (
+                <button
+                  type="button"
+                  onClick={() => void handleRefreshTrustedChallenge()}
+                  className="font-medium text-[#635BDB] hover:underline"
+                >
+                  Refresh challenge
+                </button>
+              )}
+            </div>
           )}
 
           <button
@@ -910,7 +1005,7 @@ export function VaultUnlockCard({
               className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-800"
             >
               <ArrowLeft className="h-3.5 w-3.5" />
-              Back / Cancel
+              {trustedDeviceMode ? 'Use Master Password & Secret Key' : 'Back / Cancel'}
             </button>
           </div>
         </form>
@@ -1034,6 +1129,8 @@ export function VaultUnlockCard({
           <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             <input
               type="password"
+              name="zk-recovery-new-master"
+              autoComplete="new-password"
               value={newMasterPassword}
               onChange={(e) => setNewMasterPassword(e.target.value)}
               placeholder="New Master Password (10+ chars)"
@@ -1041,6 +1138,8 @@ export function VaultUnlockCard({
             />
             <input
               type="password"
+              name="zk-recovery-confirm-master"
+              autoComplete="new-password"
               value={confirmNewMaster}
               onChange={(e) => setConfirmNewMaster(e.target.value)}
               placeholder="Confirm Master Password"
@@ -1088,19 +1187,19 @@ export function VaultUnlockCard({
           )}
         </form>
         )
+      ) : totpEnabled && !initialEnrollChallenge && checkingTrustedDevice ? (
+        <div className="flex items-center justify-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 py-8 text-xs font-medium text-slate-600">
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-[#635BDB]" />
+          Preparing Google Authenticator unlock...
+        </div>
       ) : (
         <form onSubmit={handleUnlock} className="space-y-4">
-        <input
-          type="email"
-          name="vault-account-email"
-          value={userEmail}
-          readOnly
-          autoComplete="username"
-          tabIndex={-1}
-          aria-hidden="true"
-          className="sr-only"
-        />
-
+        {totpEnabled && (
+          <div className="rounded-lg border border-indigo-200 bg-indigo-50/70 px-3 py-2 text-[11px] text-indigo-800">
+            Enter your Master Password &amp; Secret Key once on this browser — future unlocks will
+            prompt only for your 6-digit Authenticator code.
+          </div>
+        )}
         {error && (
           <div
             role="alert"
@@ -1120,11 +1219,12 @@ export function VaultUnlockCard({
           <div className="relative">
             <input
               id="zk-master-password"
+              name="vault-master-passphrase"
               type={showMaster ? 'text' : 'password'}
               value={masterPassword}
               onChange={(e) => setMasterPassword(e.target.value)}
               placeholder="Enter your vault Master Password"
-              autoComplete="current-password"
+              autoComplete="off"
               className="h-10 w-full rounded-[10px] border border-slate-200 pl-3 pr-10 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#635BDB] focus:outline-none focus:ring-2 focus:ring-[#635BDB]/15"
             />
             <button

@@ -1746,3 +1746,122 @@ export async function processVaultUnlockService(params: {
     },
   };
 }
+
+/**
+ * Issues a LOGIN_OTP challenge directly for an already-enrolled user on a trusted browser
+ * (where the browser holds the non-exportable CryptoKey AUK handle in IndexedDB).
+ * Still requires valid Task Tracker session auth + active Authenticator MFA + lockout checks.
+ */
+export async function beginTrustedDeviceTotpChallengeService(params: {
+  userId: string;
+  workspaceId: string;
+  tokenVersion: number;
+  db?: TotpDbClient;
+  encryptionKeyOverride?: string;
+  nowMs?: number;
+}): Promise<
+  TotpServiceResult<{
+    challengeId: string;
+    challengeNonce: string;
+    challengeExpiresAt: Date;
+    inactivityMinutes: number;
+  }>
+> {
+  const db = params.db ?? defaultPrisma;
+  const nowMs = params.nowMs ?? Date.now();
+  const now = new Date(nowMs);
+
+  const [account, totpSecurity] = await Promise.all([
+    db.vaultAccount.findUnique({ where: { userId: params.userId } }),
+    db.userTotpSecurity.findUnique({ where: { userId: params.userId } }),
+  ]);
+
+  if (!account || account.workspaceId !== params.workspaceId) {
+    return { ok: false, error: 'Vault has not been initialized yet.' };
+  }
+
+  if (account.lockedUntil && account.lockedUntil.getTime() > nowMs) {
+    const secondsLeft = Math.ceil((account.lockedUntil.getTime() - nowMs) / 1000);
+    return {
+      ok: false,
+      error: `Too many failed unlock attempts. Try again in ${secondsLeft}s.`,
+      lockedUntil: account.lockedUntil.toISOString(),
+    };
+  }
+
+  if (
+    !totpSecurity ||
+    !totpSecurity.isEnabled ||
+    totpSecurity.workspaceId !== params.workspaceId
+  ) {
+    return {
+      ok: false,
+      error: 'Authenticator MFA is not enabled for this vault yet.',
+    };
+  }
+
+  if (totpSecurity.lockedUntil && totpSecurity.lockedUntil.getTime() > nowMs) {
+    const secs = Math.ceil((totpSecurity.lockedUntil.getTime() - nowMs) / 1000);
+    return {
+      ok: false,
+      error: `Too many failed authenticator attempts. Try again in ${secs}s.`,
+      lockedUntil: totpSecurity.lockedUntil.toISOString(),
+    };
+  }
+
+  const encStatus = inspectTotpEncryptionConfig(params.encryptionKeyOverride);
+  if (!encStatus.configured) {
+    return {
+      ok: false,
+      error:
+        encStatus.reason ||
+        'Authenticator verification cannot proceed because TOTP_ENCRYPTION_KEY is missing on the server.',
+    };
+  }
+
+  if (
+    !totpSecurity.encryptedSecret ||
+    !totpSecurity.secretIv ||
+    !totpSecurity.secretTag
+  ) {
+    return {
+      ok: false,
+      error: 'Authenticator MFA secret material is incomplete. Use Master Password & Recovery Key.',
+    };
+  }
+
+  const challengeNonce = generateChallengeNonce();
+  const challengeTokenHash = buildPurposeChallengeHash('LOGIN_OTP', challengeNonce);
+  const challengeExpiresAt = new Date(nowMs + TOTP_CHALLENGE_TTL_SECONDS * 1000);
+
+  const challenge = await db.$transaction(async (tx) => {
+    await tx.vaultTotpChallenge.updateMany({
+      where: {
+        userId: params.userId,
+        workspaceId: params.workspaceId,
+        consumedAt: null,
+      },
+      data: { consumedAt: now },
+    });
+
+    return tx.vaultTotpChallenge.create({
+      data: {
+        userId: params.userId,
+        workspaceId: params.workspaceId,
+        challengeTokenHash,
+        sessionTokenVersion: params.tokenVersion,
+        expiresAt: challengeExpiresAt,
+      },
+    });
+  });
+
+  return {
+    ok: true,
+    data: {
+      challengeId: challenge.id,
+      challengeNonce,
+      challengeExpiresAt,
+      inactivityMinutes: account.inactivityMinutes,
+    },
+  };
+}

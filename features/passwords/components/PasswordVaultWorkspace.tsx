@@ -2,7 +2,6 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { useRouter } from 'next/navigation';
 import {
   AlertTriangle,
   Archive,
@@ -51,6 +50,7 @@ import {
 } from '../actions/vault.actions';
 import { useVaultLock, useVaultSearch } from '../hooks';
 import { decryptVaultItemEnvelope } from '../lib/crypto';
+import { clearTrustedDeviceAuk } from '../lib/device-key';
 import {
   getItemPrimarySubtitle,
   ITEM_CATEGORIES,
@@ -157,7 +157,6 @@ function getQuickCopyTarget(item: DecryptedVaultItem): { label: string; value: s
 }
 
 export function PasswordVaultWorkspace() {
-  const router = useRouter();
   const { currentMember, pushToast, logout } = useWorkspace();
 
   // Memory-only key stores; never persisted to localStorage, sessionStorage, or cookies.
@@ -281,14 +280,20 @@ export function PasswordVaultWorkspace() {
 
   const handleVaultSignOut = useCallback(async () => {
     setInitialEnrollChallenge(null);
+    if (currentMember?.id) {
+      await clearTrustedDeviceAuk(currentMember.id, currentMember.workspaceId || 'default').catch(() => {});
+    }
     await clearMemoryKeysAndLock(false);
     await cancelPendingTotpChallengeAction().catch(() => {});
     await logout();
-    router.replace('/login');
-  }, [clearMemoryKeysAndLock, logout, router]);
+    window.location.replace('/login');
+  }, [clearMemoryKeysAndLock, currentMember, logout]);
 
   const handleVaultReset = useCallback(async () => {
     setInitialEnrollChallenge(null);
+    if (currentMember?.id) {
+      await clearTrustedDeviceAuk(currentMember.id, currentMember.workspaceId || 'default').catch(() => {});
+    }
     aukKeyRef.current = null;
     privateKeyRef.current = null;
     vaultKeysRef.current.clear();
@@ -307,7 +312,7 @@ export function PasswordVaultWorkspace() {
       description: 'You can now set up a new Master Password, Secret Key, and Authenticator MFA.',
       variant: 'success',
     });
-  }, [pushToast]);
+  }, [currentMember, pushToast]);
 
   useEffect(() => {
     let active = true;
@@ -817,6 +822,7 @@ export function PasswordVaultWorkspace() {
         bootstrap.kdfParams && (
           <VaultUnlockCard
             userId={currentMember.id}
+            workspaceId={currentMember.workspaceId || 'default'}
             userName={currentMember.name}
             userEmail={currentMember.email}
             kdfParams={bootstrap.kdfParams}

@@ -83,10 +83,23 @@ describe('Phase 6: Security Boundaries, Audit Hardening & Static Invariants', ()
       );
 
       assert.equal(
-        /\b(localStorage|sessionStorage|indexedDB)\s*\./.test(content),
+        /\b(localStorage|sessionStorage)\s*\./.test(content),
         false,
-        `Browser web storage must never hold vault state/secrets in ${rel}`
+        `Web localStorage/sessionStorage must never hold vault state/secrets in ${rel}`
       );
+
+      if (rel === 'lib/device-key.ts') {
+        assert.ok(
+          content.includes('aukKey.extractable'),
+          'lib/device-key.ts must reject extractable CryptoKeys before IndexedDB persistence'
+        );
+      } else {
+        assert.equal(
+          /\bindexedDB\s*\./.test(content),
+          false,
+          `Browser web storage must never hold vault state/secrets in ${rel}`
+        );
+      }
 
       if (rel.startsWith('components/') || rel === 'lib/crypto.ts' || rel === 'lib/backup-crypto.ts') {
         assert.equal(

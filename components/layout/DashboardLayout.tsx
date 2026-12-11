@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname } from 'next/navigation';
 import { Sidebar, SidebarContent } from './Sidebar';
 import { Header } from './Header';
 import { Modal } from '@/components/common/Modal';
@@ -34,7 +34,6 @@ const CreateProjectDialog = dynamic(
 );
 
 export function DashboardLayout({ children }: { children: React.ReactNode }) {
-  const router = useRouter();
   const pathname = usePathname();
   const {
     authReady,
@@ -54,9 +53,9 @@ export function DashboardLayout({ children }: { children: React.ReactNode }) {
         pathname !== '/dashboard'
           ? `/login?next=${encodeURIComponent(pathname)}`
           : '/login';
-      router.replace(target);
+      window.location.replace(target);
     }
-  }, [authReady, isAuthenticated, pathname, router]);
+  }, [authReady, isAuthenticated, pathname]);
 
   if (!authReady || !isAuthenticated || !currentMember) {
     return (

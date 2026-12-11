@@ -8,6 +8,7 @@ import { hashPassword } from '@/lib/password';
 import {
   beginMandatoryEnrollmentChallengeService,
   beginTotpEnrollmentService,
+  beginTrustedDeviceTotpChallengeService,
   completeMandatoryEnrollmentUnlockService,
   confirmMandatoryEnrollmentChallengeService,
   confirmTotpEnrollmentService,
@@ -1414,5 +1415,95 @@ describe('Password Manager Authenticator TOTP MFA (Phase 10)', () => {
     assert.ok(securityCardSrc.includes('Mandatory 2FA Active'));
     assert.ok(securityCardSrc.includes('Replace Authenticator'));
     assert.equal(securityCardSrc.includes('Disable Authenticator'), false);
+  });
+
+  it('trusted-device direct Authenticator OTP challenge rejects un-enrolled accounts and verifies valid enrolled OTPs', async () => {
+    const authProof = 'master-password-plus-secret-key-proof';
+    const mem = createMemoryTotpDb([
+      {
+        id: 'va_trusted',
+        userId: 'u_trusted',
+        workspaceId: 'ws_trusted',
+        unlockProofHash: hashPassword(authProof),
+        inactivityMinutes: 15,
+      },
+    ]);
+
+    const encKey = randomBytes(32).toString('base64');
+    const t0 = 1_800_000_000_000;
+
+    // 1. Un-enrolled account cannot initiate trusted-device TOTP challenge
+    const unEnrolledRes = await beginTrustedDeviceTotpChallengeService({
+      userId: 'u_trusted',
+      workspaceId: 'ws_trusted',
+      tokenVersion: 1,
+      db: mem.db,
+      encryptionKeyOverride: encKey,
+      nowMs: t0,
+    });
+    assert.equal(unEnrolledRes.ok, false);
+    if (!unEnrolledRes.ok) {
+      assert.match(unEnrolledRes.error, /not enabled/i);
+    }
+
+    // 2. Complete mandatory TOTP enrollment first
+    const beginEnroll = await beginTotpEnrollmentService({
+      userId: 'u_trusted',
+      userEmail: 'trusted@arthovista.com',
+      workspaceId: 'ws_trusted',
+      db: mem.db,
+      encryptionKeyOverride: encKey,
+      nowMs: t0,
+    });
+    assert.equal(beginEnroll.ok, true);
+    if (!beginEnroll.ok) return;
+
+    const confirmRes = await confirmTotpEnrollmentService({
+      userId: 'u_trusted',
+      workspaceId: 'ws_trusted',
+      code: generateCodeAt(beginEnroll.data.manualSecret, t0),
+      db: mem.db,
+      encryptionKeyOverride: encKey,
+      nowMs: t0,
+    });
+    assert.equal(confirmRes.ok, true);
+
+    // 3. Cross-workspace request is rejected
+    const crossWs = await beginTrustedDeviceTotpChallengeService({
+      userId: 'u_trusted',
+      workspaceId: 'ws_other',
+      tokenVersion: 1,
+      db: mem.db,
+      encryptionKeyOverride: encKey,
+      nowMs: t0 + 35_000,
+    });
+    assert.equal(crossWs.ok, false);
+
+    // 4. Enrolled user gets a valid LOGIN_OTP challenge and unlocks with 6-digit OTP
+    const directChallenge = await beginTrustedDeviceTotpChallengeService({
+      userId: 'u_trusted',
+      workspaceId: 'ws_trusted',
+      tokenVersion: 1,
+      db: mem.db,
+      encryptionKeyOverride: encKey,
+      nowMs: t0 + 35_000,
+    });
+    assert.equal(directChallenge.ok, true);
+    if (!directChallenge.ok) return;
+
+    const verifyRes = await verifyTotpChallengeAndConsumeService({
+      userId: 'u_trusted',
+      workspaceId: 'ws_trusted',
+      challengeId: directChallenge.data.challengeId,
+      challengeTokenHash: buildPurposeChallengeHash(
+        'LOGIN_OTP',
+        directChallenge.data.challengeNonce
+      ),
+      code: generateCodeAt(beginEnroll.data.manualSecret, t0 + 35_000),
+      db: mem.db,
+      encryptionKeyOverride: encKey,
+      nowMs: t0 + 35_000,
+    });
+    assert.equal(verifyRes.ok, true);
   });
 });

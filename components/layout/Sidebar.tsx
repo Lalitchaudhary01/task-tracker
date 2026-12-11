@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname } from 'next/navigation';
 import {
   BarChart3,
   Bell,
@@ -67,7 +67,6 @@ export function SidebarContent({
   isMobileDrawer = false,
 }: SidebarContentProps) {
   const pathname = usePathname();
-  const router = useRouter();
   const {
     workspaces,
     activeWorkspace,
@@ -677,7 +676,7 @@ export function SidebarContent({
                   type="button"
                   onClick={async () => {
                     await logout();
-                    router.replace('/login');
+                    window.location.replace('/login');
                   }}
                   title="Sign out"
                   aria-label="Sign out"

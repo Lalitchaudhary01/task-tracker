@@ -2,7 +2,6 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
-import { useRouter } from 'next/navigation';
 import { ArrowRight, Mail, UserPlus } from 'lucide-react';
 import { useWorkspace } from '@/features/providers';
 import { ToastContainer } from '@/components/common/ToastContainer';
@@ -33,7 +32,6 @@ export function LoginClient({
 }: {
   initialStatus?: AuthSessionStatus;
 } = {}) {
-  const router = useRouter();
   const {
     authReady,
     isAuthenticated,
@@ -60,8 +58,10 @@ export function LoginClient({
   const navigatePostAuth = useCallback(() => {
     if (didRedirectRef.current) return;
     didRedirectRef.current = true;
-    router.replace(getSafeNextPath());
-  }, [router]);
+    // Full document navigation guarantees the fresh HttpOnly session cookie is
+    // sent cleanly and avoids stale Client Router / Segment Cache bounces.
+    window.location.replace(getSafeNextPath());
+  }, []);
 
   const supportsSelfSignUp = selectedRole !== 'Admin';
   const isDepartmentSignUp =
@@ -86,7 +86,7 @@ export function LoginClient({
         } else {
           setDbError('');
           if (status.authenticated) {
-            router.replace(nextPath);
+            window.location.replace(nextPath);
             return;
           }
           if (!status.hasAnyUsers) {
@@ -99,7 +99,7 @@ export function LoginClient({
     return () => {
       active = false;
     };
-  }, [initialStatus, router]);
+  }, [initialStatus]);
 
   const handleSelectRole = useCallback((role: LoginRole) => {
     setSelectedRole(role);
@@ -135,8 +135,8 @@ export function LoginClient({
           setError(res.error);
           return;
         }
-        router.replace(getSafeNextPath());
         didRedirectRef.current = true;
+        window.location.replace(getSafeNextPath());
         return;
       }
 

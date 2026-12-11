@@ -433,7 +433,7 @@ export function Header({ onOpenMobileNav }: HeaderProps) {
                     onClick={async () => {
                       setProfileOpen(false);
                       await logout();
-                      router.replace('/login');
+                      window.location.replace('/login');
                     }}
                     className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium text-rose-600 hover:bg-rose-50"
                   >
