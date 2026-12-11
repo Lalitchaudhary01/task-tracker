@@ -11,6 +11,8 @@ import {
   getHrPrivateStorageStatus,
   listEmployeeDocuments,
 } from './employee-document.service';
+import { purgeEmployeeBiometricsInTransaction } from '../hrms/services/biometric/biometric.service';
+import { removeBiometricSnapshotPrivate } from '../hrms/utils/biometricStorage';
 import type {
   OffboardingApprovalDTO,
   OffboardingApprovalStatusKey,
@@ -1519,6 +1521,12 @@ export async function completeOffboardingCase(
       data: { revokedAt: now },
     });
 
+    // 4b. Purge encrypted biometric embeddings and consent state on offboarding
+    const biometricPurge = await purgeEmployeeBiometricsInTransaction(tx, {
+      workspaceId,
+      employeeId: existing.employeeId,
+    });
+
     // 5. Mark case completed
     const completedCase = await tx.offboardingCase.update({
       where: { id: existing.id },
@@ -1564,8 +1572,30 @@ export async function completeOffboardingCase(
       driveRevoked: driveRevoked.count,
       vaultMembersRemoved,
       vaultDevicesRevoked: vaultDevicesRevoked.count,
+      biometricPurgedCount: biometricPurge.purgedCount,
+      biometricSnapshotKeys: biometricPurge.snapshotStorageKeys,
     };
   });
+
+  if (revocationSummary.biometricSnapshotKeys.length > 0) {
+    for (const key of revocationSummary.biometricSnapshotKeys) {
+      await removeBiometricSnapshotPrivate(key);
+    }
+  }
+
+  if (revocationSummary.biometricPurgedCount > 0) {
+    await recordAuditLog({
+      actor,
+      action: 'BIOMETRIC_RETENTION_PURGED',
+      targetType: 'EMPLOYEE_BIOMETRIC',
+      targetId: existing.employeeId,
+      targetLabel: `${existing.employee.name} (Offboarding ${existing.caseNumber})`,
+      metadata: {
+        offboardingCaseId: existing.id,
+        snapshotsDeleted: revocationSummary.biometricSnapshotKeys.length,
+      },
+    });
+  }
 
   if (revocationSummary.driveRevoked > 0) {
     await recordDriveActivityLog({

@@ -22,7 +22,16 @@ export type HrPermissionKey =
   | 'hr.training.view'
   | 'hr.training.manage'
   | 'hr.training.assign'
-  | 'hr.training.complete';
+  | 'hr.training.complete'
+  | 'hr.attendance.view'
+  | 'hr.attendance.manage'
+  | 'hr.attendance.enroll'
+  | 'hr.leaves.view'
+  | 'hr.leaves.approve'
+  | 'hr.holidays.manage'
+  | 'hr.announcements.manage'
+  | 'hr.reports.view'
+  | 'hr.reports.export';
 
 export type OnboardingRecordStatusKey =
   | 'NOT_STARTED'

@@ -25,6 +25,7 @@ model Department {
   trainingCourses     TrainingCourse[]
   trainingAssignments TrainingAssignment[]
   analyticsGoals      AnalyticsGoal[]       @relation("GoalDepartment")
+  hrAnnouncements     HrAnnouncement[]
 
   @@index([workspaceId, isActive])
   @@index([headId])
@@ -267,6 +268,19 @@ model User {
   cancelledScheduledReports      AnalyticsScheduledReport[]  @relation("ScheduledReportCanceller")
   scheduledReportRecipients      AnalyticsScheduledReportRecipient[] @relation("ScheduledReportRecipientUser")
   triggeredReportExecutions      AnalyticsReportExecution[]  @relation("ScheduledReportExecutionActor")
+  biometricProfile               EmployeeBiometric?          @relation("EmployeeBiometricUser")
+  enrolledBiometrics             EmployeeBiometric[]         @relation("BiometricEnroller")
+  attendanceRecords              AttendanceRecord[]          @relation("AttendanceEmployee")
+  attendanceCorrectionRequests   AttendanceCorrectionRequest[] @relation("CorrectionEmployee")
+  reviewedAttendanceCorrections  AttendanceCorrectionRequest[] @relation("CorrectionReviewer")
+  updatedHrmsPolicies            HrmsPolicySettings[]        @relation("HrmsPolicyUpdater")
+  leaveBalances                  LeaveBalance[]              @relation("LeaveBalanceEmployee")
+  leaveRequests                  LeaveRequest[]              @relation("LeaveEmployee")
+  reviewedLeaveRequests          LeaveRequest[]              @relation("LeaveReviewer")
+  createdHolidays                Holiday[]                   @relation("HolidayCreator")
+  createdCompanyEvents           CompanyEvent[]              @relation("CompanyEventCreator")
+  createdHrAnnouncements         HrAnnouncement[]            @relation("AnnouncementCreator")
+  hrAnnouncementReads            HrAnnouncementRead[]        @relation("AnnouncementReader")
 
   @@unique([workspaceId, employeeCode])
   @@index([workspaceId, status, deletedAt])
@@ -3036,4 +3050,308 @@ model MarketingActivityLog {
 
   @@index([workspaceId, createdAt])
   @@index([campaignId, createdAt])
+}
+
+// ==========================================
+// HRMS MIGRATED MODELS (Attendance, Biometrics, Leaves, Holidays, Events, Announcements)
+// ==========================================
+
+enum AttendanceStatus {
+  PRESENT
+  LATE
+  HALF_DAY
+  ABSENT
+  ON_LEAVE
+  HOLIDAY
+  WEEKEND
+}
+
+enum AttendanceCheckInMethod {
+  BIOMETRIC
+  GEO_ONLY
+  MANUAL
+  ADMIN_MARKED
+}
+
+enum AttendanceCorrectionStatus {
+  NONE
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum LeaveType {
+  CL
+  SL
+  EL
+  LOP
+  COMP_OFF
+}
+
+enum LeaveStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum HolidayType {
+  PUBLIC
+  COMPANY
+  OPTIONAL
+  RESTRICTED
+}
+
+enum CompanyEventType {
+  MEETING
+  WORKSHOP
+  CELEBRATION
+  TRAINING
+  TOWN_HALL
+  OTHER
+}
+
+enum HrAnnouncementPriority {
+  NORMAL
+  IMPORTANT
+  URGENT
+}
+
+model HrmsPolicySettings {
+  id                       String   @id @default(cuid())
+  workspaceId              String   @unique @default("default")
+  officeName               String   @default("ArthoVista HQ")
+  officeLatitude           Float    @default(28.6126546)
+  officeLongitude          Float    @default(77.3660593)
+  geofenceRadiusMeters     Int      @default(150)
+  enforceGeofence          Boolean  @default(true)
+  requireFaceVerification  Boolean  @default(true)
+  shiftStartTime           String   @default("09:30")
+  shiftEndTime             String   @default("18:30")
+  lateGraceMinutes         Int      @default(30)
+  requiredDailyHours       Float    @default(8)
+  halfDayHoursThreshold    Float    @default(4)
+  workingDaysCsv           String   @default("MON,TUE,WED,THU,FRI,SAT")
+  defaultClQuota           Int      @default(12)
+  defaultSlQuota           Int      @default(10)
+  defaultElQuota           Int      @default(15)
+  defaultCompOffQuota      Int      @default(0)
+  faceMatchThreshold       Float    @default(0.35)
+  timezone                 String   @default("Asia/Kolkata")
+  updatedById              String?
+  updatedBy                User?    @relation("HrmsPolicyUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  createdAt                DateTime @default(now())
+  updatedAt                DateTime @updatedAt
+
+  @@index([updatedById])
+}
+
+model EmployeeBiometric {
+  id                       String    @id @default(cuid())
+  workspaceId              String    @default("default")
+  userId                   String    @unique
+  user                     User      @relation("EmployeeBiometricUser", fields: [userId], references: [id], onDelete: Cascade)
+  enrolledById             String?
+  enrolledBy               User?     @relation("BiometricEnroller", fields: [enrolledById], references: [id], onDelete: SetNull)
+  descriptorsJson          String    @default("[]")
+  descriptorsEncrypted     String    @default("")
+  encryptionKeyVersion     String    @default("v1")
+  descriptorCount          Int       @default(0)
+  modelVersion             String    @default("vladmandic-face-api-128d")
+  referenceSnapshotUrl     String    @default("")
+  snapshotStorageKey       String    @default("")
+  snapshotStorageProvider  String    @default("")
+  snapshotChecksum         String    @default("")
+  snapshotMimeType         String    @default("")
+  snapshotSizeBytes        Int       @default(0)
+  consentAccepted          Boolean   @default(false)
+  consentAcceptedAt        DateTime?
+  consentPolicyVersion     String    @default("")
+  consentWithdrawnAt       DateTime?
+  isActive                 Boolean   @default(true)
+  enrolledAt               DateTime  @default(now())
+  updatedAt                DateTime  @updatedAt
+
+  @@index([workspaceId, isActive])
+  @@index([workspaceId, consentAccepted])
+}
+
+model AttendanceRecord {
+  id                      String                     @id @default(cuid())
+  workspaceId             String                     @default("default")
+  userId                  String
+  user                    User                       @relation("AttendanceEmployee", fields: [userId], references: [id], onDelete: Cascade)
+  dateKey                 String
+  checkInTime             DateTime?
+  checkOutTime            DateTime?
+  status                  AttendanceStatus           @default(PRESENT)
+  workHours               Float                      @default(0)
+  overtimeHours           Float                      @default(0)
+  isLate                  Boolean                    @default(false)
+  lateByMinutes           Int                        @default(0)
+  checkInMethod           AttendanceCheckInMethod    @default(GEO_ONLY)
+  checkInLat              Float?
+  checkInLng              Float?
+  checkInDistanceMeters   Float?
+  geoVerified             Boolean                    @default(false)
+  checkOutLat             Float?
+  checkOutLng             Float?
+  faceMatched             Boolean                    @default(false)
+  faceDistance            Float?
+  livenessSignalSummary   String                     @default("")
+  notes                   String                     @default("")
+  correctionStatus        AttendanceCorrectionStatus @default(NONE)
+  corrections             AttendanceCorrectionRequest[]
+  createdAt               DateTime                   @default(now())
+  updatedAt               DateTime                   @updatedAt
+
+  @@unique([workspaceId, userId, dateKey])
+  @@index([workspaceId, dateKey])
+  @@index([userId, dateKey])
+  @@index([workspaceId, status, dateKey])
+}
+
+model AttendanceCorrectionRequest {
+  id                String                     @id @default(cuid())
+  workspaceId       String                     @default("default")
+  attendanceId      String
+  attendance        AttendanceRecord           @relation(fields: [attendanceId], references: [id], onDelete: Cascade)
+  userId            String
+  user              User                       @relation("CorrectionEmployee", fields: [userId], references: [id], onDelete: Cascade)
+  requestedCheckIn  DateTime?
+  requestedCheckOut DateTime?
+  reason            String
+  status            AttendanceCorrectionStatus @default(PENDING)
+  reviewedById      String?
+  reviewedBy        User?                      @relation("CorrectionReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  reviewComment     String                     @default("")
+  reviewedAt        DateTime?
+  createdAt         DateTime                   @default(now())
+  updatedAt         DateTime                   @updatedAt
+
+  @@index([workspaceId, status, createdAt])
+  @@index([attendanceId])
+  @@index([userId, status])
+}
+
+model LeaveBalance {
+  id           String   @id @default(cuid())
+  workspaceId  String   @default("default")
+  userId       String
+  user         User     @relation("LeaveBalanceEmployee", fields: [userId], references: [id], onDelete: Cascade)
+  year         Int
+  clTotal      Float    @default(12)
+  clUsed       Float    @default(0)
+  slTotal      Float    @default(10)
+  slUsed       Float    @default(0)
+  elTotal      Float    @default(15)
+  elUsed       Float    @default(0)
+  compOffTotal Float    @default(0)
+  compOffUsed  Float    @default(0)
+  lopUsed      Float    @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([workspaceId, userId, year])
+  @@index([workspaceId, year])
+}
+
+model LeaveRequest {
+  id            String      @id @default(cuid())
+  workspaceId   String      @default("default")
+  userId        String
+  user          User        @relation("LeaveEmployee", fields: [userId], references: [id], onDelete: Cascade)
+  leaveType     LeaveType
+  fromDate      DateTime
+  toDate        DateTime
+  fromDateKey   String
+  toDateKey     String
+  totalDays     Float
+  isHalfDay     Boolean     @default(false)
+  reason        String
+  status        LeaveStatus @default(PENDING)
+  reviewedById  String?
+  reviewedBy    User?       @relation("LeaveReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  reviewComment String      @default("")
+  reviewedAt    DateTime?
+  cancelledAt   DateTime?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  @@index([workspaceId, status, createdAt])
+  @@index([userId, status])
+  @@index([workspaceId, fromDateKey, toDateKey])
+}
+
+model Holiday {
+  id          String      @id @default(cuid())
+  workspaceId String      @default("default")
+  name        String
+  date        DateTime
+  dateKey     String
+  type        HolidayType @default(PUBLIC)
+  description String      @default("")
+  isOptional  Boolean     @default(false)
+  createdById String?
+  createdBy   User?       @relation("HolidayCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  @@unique([workspaceId, dateKey, name])
+  @@index([workspaceId, dateKey])
+}
+
+model CompanyEvent {
+  id           String           @id @default(cuid())
+  workspaceId  String           @default("default")
+  title        String
+  description  String           @default("")
+  eventType    CompanyEventType @default(MEETING)
+  startDate    DateTime
+  endDate      DateTime?
+  startDateKey String
+  isAllDay     Boolean          @default(false)
+  location     String           @default("")
+  createdById  String?
+  createdBy    User?            @relation("CompanyEventCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  @@index([workspaceId, startDateKey])
+  @@index([workspaceId, eventType])
+}
+
+model HrAnnouncement {
+  id                 String                 @id @default(cuid())
+  workspaceId        String                 @default("default")
+  title              String
+  content            String
+  priority           HrAnnouncementPriority @default(NORMAL)
+  targetRole         String                 @default("ALL")
+  targetDepartmentId String?
+  targetDepartment   Department?            @relation(fields: [targetDepartmentId], references: [id], onDelete: SetNull)
+  isPinned           Boolean                @default(false)
+  isArchived         Boolean                @default(false)
+  expiresAt          DateTime?
+  createdById        String?
+  createdBy          User?                  @relation("AnnouncementCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  reads              HrAnnouncementRead[]
+  createdAt          DateTime               @default(now())
+  updatedAt          DateTime               @updatedAt
+
+  @@index([workspaceId, isArchived, createdAt])
+  @@index([workspaceId, targetDepartmentId])
+}
+
+model HrAnnouncementRead {
+  id             String         @id @default(cuid())
+  workspaceId    String         @default("default")
+  announcementId String
+  announcement   HrAnnouncement @relation(fields: [announcementId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User           @relation("AnnouncementReader", fields: [userId], references: [id], onDelete: Cascade)
+  readAt         DateTime       @default(now())
+
+  @@unique([announcementId, userId])
+  @@index([workspaceId, userId])
 }

@@ -7,11 +7,17 @@ import {
   ArrowLeft,
   BriefcaseBusiness,
   Building2,
+  CalendarDays,
+  CalendarRange,
   ChevronRight,
+  Clock,
+  FileBarChart2,
   FileText,
   GraduationCap,
   LayoutDashboard,
+  Megaphone,
   Menu,
+  ScanFace,
   Settings,
   ShieldCheck,
   UserCog,
@@ -44,6 +50,19 @@ function getHrIcon(key: string) {
       return Building2;
     case 'teams':
       return UsersRound;
+    case 'attendance':
+      return Clock;
+    case 'face-registration':
+      return ScanFace;
+    case 'leaves':
+      return CalendarRange;
+    case 'holidays':
+    case 'events':
+      return CalendarDays;
+    case 'announcements':
+      return Megaphone;
+    case 'reports':
+      return FileBarChart2;
     case 'settings':
       return Settings;
     default:

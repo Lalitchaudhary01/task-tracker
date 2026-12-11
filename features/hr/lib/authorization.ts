@@ -27,6 +27,15 @@ const HR_PERMISSION_SET = new Set<HrPermissionKey>([
   'hr.training.manage',
   'hr.training.assign',
   'hr.training.complete',
+  'hr.attendance.view',
+  'hr.attendance.manage',
+  'hr.attendance.enroll',
+  'hr.leaves.view',
+  'hr.leaves.approve',
+  'hr.holidays.manage',
+  'hr.announcements.manage',
+  'hr.reports.view',
+  'hr.reports.export',
 ]);
 
 export const HR_DOCUMENT_ACCESS_KEYS: HrPermissionKey[] = [

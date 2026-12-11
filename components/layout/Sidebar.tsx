@@ -8,9 +8,12 @@ import {
   BarChart3,
   Bell,
   BriefcaseBusiness,
+  CalendarDays,
+  CalendarRange,
   Check,
   CheckSquare,
   ChevronDown,
+  Clock,
   FileSpreadsheet,
   FileText,
   FolderKanban,
@@ -26,6 +29,7 @@ import {
   Megaphone,
   PanelLeftClose,
   PanelLeftOpen,
+  ScanFace,
   ScrollText,
   Settings,
   ShieldCheck,
@@ -127,7 +131,13 @@ export function SidebarContent({
           { label: 'Reports', href: '/dashboard/reports', icon: FileSpreadsheet },
           { label: 'Password Manager', href: '/dashboard/passwords', icon: KeyRound },
         ] as NavItem[],
-        myDriveItems: [] as NavItem[],
+        myDriveItems: [
+          { label: 'My Attendance', href: '/dashboard/my-attendance', icon: Clock },
+          { label: 'Face Registration', href: '/hr/face-registration', icon: ScanFace },
+          { label: 'My Leaves', href: '/dashboard/my-leaves', icon: CalendarRange },
+          { label: 'Holidays & Events', href: '/dashboard/my-holidays', icon: CalendarDays },
+          { label: 'Announcements', href: '/dashboard/my-announcements', icon: Megaphone },
+        ] as NavItem[],
         adminItems: [
           { label: 'User Management', href: '/dashboard/users', icon: UserCog },
           {
@@ -162,6 +172,10 @@ export function SidebarContent({
           { label: 'My Documents', href: '/dashboard/my-documents', icon: FileText },
           { label: 'My Onboarding', href: '/dashboard/my-onboarding', icon: CheckSquare },
           { label: 'My Training', href: '/dashboard/my-training', icon: GraduationCap },
+          { label: 'My Attendance', href: '/dashboard/my-attendance', icon: Clock },
+          { label: 'My Leaves', href: '/dashboard/my-leaves', icon: CalendarRange },
+          { label: 'Holidays & Events', href: '/dashboard/my-holidays', icon: CalendarDays },
+          { label: 'Announcements', href: '/dashboard/my-announcements', icon: Megaphone },
         ] as NavItem[],
       };
     }
@@ -182,6 +196,10 @@ export function SidebarContent({
           { label: 'My Documents', href: '/dashboard/my-documents', icon: FileText },
           { label: 'My Onboarding', href: '/dashboard/my-onboarding', icon: CheckSquare },
           { label: 'My Training', href: '/dashboard/my-training', icon: GraduationCap },
+          { label: 'My Attendance', href: '/dashboard/my-attendance', icon: Clock },
+          { label: 'My Leaves', href: '/dashboard/my-leaves', icon: CalendarRange },
+          { label: 'Holidays & Events', href: '/dashboard/my-holidays', icon: CalendarDays },
+          { label: 'Announcements', href: '/dashboard/my-announcements', icon: Megaphone },
         ] as NavItem[],
       };
     }
@@ -196,6 +214,10 @@ export function SidebarContent({
           { label: 'My Documents', href: '/dashboard/my-documents', icon: FileText },
           { label: 'My Onboarding', href: '/dashboard/my-onboarding', icon: CheckSquare },
           { label: 'My Training', href: '/dashboard/my-training', icon: GraduationCap },
+          { label: 'My Attendance', href: '/dashboard/my-attendance', icon: Clock },
+          { label: 'My Leaves', href: '/dashboard/my-leaves', icon: CalendarRange },
+          { label: 'Holidays & Events', href: '/dashboard/my-holidays', icon: CalendarDays },
+          { label: 'Announcements', href: '/dashboard/my-announcements', icon: Megaphone },
           { label: 'Password Manager', href: '/dashboard/passwords', icon: KeyRound },
         ] as NavItem[],
         adminItems: [
@@ -294,6 +316,10 @@ export function SidebarContent({
         { label: 'My Documents', href: '/dashboard/my-documents', icon: FileText },
         { label: 'My Onboarding', href: '/dashboard/my-onboarding', icon: CheckSquare },
         { label: 'My Training', href: '/dashboard/my-training', icon: GraduationCap },
+        { label: 'My Attendance', href: '/dashboard/my-attendance', icon: Clock },
+        { label: 'My Leaves', href: '/dashboard/my-leaves', icon: CalendarRange },
+        { label: 'Holidays & Events', href: '/dashboard/my-holidays', icon: CalendarDays },
+        { label: 'Announcements', href: '/dashboard/my-announcements', icon: Megaphone },
       ] as NavItem[],
     };
   }, [activeRole, currentMember, permissions, unreadCount]);
